@@ -644,8 +644,14 @@ NRI_INLINE Result SwapChainVK::LatencySleep(uint64_t presentId) {
     sleepInfo.signalSemaphore = *m_LatencyFence;
     sleepInfo.value = presentId;
 
-    const auto& vk = m_Device.GetDispatchTable();
-    VkResult vkResult = vk.LatencySleepNV(m_Device, m_Handle, &sleepInfo);
+    VkResult vkResult;
+    {
+        // Serialize swapchain access with acquire/present
+        ExclusiveScope lock(m_Queue->GetLock());
+
+        const auto& vk = m_Device.GetDispatchTable();
+        vkResult = vk.LatencySleepNV(m_Device, m_Handle, &sleepInfo);
+    }
     NRI_RETURN_ON_BAD_VKRESULT(&m_Device, vkResult, "LatencySleepNV");
 
     m_LatencyFence->Wait(presentId); // VK_SUCCESS is guaranteed by "NRI_RETURN_ON_BAD_VKRESULT"
