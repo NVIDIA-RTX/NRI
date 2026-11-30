@@ -644,9 +644,9 @@ NRI_INLINE Result SwapChainVK::LatencySleep(uint64_t presentId) {
     sleepInfo.signalSemaphore = *m_LatencyFence;
     sleepInfo.value = presentId;
 
-    // Serialize swapchain access with acquire/present. Keep the fence wait outside the lock.
     VkResult vkResult;
     {
+        // Serialize swapchain access with acquire/present
         ExclusiveScope lock(m_Queue->GetLock());
 
         const auto& vk = m_Device.GetDispatchTable();
