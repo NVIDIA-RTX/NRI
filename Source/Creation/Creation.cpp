@@ -22,6 +22,11 @@
 #    include <dxgidebug.h>
 #endif
 
+#if (NRI_ENABLE_D3D11_SUPPORT || NRI_ENABLE_D3D12_SUPPORT)
+#    include <winternl.h> // NTSTATUS, used by d3dkmthk.h
+#    include <d3dkmthk.h>
+#endif
+
 #if NRI_ENABLE_VK_SUPPORT
 #    include <vulkan/vulkan.h>
 #endif
@@ -185,14 +190,10 @@ static int SortAdapters(const void* pa, const void* pb) {
 
 #if (NRI_ENABLE_D3D11_SUPPORT || NRI_ENABLE_D3D12_SUPPORT)
 
-#    include <winternl.h> // NTSTATUS, used by d3dkmthk.h
-#    include <d3dkmthk.h>
-#    pragma comment(lib, "gdi32.lib") // D3DKMT*
-
 // Indirect-display drivers (remote and virtual monitors) register display-only adapters that DXGI reports with
 // the description of the GPU rendering for them. Devices created on them work, but vendor runtimes reject them (NGX:
 // "unsupported hw"), and they duplicate the real adapter's identity. Enumeration exposes only render-capable adapters.
-static bool IsDisplayOnlyAdapter(const LUID& luid) {
+static inline bool IsDisplayOnlyAdapter(const LUID& luid) {
     D3DKMT_OPENADAPTERFROMLUID openAdapter = {};
     openAdapter.AdapterLuid = luid;
     if (D3DKMTOpenAdapterFromLuid(&openAdapter) != 0)

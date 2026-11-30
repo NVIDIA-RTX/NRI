@@ -1312,6 +1312,9 @@ target_compile_definitions(NRI
 target_link_libraries(NRI
     PRIVATE
         NRI_Shared
+        $<$<OR:$<BOOL:${NRI_ENABLE_D3D11_SUPPORT}>,$<BOOL:${NRI_ENABLE_D3D12_SUPPORT}>>:
+            gdi32
+        >
         $<$<NOT:$<BOOL:${WIN32}>>:
             ${CMAKE_DL_LIBS}
         >
