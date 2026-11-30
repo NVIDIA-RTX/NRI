@@ -1335,7 +1335,7 @@ NriStruct(VertexStreamDesc) {
     uint16_t bindingSlot;
     Nri(VertexStreamStepRate) stepRate;
     NriOptional uint16_t stride; // fallback if "features.extendedDynamicState" is not supported
-    NriOptional uint32_t instanceStepRate; // "PER_INSTANCE" streams advance once every this many instances ("0" means "1"), values > 1 require "features.instanceStepRate"
+    NriOptional uint32_t instanceStepRate; // "PER_INSTANCE" streams advance every "instanceStepRate" instances (0 means 1). Values > 1 require "features.instanceStepRate".
 };
 
 NriStruct(VertexInputDesc) {
@@ -2112,6 +2112,7 @@ NriStruct(DeviceDesc) {
         struct {
             uint32_t attributeMaxNum;
             uint32_t streamMaxNum;
+            uint32_t instanceStepRateMax; // see "VertexStreamDesc::instanceStepRate"
             uint32_t outputComponentMaxNum;
         } vertex;
 
@@ -2369,7 +2370,7 @@ NriStruct(DeviceDesc) {
         bool unifiedTextureLayouts;                               // VK: allows to use "GENERAL" everywhere: https://docs.vulkan.org/refpages/latest/refpages/source/VK_KHR_unified_image_layouts.html
         bool resourceAliasing;                                    // binding multiple distinct texture or buffer objects to overlap the same underlying memory allocation (unsupported only in D3D11)
         bool waveLaneNumControl;                                  // see "ComputePipelineDesc::waveLaneNum"
-        bool instanceStepRate;                                    // see "VertexStreamDesc::instanceStepRate" (including draws with a non-zero first instance)
+        bool instanceStepRate;                                    // see "VertexStreamDesc::instanceStepRate"
     } features;
 
     // Shader features

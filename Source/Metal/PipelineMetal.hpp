@@ -1796,7 +1796,7 @@ Result PipelineMetal::Create(const GraphicsPipelineDesc& desc) {
                 MTL::VertexBufferLayoutDescriptor* layout = vertex->layouts()->object(ARGUMENT_SLOT_VERTEX_BUFFER_BASE + source.bindingSlot);
                 layout->setStride(MTL::BufferLayoutStrideDynamic);
                 layout->setStepFunction(source.stepRate == VertexStreamStepRate::PER_INSTANCE ? MTL::VertexStepFunctionPerInstance : MTL::VertexStepFunctionPerVertex);
-                layout->setStepRate(source.stepRate == VertexStreamStepRate::PER_INSTANCE && source.instanceStepRate ? source.instanceStepRate : 1);
+                layout->setStepRate((source.stepRate == VertexStreamStepRate::PER_INSTANCE && source.instanceStepRate) ? source.instanceStepRate : 1);
             }
 
             pd->setVertexDescriptor(vertex);

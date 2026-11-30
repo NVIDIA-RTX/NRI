@@ -1459,6 +1459,7 @@ Result DeviceVK::Create(const DeviceCreationDesc& desc, const DeviceCreationVKDe
 
         m_Desc.shaderStage.vertex.attributeMaxNum = limits.maxVertexInputAttributes;
         m_Desc.shaderStage.vertex.streamMaxNum = limits.maxVertexInputBindings;
+        m_Desc.shaderStage.vertex.instanceStepRateMax = (features14.vertexAttributeInstanceRateDivisor && props14.supportsNonZeroFirstInstance) ? props14.maxVertexAttribDivisor : 1;
         m_Desc.shaderStage.vertex.outputComponentMaxNum = limits.maxVertexOutputComponents;
 
         m_Desc.shaderStage.tesselationControl.generationMaxLevel = (float)limits.maxTessellationGenerationLevel;

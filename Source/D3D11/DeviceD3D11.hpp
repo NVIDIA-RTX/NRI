@@ -539,6 +539,7 @@ void DeviceD3D11::FillDesc() {
 
     m_Desc.shaderStage.vertex.attributeMaxNum = D3D11_IA_VERTEX_INPUT_RESOURCE_SLOT_COUNT;
     m_Desc.shaderStage.vertex.streamMaxNum = D3D11_IA_VERTEX_INPUT_RESOURCE_SLOT_COUNT;
+    m_Desc.shaderStage.vertex.instanceStepRateMax = UINT32_MAX;
     m_Desc.shaderStage.vertex.outputComponentMaxNum = D3D11_IA_VERTEX_INPUT_RESOURCE_SLOT_COUNT * 4;
 
     m_Desc.shaderStage.tesselationControl.generationMaxLevel = D3D11_HS_MAXTESSFACTOR_UPPER_BOUND;

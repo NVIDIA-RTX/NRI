@@ -434,6 +434,7 @@ void DeviceMetal::FillDesc(const AdapterDesc& adapterDesc) {
     m_Desc.shaderStage.updateAfterSet.resourceMaxNum = 1000000;
     m_Desc.shaderStage.vertex.attributeMaxNum = 31;
     m_Desc.shaderStage.vertex.streamMaxNum = 25;
+    m_Desc.shaderStage.vertex.instanceStepRateMax = UINT32_MAX;
     m_Desc.shaderStage.vertex.outputComponentMaxNum = 124;
     m_Desc.shaderStage.fragment.inputComponentMaxNum = 124;
     m_Desc.shaderStage.fragment.attachmentMaxNum = 8;
