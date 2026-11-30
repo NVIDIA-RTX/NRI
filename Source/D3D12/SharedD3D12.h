@@ -140,6 +140,7 @@ struct DescriptorHandle {
 
 constexpr uint32_t DESCRIPTORS_BATCH_SIZE = 1024;
 constexpr uint32_t ROOT_CONSTANT_UNUSED = uint32_t(-1);
+constexpr uint64_t LOAD_LOCK_NUM = 16;
 constexpr uint32_t DRED_BREADCRUMB_HISTORY_MAX_NUM = 64 * 1024;
 constexpr uint32_t DRED_BREADCRUMB_RADIUS = 4;
 constexpr AccessBits RESOLVE_ATTACHMENT_ACCESS = AccessBits::RESOLVE_ATTACHMENT_SOURCE | AccessBits::RESOLVE_ATTACHMENT_DESTINATION;

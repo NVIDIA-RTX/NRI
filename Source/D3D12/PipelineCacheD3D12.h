@@ -51,7 +51,6 @@ private:
     Vector<uint8_t> m_Blob; // do not sort, becaquse "m_Library" must be released before "m_Blob"
     ComPtr<ID3D12PipelineLibrary1> m_Library;
     Lock m_StoreLock;
-    static constexpr uint64_t LOAD_LOCK_NUM = 16;
     Lock m_LoadLocks[LOAD_LOCK_NUM];
 };
 
