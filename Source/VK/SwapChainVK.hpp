@@ -644,9 +644,7 @@ NRI_INLINE Result SwapChainVK::LatencySleep(uint64_t presentId) {
     sleepInfo.signalSemaphore = *m_LatencyFence;
     sleepInfo.value = presentId;
 
-    // Unlike "vkSetLatencyMarkerNV", "vkLatencySleepNV" has no exception to the swapchain's external synchronization,
-    // so the call excludes "vkAcquireNextImage2KHR" and "vkQueuePresentKHR" through the same queue lock. It returns
-    // immediately; the wait for the signal below runs unlocked so that presentation can continue meanwhile.
+    // Serialize swapchain access with acquire/present. Keep the fence wait outside the lock.
     VkResult vkResult;
     {
         ExclusiveScope lock(m_Queue->GetLock());
