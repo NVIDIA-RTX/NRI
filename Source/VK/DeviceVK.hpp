@@ -1739,7 +1739,6 @@ Result DeviceVK::Create(const DeviceCreationDesc& desc, const DeviceCreationVKDe
         m_Desc.features.unifiedTextureLayouts = UnifiedImageLayoutsFeatures.unifiedImageLayouts;
         m_Desc.features.resourceAliasing = true;
         m_Desc.features.waveLaneNumControl = features13.subgroupSizeControl && (props13.requiredSubgroupSizeStages & VK_SHADER_STAGE_COMPUTE_BIT);
-        // Instance-rate streams are usually drawn with a non-zero first instance, which divisors other than 1 only support with "supportsNonZeroFirstInstance"
         m_Desc.features.instanceStepRate = features14.vertexAttributeInstanceRateDivisor && props14.supportsNonZeroFirstInstance;
 
         const VkVideoCodecOperationFlagsKHR decodeCodecOperations = m_IsSupported.videoMaintenance1 ? GetVideoCodecOperations(true, false) : 0;
