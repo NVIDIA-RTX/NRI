@@ -95,6 +95,7 @@ struct DeviceNONE final : public DeviceBase {
 
         m_Desc.shaderStage.vertex.attributeMaxNum = 32;
         m_Desc.shaderStage.vertex.streamMaxNum = 32;
+        m_Desc.shaderStage.vertex.instanceStepRateMax = uint32_t(-1);
         m_Desc.shaderStage.vertex.outputComponentMaxNum = 128;
 
         m_Desc.shaderStage.tesselationControl.generationMaxLevel = 64.0f;

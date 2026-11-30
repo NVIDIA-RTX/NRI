@@ -434,6 +434,7 @@ void DeviceMetal::FillDesc(const AdapterDesc& adapterDesc) {
     m_Desc.shaderStage.updateAfterSet.resourceMaxNum = 1000000;
     m_Desc.shaderStage.vertex.attributeMaxNum = 31;
     m_Desc.shaderStage.vertex.streamMaxNum = 25;
+    m_Desc.shaderStage.vertex.instanceStepRateMax = UINT32_MAX;
     m_Desc.shaderStage.vertex.outputComponentMaxNum = 124;
     m_Desc.shaderStage.fragment.inputComponentMaxNum = 124;
     m_Desc.shaderStage.fragment.attachmentMaxNum = 8;
@@ -537,6 +538,7 @@ void DeviceMetal::FillDesc(const AdapterDesc& adapterDesc) {
     m_Desc.features.pipelineCache = true;
     m_Desc.features.pipelineCacheControl = true;
     m_Desc.features.extendedDynamicState = true;
+    m_Desc.features.instanceStepRate = true;
     m_Desc.features.mutableDescriptorType = true;
     // Counter heap timestamps are in GPU ticks, not nanoseconds
     m_Desc.other.timestampFrequencyHz = m_Device->queryTimestampFrequency();

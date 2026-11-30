@@ -412,6 +412,7 @@ void DeviceWGPU::FillDesc(const AdapterDesc& adapterDesc) {
 
     m_Desc.shaderStage.vertex.attributeMaxNum = limits.maxVertexAttributes;
     m_Desc.shaderStage.vertex.streamMaxNum = limits.maxVertexBuffers;
+    m_Desc.shaderStage.vertex.instanceStepRateMax = 1;
     m_Desc.shaderStage.vertex.outputComponentMaxNum = 60;
 
     m_Desc.shaderStage.fragment.inputComponentMaxNum = 60;
