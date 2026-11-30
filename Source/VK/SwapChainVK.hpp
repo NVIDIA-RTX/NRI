@@ -668,8 +668,13 @@ NRI_INLINE Result SwapChainVK::GetLatencyReport(LatencyReport& latencyReport) {
     getTimingsInfo.pTimings = timingsInfo;
     getTimingsInfo.timingCount = GetCountOf(timingsInfo);
 
-    const auto& vk = m_Device.GetDispatchTable();
-    vk.GetLatencyTimingsNV(m_Device, m_Handle, &getTimingsInfo);
+    {
+        // Serialize swapchain access with acquire/present
+        ExclusiveScope lock(m_Queue->GetLock());
+
+        const auto& vk = m_Device.GetDispatchTable();
+        vk.GetLatencyTimingsNV(m_Device, m_Handle, &getTimingsInfo);
+    }
 
     latencyReport = {};
     if (getTimingsInfo.timingCount >= 64) {
