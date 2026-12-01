@@ -294,6 +294,7 @@ NRI_INLINE Result SwapChainD3D12::GetPresentTimings(PresentTiming* presentTiming
     // A gap in the statistics (i.e. a mode change), not an error
     if (hr == DXGI_ERROR_FRAME_STATISTICS_DISJOINT) {
         m_SyncRefreshCount = 0;
+        m_RefreshDuration = 0; // the refresh cycle may have changed too
 
         return Result::SUCCESS;
     }

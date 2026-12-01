@@ -2585,6 +2585,10 @@ Result DeviceVK::ResolveDispatchTable(const Vector<const char*>& desiredDeviceEx
     if (IsExtensionSupported(VK_EXT_CALIBRATED_TIMESTAMPS_EXTENSION_NAME, desiredDeviceExts)) {
         GET_INSTANCE_FUNC(GetPhysicalDeviceCalibrateableTimeDomainsEXT);
         GET_DEVICE_FUNC(GetCalibratedTimestampsEXT);
+    } else if (IsExtensionSupported(VK_KHR_CALIBRATED_TIMESTAMPS_EXTENSION_NAME, desiredDeviceExts)) {
+        // The KHR promotion has the same signatures
+        m_VK.GetPhysicalDeviceCalibrateableTimeDomainsEXT = (PFN_vkGetPhysicalDeviceCalibrateableTimeDomainsEXT)m_VK.GetInstanceProcAddr(m_Instance, "vkGetPhysicalDeviceCalibrateableTimeDomainsKHR");
+        m_VK.GetCalibratedTimestampsEXT = (PFN_vkGetCalibratedTimestampsEXT)m_VK.GetDeviceProcAddr(m_Device, "vkGetCalibratedTimestampsKHR");
     }
 
     if (IsExtensionSupported(VK_EXT_DEVICE_FAULT_EXTENSION_NAME, desiredDeviceExts))
