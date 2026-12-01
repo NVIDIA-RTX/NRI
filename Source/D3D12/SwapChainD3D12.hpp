@@ -259,6 +259,87 @@ NRI_INLINE Result SwapChainD3D12::Present(uint64_t presentId) {
         SetLatencyMarker(presentId, (LatencyMarker)PRESENT_END);
 #endif
 
+    // Present timing: frame statistics identify presentations by "present count"
+    if ((m_Flags & SwapChainBits::PRESENT_TIMING) && presentId != 0) {
+        uint32_t presentCount = 0;
+        hr = m_SwapChain->GetLastPresentCount(&presentCount);
+
+        if (SUCCEEDED(hr)) {
+            ExclusiveScope lock(m_Lock);
+            m_PresentCounts[m_PresentCountNum++ % m_PresentCounts.size()] = {presentId, presentCount};
+        }
+    }
+
+    return Result::SUCCESS;
+}
+
+NRI_INLINE Result SwapChainD3D12::GetPresentTimings(PresentTiming* presentTimings, uint32_t& presentTimingNum) {
+    if (!(m_Flags & SwapChainBits::PRESENT_TIMING)) {
+        presentTimingNum = 0;
+
+        return Result::UNSUPPORTED;
+    }
+
+    if (presentTimingNum == 0)
+        return Result::SUCCESS;
+
+    presentTimingNum = 0;
+
+    // The presentation on screen at the last vblank, the vblank it got there and the time of the last vblank
+    DXGI_FRAME_STATISTICS frameStatistics = {};
+    HRESULT hr = m_SwapChain->GetFrameStatistics(&frameStatistics);
+
+    ExclusiveScope lock(m_Lock);
+
+    // A gap in the statistics (i.e. a mode change), not an error
+    if (hr == DXGI_ERROR_FRAME_STATISTICS_DISJOINT) {
+        m_SyncRefreshCount = 0;
+
+        return Result::SUCCESS;
+    }
+
+    NRI_RETURN_ON_BAD_HRESULT(&m_Device, hr, "IDXGISwapChain::GetFrameStatistics");
+
+    // No vblank time (i.e. no physical display): nothing is known about the presentations
+    uint64_t syncQPCTime = (uint64_t)frameStatistics.SyncQPCTime.QuadPart;
+
+    if (syncQPCTime == 0)
+        return Result::SUCCESS;
+
+    if (m_SyncRefreshCount != 0 && frameStatistics.SyncRefreshCount > m_SyncRefreshCount)
+        m_RefreshDuration = (syncQPCTime - m_SyncQPCTime) / (frameStatistics.SyncRefreshCount - m_SyncRefreshCount);
+
+    m_SyncQPCTime = syncQPCTime;
+    m_SyncRefreshCount = frameStatistics.SyncRefreshCount;
+
+    // The presentation on screen, if it's a tracked one not reported yet
+    uint32_t refreshesSincePresent = frameStatistics.SyncRefreshCount - frameStatistics.PresentRefreshCount;
+
+    if (refreshesSincePresent != 0 && m_RefreshDuration == 0)
+        return Result::SUCCESS;
+
+    uint32_t historyNum = std::min(m_PresentCountNum, (uint32_t)m_PresentCounts.size());
+
+    for (uint32_t i = 0; i < historyNum; i++) {
+        const PresentCountD3D12& entry = m_PresentCounts[(m_PresentCountNum - 1 - i) % m_PresentCounts.size()];
+
+        if (entry.presentCount == frameStatistics.PresentCount && entry.presentId > m_ReportedPresentId) {
+            LARGE_INTEGER frequency = {};
+            QueryPerformanceFrequency(&frequency);
+
+            PresentTiming& presentTiming = presentTimings[0];
+            presentTiming = {};
+            presentTiming.presentId = entry.presentId;
+            presentTiming.displayTime = syncQPCTime - refreshesSincePresent * m_RefreshDuration;
+            presentTiming.refreshDuration = (uint64_t)((double)m_RefreshDuration * 1e9 / (double)frequency.QuadPart);
+
+            m_ReportedPresentId = entry.presentId;
+            presentTimingNum = 1;
+
+            break;
+        }
+    }
+
     return Result::SUCCESS;
 }
 

@@ -2299,6 +2299,7 @@ NriStruct(DeviceDesc) {
         bool waitableSwapChain;                                   // see "SwapChainDesc::waitable"
         bool resizableSwapChain;                                  // swap chain can be resized without triggering an "OUT_OF_DATE" error
         bool latestReadySwapChain;                                // see "SwapChainBits::LATEST_READY"
+        bool presentTiming;                                       // see "SwapChainBits::PRESENT_TIMING"
 
         // Multi view
         bool flexibleMultiview;                                   // see "Multiview::FLEXIBLE"

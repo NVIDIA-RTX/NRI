@@ -52,7 +52,10 @@ NriBits(SwapChainBits, uint8_t,
     ALLOW_LOW_LATENCY   = NriBit(3), // allow "NRILowLatency" functionality (requires "features.lowLatency")
 
     // Multiple ready frames may be consumed per vblank, discarding older frames; rendering can exceed the monitor refresh rate. Silently ignored if not supported
-    LATEST_READY        = NriBit(4)  // VK: with "VSYNC" prefer "FIFO_LATEST_READY" (the newest ready image at VBLANK, no tearing) over "FIFO" (requires "features.latestReadySwapChain")
+    LATEST_READY        = NriBit(4), // VK: with "VSYNC" prefer "FIFO_LATEST_READY" (the newest ready image at VBLANK, no tearing) over "FIFO" (requires "features.latestReadySwapChain")
+
+    // Report when presentations with a non-zero "presentId" reach the display. Silently ignored if not supported by the surface
+    PRESENT_TIMING      = NriBit(5)  // unlock "GetPresentTimings" (requires "features.presentTiming")
 );
 
 NriStruct(WindowsWindow) {  // Expects "WIN32" platform macro
@@ -148,6 +151,14 @@ NriStruct(DisplayDesc) {
     bool isHDR;
 };
 
+// Times are CPU timestamps, i.e. "timestampCPU" of "GetCalibratedTimestamps" (QPC ticks on Windows, "CLOCK_MONOTONIC" nanoseconds otherwise)
+NriStruct(PresentTiming) {
+    uint64_t presentId;         // the non-zero "presentId" passed to "QueuePresent"
+    uint64_t displayTime;       // when the first pixel of the image left for the display (0 - the image has not been displayed)
+    uint64_t refreshDuration;   // duration of the display refresh cycle in nanoseconds, known at the time of the query (0 - unknown)
+    bool isVariableRefresh;     // the display has a variable refresh rate and "refreshDuration" is its shortest refresh cycle (D3D: always false)
+};
+
 // Threadsafe: yes
 NriStruct(SwapChainInterface) {
     Nri(Result)             (NRI_CALL *CreateSwapChain)         (NriRef(Device) device, const NriRef(SwapChainDesc) swapChainDesc, NriOut NriRef(SwapChain*) swapChain);
@@ -171,6 +182,11 @@ NriStruct(SwapChainInterface) {
 
     // Native object (IDXGISwapChain for D3D, VkSwapchainKHR for VK, CAMetalLayer* for METAL, WGPUSurface for WGPU)
     uint64_t                (NRI_CALL *GetSwapChainNativeObject)(const NriPtr(SwapChain) swapChain);
+
+    // Doesn't wait. Returns timings of presentations, which have become known since the previous call, in presentation order
+    // "presentTimingNum" - in: "presentTimings" capacity, out: number of returned timings
+    // D3D: reports the most recently displayed presentation only
+    Nri(Result)             (NRI_CALL *GetPresentTimings)       (NriRef(SwapChain) swapChain, NriPtr(PresentTiming) presentTimings, NonNriRef(uint32_t) presentTimingNum);
 };
 
 /*

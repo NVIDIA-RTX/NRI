@@ -41,6 +41,7 @@ struct SwapChainVK final : public DisplayDescHelper, DebugNameBase {
     Result AcquireNextTexture(FenceVK& acquireSemaphore, uint32_t& textureIndex);
     Result WaitForPresent(uint64_t presentId);
     Result Present(FenceVK& releaseSemaphore, uint64_t presentId);
+    Result GetPresentTimings(PresentTiming* presentTimings, uint32_t& presentTimingNum);
 
     Result SetLatencySleepMode(const LatencySleepMode& latencySleepMode);
     Result SetLatencyMarker(uint64_t presentId, LatencyMarker latencyMarker);
@@ -57,6 +58,8 @@ private:
     VkSurfaceKHR m_Surface = VK_NULL_HANDLE;
     QueueVK* m_Queue = nullptr;
     void* m_Hwnd = nullptr;
+    uint64_t m_PresentTimingDomainId = 0;
+    uint32_t m_PresentTimingPendingNum = 0; // requested and not yet returned, i.e. occupied slots of the timing queue
     uint32_t m_TextureIndex = 0;
     SwapChainBits m_Flags = SwapChainBits::NONE;
     bool m_OwnsNativeObjects = true;

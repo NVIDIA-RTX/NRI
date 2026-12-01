@@ -1135,6 +1135,12 @@ static Result NRI_CALL QueuePresent(SwapChain& swapChain, Fence& fence, uint64_t
     return ((SwapChainMetal&)swapChain).Present((FenceMetal&)fence, presentId);
 }
 
+static Result NRI_CALL GetPresentTimings(SwapChain&, PresentTiming*, uint32_t& presentTimingNum) {
+    presentTimingNum = 0;
+
+    return Result::UNSUPPORTED;
+}
+
 Result DeviceMetal::FillFunctionTable(SwapChainInterface& table) const {
     if (!m_Desc.features.swapChain)
         return Result::UNSUPPORTED;
@@ -1147,6 +1153,7 @@ Result DeviceMetal::FillFunctionTable(SwapChainInterface& table) const {
     table.WaitForPresent = ::WaitForPresent;
     table.QueuePresent = ::QueuePresent;
     table.GetSwapChainNativeObject = ::GetSwapChainNativeObject;
+    table.GetPresentTimings = ::GetPresentTimings;
 
     return Result::SUCCESS;
 }
