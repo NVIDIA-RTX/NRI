@@ -1975,18 +1975,8 @@ static inline ShaderTableMetal GetShaderTable(const StridedBufferRegion& region)
 }
 
 // Native ray tracing pipelines: "nri_ray_dispatch" reads heaps and root data like any native compute shader ("buffer(0-2)") and its arguments at
-// "ARGUMENT_SLOT_RAY_DISPATCH" ("NriRayDispatchArguments", "NRI.metal")
-void CommandBufferMetal::DispatchRaysNative(const DispatchRaysDesc& desc) {
-    RayDispatchArgumentsMetal args = {};
-    args.raygen = GetShaderTable(desc.raygenShaderRecord);
-    args.miss = GetShaderTable(desc.missShaderBindingTable);
-    args.hit = GetShaderTable(desc.hitShaderBindingTable);
-    args.callable = GetShaderTable(desc.callableShaderBindingTable);
-    args.width = desc.width;
-    args.height = desc.height;
-    args.depth = desc.depth;
-    args.functions = m_Pipeline->GetVisibleFunctionTableResourceID();
-
+// "ARGUMENT_SLOT_RAY_DISPATCH" ("NriRayDispatchArguments", "NRI.metal"). Returns the address of the arguments
+MTL::GPUAddress CommandBufferMetal::SetRayDispatchArgumentsNative(const RayDispatchArgumentsMetal& args) {
     BindArguments(BindPoint::COMPUTE);
 
     // "nri_ray_dispatch" always declares heaps and root data, Metal validation requires them to be bound even if unused (no descriptor pool,
@@ -2005,9 +1995,57 @@ void CommandBufferMetal::DispatchRaysNative(const DispatchRaysDesc& desc) {
     if (!m_Compute.layout || m_Compute.root.empty())
         SetArgumentAddress(ARGUMENT_SLOT_ROOT, zeros);
 
-    SetArgumentAddress(ARGUMENT_SLOT_RAY_DISPATCH, Upload(&args, sizeof(args)));
+    const MTL::GPUAddress address = Upload(&args, sizeof(args));
+    if (address)
+        SetArgumentAddress(ARGUMENT_SLOT_RAY_DISPATCH, address);
+
+    return address;
+}
+
+void CommandBufferMetal::DispatchRaysNative(const DispatchRaysDesc& desc) {
+    RayDispatchArgumentsMetal args = {};
+    args.raygen = GetShaderTable(desc.raygenShaderRecord);
+    args.miss = GetShaderTable(desc.missShaderBindingTable);
+    args.hit = GetShaderTable(desc.hitShaderBindingTable);
+    args.callable = GetShaderTable(desc.callableShaderBindingTable);
+    args.width = desc.width;
+    args.height = desc.height;
+    args.depth = desc.depth;
+    args.functions = m_Pipeline->GetVisibleFunctionTableResourceID();
+
+    if (!SetRayDispatchArgumentsNative(args))
+        return;
+
     SetComputeState(m_Arguments, m_Pipeline->GetComputePipeline());
     m_ComputeEncoder->dispatchThreads(MTL::Size(desc.width, desc.height, desc.depth), m_Pipeline->GetThreadGroupSize());
+}
+
+// "nri_prepare_rays_indirect_native" fills the arguments (except the function table) and "MTLDispatchThreadsIndirectArguments" on the GPU
+void CommandBufferMetal::DispatchRaysIndirectNative(const Buffer& buffer, uint64_t offset) {
+    MTL::ComputePipelineState* prepareRays = GetInternalKernel(InternalKernelMetal::PREPARE_RAYS_INDIRECT_NATIVE);
+
+    if (!prepareRays)
+        return;
+
+    RayDispatchArgumentsMetal rayArgs = {};
+    rayArgs.functions = m_Pipeline->GetVisibleFunctionTableResourceID();
+
+    PrepareRaysIndirectNativeArgsMetal args = {};
+    args.src = ((const BufferMetal&)buffer).GetGpuAddress() + offset;
+    args.dst = SetRayDispatchArgumentsNative(rayArgs);
+    args.dispatch = Upload(nullptr, sizeof(MTL::DispatchThreadsIndirectArguments));
+
+    if (!args.dst || !args.dispatch)
+        return;
+
+    auto* encoder = BeginCompute();
+    m_InternalArguments->setAddress(Upload(&args, sizeof(args)), INTERNAL_SLOT_CONSTANTS);
+    SetComputeState(m_InternalArguments, prepareRays);
+    encoder->dispatchThreads(MTL::Size(1, 1, 1), MTL::Size(1, 1, 1));
+    encoder->barrierAfterEncoderStages(MTL::StageDispatch, MTL::StageDispatch, MTL4::VisibilityOptionDevice);
+
+    SetComputeState(m_Arguments, m_Pipeline->GetComputePipeline());
+    encoder->dispatchThreads(args.dispatch);
 }
 
 #if NRI_ENABLE_METAL_SHADER_CONVERTER
@@ -2064,8 +2102,7 @@ NRI_INLINE void CommandBufferMetal::CmdDispatchRays(const DispatchRaysDesc& desc
 
 NRI_INLINE void CommandBufferMetal::CmdDispatchRaysIndirect(const Buffer& buffer, uint64_t offset) {
     if (!m_Pipeline->IsConverted()) {
-        NRI_REPORT_WARNING(&m_Device, "'CmdDispatchRaysIndirect' is not supported for native ray tracing pipelines yet");
-        RecordFailure(Result::UNSUPPORTED);
+        DispatchRaysIndirectNative(buffer, offset);
         return;
     }
 
@@ -2099,9 +2136,8 @@ NRI_INLINE void CommandBufferMetal::CmdDispatchRays(const DispatchRaysDesc& desc
     DispatchRaysNative(desc);
 }
 
-NRI_INLINE void CommandBufferMetal::CmdDispatchRaysIndirect(const Buffer&, uint64_t) {
-    NRI_REPORT_WARNING(&m_Device, "'CmdDispatchRaysIndirect' is not supported for native ray tracing pipelines yet");
-    RecordFailure(Result::UNSUPPORTED);
+NRI_INLINE void CommandBufferMetal::CmdDispatchRaysIndirect(const Buffer& buffer, uint64_t offset) {
+    DispatchRaysIndirectNative(buffer, offset);
 }
 
 #endif

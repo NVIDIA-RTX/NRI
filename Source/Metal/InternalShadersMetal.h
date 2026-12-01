@@ -14,6 +14,7 @@ enum class InternalKernelMetal : uint8_t {
     COPY_TOP_LEVEL_HEADER,
     COPY_WORDS,
     PREPARE_RAYS_INDIRECT,
+    PREPARE_RAYS_INDIRECT_NATIVE,
 
     // "CLEAR_STORAGE_TEXTURE + dimension * 3 + type", see "GetClearStorageKernel"
     CLEAR_STORAGE_TEXTURE,
@@ -47,6 +48,13 @@ struct CopyWordsArgsMetal {
 struct PrepareRaysIndirectArgsMetal {
     MTL::GPUAddress src;      // "DispatchRaysIndirectDesc"
     MTL::GPUAddress dst;      // "IRDispatchRaysArgument::DispatchRaysDesc"
+    MTL::GPUAddress dispatch; // "MTLDispatchThreadsIndirectArguments"
+};
+
+// "nri_prepare_rays_indirect_native"
+struct PrepareRaysIndirectNativeArgsMetal {
+    MTL::GPUAddress src;      // "DispatchRaysIndirectDesc"
+    MTL::GPUAddress dst;      // "NriRayDispatchArguments"
     MTL::GPUAddress dispatch; // "MTLDispatchThreadsIndirectArguments"
 };
 

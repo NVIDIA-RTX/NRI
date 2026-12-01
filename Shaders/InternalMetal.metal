@@ -304,8 +304,48 @@ kernel void nri_prepare_rays_indirect(constant PrepareRaysIndirectArgs& args [[b
     args.dispatch[5] = 1;
 }
 
+// Native ray tracing pipelines: "DispatchRaysIndirectDesc" -> "NriRayDispatchArguments" (the function table is already set) + "MTLDispatchThreadsIndirectArguments"
+struct DispatchRaysIndirectDesc {
+    ulong raygenAddress;
+    ulong raygenSize;
+    NriShaderTable miss;
+    NriShaderTable hit;
+    NriShaderTable callable;
+    uint width;
+    uint height;
+    uint depth;
+};
+
+struct PrepareRaysIndirectNativeArgs {
+    device const DispatchRaysIndirectDesc* src;
+    device NriRayDispatchArguments* dst;
+    device uint* dispatch;
+};
+
+kernel void nri_prepare_rays_indirect_native(constant PrepareRaysIndirectNativeArgs& args [[buffer(3)]]) {
+    const DispatchRaysIndirectDesc desc = *args.src;
+
+    args.dst->raygen.startAddress = desc.raygenAddress;
+    args.dst->raygen.size = desc.raygenSize;
+    args.dst->raygen.stride = desc.raygenSize;
+    args.dst->miss = desc.miss;
+    args.dst->hit = desc.hit;
+    args.dst->callable = desc.callable;
+    args.dst->width = desc.width;
+    args.dst->height = desc.height;
+    args.dst->depth = desc.depth;
+
+    // "MTLDispatchThreadsIndirectArguments": width, height, depth + 8x8x1 threadgroups
+    args.dispatch[0] = desc.width;
+    args.dispatch[1] = desc.height;
+    args.dispatch[2] = desc.depth;
+    args.dispatch[3] = 8;
+    args.dispatch[4] = 8;
+    args.dispatch[5] = 1;
+}
+
 //============================================================================================================================================================================================
-// Native ray tracing pipelines: the compute function, the app's ray generation, miss and closest-hit shaders are statically linked visible functions.
+// Native ray tracing pipelines: the compute function, the app's shaders are statically linked visible functions.
 // Visible functions can't bind arguments, so the heaps and root data are passed to them in "NriRayContext"
 
 kernel void nri_ray_dispatch(constant NriDescriptorEntry* resourceHeap [[buffer(0)]],
