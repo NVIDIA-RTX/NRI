@@ -1460,6 +1460,26 @@ Result PipelineMetal::CreateConvertedRayTracing(const RayTracingPipelineDesc& de
         if (shader.stage == StageBits::INTERSECTION_SHADER || shader.stage == StageBits::ANY_HIT_SHADER)
             continue;
 
+        // Closest-hit shaders of procedural hit groups read user-defined attributes, the converter needs the hit group type
+        if (shader.stage == StageBits::CLOSEST_HIT_SHADER) {
+            bool isProcedural = false;
+
+            for (uint32_t j = 0; j < desc.shaderGroupNum; j++) {
+                const uint32_t* indices = desc.shaderGroups[j].shaderIndices;
+                bool hasShader = false;
+                bool hasIntersection = false;
+
+                for (uint32_t k = 0; k < 3; k++) {
+                    hasShader |= indices[k] == i + 1;
+                    hasIntersection |= indices[k] && shaderLibrary.shaders[indices[k] - 1].stage == StageBits::INTERSECTION_SHADER;
+                }
+
+                isProcedural |= hasShader && hasIntersection;
+            }
+
+            IRCompilerSetHitgroupType(compiler, isProcedural ? IRHitGroupTypeProceduralPrimitive : IRHitGroupTypeTriangles);
+        }
+
         const char* entry = shader.entryPointName ? shader.entryPointName : "main";
         IRObject* input = IRObjectCreateFromDXIL((const uint8_t*)shader.bytecode, shader.size, IRBytecodeOwnershipNone);
         IRError* error = nullptr;
@@ -1506,8 +1526,10 @@ Result PipelineMetal::CreateConvertedRayTracing(const RayTracingPipelineDesc& de
 
         IRCompilerSetHitgroupType(compiler, intersection ? IRHitGroupTypeProceduralPrimitive : IRHitGroupTypeTriangles);
 
+        // Any-hit shaders of triangle hit groups are compiled alone ("combining" without an intersection shader fails with "IRErrorCodeInvalidRaytracingAttribute")
         IRError* error = nullptr;
-        IRObject* output = IRCompilerAllocCombineCompileAndLink(compiler, intersectionEntry, intersectionIR, anyHitEntry, anyHitIR, &error);
+        IRObject* output = intersection ? IRCompilerAllocCombineCompileAndLink(compiler, intersectionEntry, intersectionIR, anyHitEntry, anyHitIR, &error)
+                                        : IRCompilerAllocCompileAndLink(compiler, anyHitEntry, anyHitIR, &error);
 
         const uint32_t slot = shaderLibrary.shaderNum + i;
         const char* entry = intersection ? intersectionEntry : anyHitEntry;
