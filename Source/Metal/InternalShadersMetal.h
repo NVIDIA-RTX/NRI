@@ -54,7 +54,8 @@ struct PrepareRaysIndirectArgsMetal {
 struct ShaderIdentifierMetal {
     uint64_t intersectionShaderHandle; // visible function table index, 0 - none
     uint64_t shaderHandle;             // visible function table index, 0 - none
-    uint64_t reserved[2];
+    uint64_t anyHitShaderHandle;       // visible function table index, 0 - none
+    uint64_t reserved;
 };
 
 struct ShaderTableMetal {

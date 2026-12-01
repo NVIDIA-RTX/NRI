@@ -1217,14 +1217,54 @@ Result PipelineMetal::Create(const RayTracingPipelineDesc& desc) {
 Result PipelineMetal::CreateNativeRayTracing(const RayTracingPipelineDesc& desc) {
     const ShaderLibraryDesc& shaderLibrary = *desc.shaderLibrary;
 
+    bool hasCallable = false;
+    bool hasIntersection = false;
+
     for (uint32_t i = 0; i < shaderLibrary.shaderNum; i++) {
         const StageBits stage = shaderLibrary.shaders[i].stage;
+        const uint32_t bits = (uint32_t)stage;
 
-        if (stage != StageBits::RAYGEN_SHADER && stage != StageBits::MISS_SHADER && stage != StageBits::CLOSEST_HIT_SHADER) {
-            NRI_REPORT_WARNING(&m_Device, "Native ray tracing pipelines support only ray generation, miss and closest-hit shaders");
+        if (!(stage & StageBits::RAY_TRACING_SHADERS) || (bits & (bits - 1)) != 0) {
+            NRI_REPORT_WARNING(&m_Device, "'shaderLibrary->shaders[%u].stage' must be a single ray tracing stage", i);
 
-            return Result::UNSUPPORTED;
+            return Result::INVALID_ARGUMENT;
         }
+
+        hasCallable |= stage == StageBits::CALLABLE_SHADER;
+        hasIntersection |= stage == StageBits::INTERSECTION_SHADER;
+    }
+
+    // Shader group identifiers: shader indices are 1-based, i.e. the visible function table slot
+    m_ShaderGroupIdentifiers.resize(desc.shaderGroupNum * sizeof(ShaderIdentifierMetal));
+
+    for (uint32_t i = 0; i < desc.shaderGroupNum; i++) {
+        ShaderIdentifierMetal identifier = {};
+
+        for (uint32_t index : desc.shaderGroups[i].shaderIndices) {
+            if (!index)
+                continue;
+
+            if (index > shaderLibrary.shaderNum) {
+                NRI_REPORT_WARNING(&m_Device, "'shaderGroups[%u].shaderIndices' is out of range", i);
+
+                return Result::INVALID_ARGUMENT;
+            }
+
+            const StageBits stage = shaderLibrary.shaders[index - 1].stage;
+            uint64_t& handle = stage == StageBits::INTERSECTION_SHADER ? identifier.intersectionShaderHandle
+                : stage == StageBits::ANY_HIT_SHADER                    ? identifier.anyHitShaderHandle
+                                                                        : identifier.shaderHandle;
+
+            if (handle) {
+                NRI_REPORT_WARNING(&m_Device, "'shaderGroups[%u]' has more than one shader of a stage", i);
+
+                return Result::INVALID_ARGUMENT;
+            }
+
+            handle = index;
+        }
+
+        memcpy(m_ShaderGroupIdentifiers.data() + i * sizeof(identifier), &identifier, sizeof(identifier));
     }
 
     AutoreleasePoolMetal autoreleasePool; // "NS::Error" is autoreleased
@@ -1286,9 +1326,13 @@ Result PipelineMetal::CreateNativeRayTracing(const RayTracingPipelineDesc& desc)
         pipelineDesc->setComputeFunctionDescriptor(dispatchFunction);
         pipelineDesc->setStaticLinkingDescriptor(linking);
 
-        // Call depth: ray generation, a closest-hit or miss shader per recursion level, plus one (validated with "recursionMaxDepth = 1")
+        // Call depth: ray generation, then per recursion level a closest-hit or miss shader, or an intersection shader and the any-hit shader
+        // it calls ("NriReportHit"), plus one. Callable shaders get 2 more levels
+        const uint32_t recursionDepth = std::max(desc.recursionMaxDepth, 1u);
+        const uint32_t callStackDepth = 2 + recursionDepth + (hasIntersection ? 1 : 0) + (hasCallable ? 2 : 0);
+
         MTL4::PipelineStageDynamicLinkingDescriptor* dynamicLinking = MTL4::PipelineStageDynamicLinkingDescriptor::alloc()->init();
-        dynamicLinking->setMaxCallStackDepth(desc.recursionMaxDepth + 2);
+        dynamicLinking->setMaxCallStackDepth(callStackDepth);
 
         const bool failOnCacheMiss = desc.flags & RayTracingPipelineBits::FAIL_ON_CACHE_MISS;
 
@@ -1325,22 +1369,6 @@ Result PipelineMetal::CreateNativeRayTracing(const RayTracingPipelineDesc& desc)
             }
         } else
             result = Result::OUT_OF_MEMORY;
-    }
-
-    // Shader group identifiers: "shaderIndices" are 1-based, i.e. the visible function table slot
-    if (result == Result::SUCCESS) {
-        m_ShaderGroupIdentifiers.resize(desc.shaderGroupNum * sizeof(ShaderIdentifierMetal));
-
-        for (uint32_t i = 0; i < desc.shaderGroupNum; i++) {
-            ShaderIdentifierMetal identifier = {};
-
-            for (uint32_t index : desc.shaderGroups[i].shaderIndices) {
-                if (index)
-                    identifier.shaderHandle = index;
-            }
-
-            memcpy(m_ShaderGroupIdentifiers.data() + i * sizeof(identifier), &identifier, sizeof(identifier));
-        }
     }
 
     // Cleanup
