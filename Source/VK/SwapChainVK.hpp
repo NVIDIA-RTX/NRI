@@ -487,27 +487,10 @@ Result SwapChainVK::Create(const SwapChainDesc& swapChainDesc) {
         VkResult vkResult = vk.SetSwapchainPresentTimingQueueSizeEXT(m_Device, m_Handle, PRESENT_TIMING_QUEUE_SIZE);
         NRI_RETURN_ON_BAD_VKRESULT(&m_Device, vkResult, "vkSetSwapchainPresentTimingQueueSizeEXT");
 
-        VkSwapchainTimeDomainPropertiesEXT timeDomainProps = {VK_STRUCTURE_TYPE_SWAPCHAIN_TIME_DOMAIN_PROPERTIES_EXT};
-        vkResult = vk.GetSwapchainTimeDomainPropertiesEXT(m_Device, m_Handle, &timeDomainProps, nullptr);
-        NRI_RETURN_ON_BAD_VKRESULT(&m_Device, vkResult, "vkGetSwapchainTimeDomainPropertiesEXT");
+        result = UpdatePresentTimingDomain();
 
-        Scratch<VkTimeDomainKHR> timeDomains = NRI_ALLOCATE_SCRATCH(m_Device, VkTimeDomainKHR, timeDomainProps.timeDomainCount);
-        Scratch<uint64_t> timeDomainIds = NRI_ALLOCATE_SCRATCH(m_Device, uint64_t, timeDomainProps.timeDomainCount);
-        timeDomainProps.pTimeDomains = timeDomains;
-        timeDomainProps.pTimeDomainIds = timeDomainIds;
-
-        vkResult = vk.GetSwapchainTimeDomainPropertiesEXT(m_Device, m_Handle, &timeDomainProps, nullptr);
-        NRI_RETURN_ON_BAD_VKRESULT(&m_Device, vkResult, "vkGetSwapchainTimeDomainPropertiesEXT");
-
-        // Always advertised: each present stage has its own clock, which "vkGetCalibratedTimestampsKHR" relates to the CPU clock
-        allowPresentTiming = false;
-
-        for (uint32_t i = 0; i < timeDomainProps.timeDomainCount && !allowPresentTiming; i++) {
-            if (timeDomains[i] == VK_TIME_DOMAIN_PRESENT_STAGE_LOCAL_EXT) {
-                m_PresentTimingDomainId = timeDomainIds[i];
-                allowPresentTiming = true;
-            }
-        }
+        if (result != Result::SUCCESS)
+            return result;
     }
 
     // Latency fence
@@ -704,6 +687,43 @@ NRI_INLINE Result SwapChainVK::Present(FenceVK& releaseSemaphore, uint64_t prese
     return Result::SUCCESS;
 }
 
+Result SwapChainVK::UpdatePresentTimingDomain(uint64_t preferredDomainId) {
+    const auto& vk = m_Device.GetDispatchTable();
+
+    for (;;) {
+        VkSwapchainTimeDomainPropertiesEXT timeDomainProps = {VK_STRUCTURE_TYPE_SWAPCHAIN_TIME_DOMAIN_PROPERTIES_EXT};
+        VkResult vkResult = vk.GetSwapchainTimeDomainPropertiesEXT(m_Device, m_Handle, &timeDomainProps, nullptr);
+        NRI_RETURN_ON_BAD_VKRESULT(&m_Device, vkResult, "vkGetSwapchainTimeDomainPropertiesEXT");
+
+        Scratch<VkTimeDomainKHR> timeDomains = NRI_ALLOCATE_SCRATCH(m_Device, VkTimeDomainKHR, timeDomainProps.timeDomainCount);
+        Scratch<uint64_t> timeDomainIds = NRI_ALLOCATE_SCRATCH(m_Device, uint64_t, timeDomainProps.timeDomainCount);
+        timeDomainProps.pTimeDomains = timeDomains;
+        timeDomainProps.pTimeDomainIds = timeDomainIds;
+
+        uint64_t timeDomainsCounter = 0;
+        vkResult = vk.GetSwapchainTimeDomainPropertiesEXT(m_Device, m_Handle, &timeDomainProps, &timeDomainsCounter);
+        NRI_RETURN_ON_BAD_VKRESULT(&m_Device, vkResult, "vkGetSwapchainTimeDomainPropertiesEXT");
+
+        if (vkResult == VK_INCOMPLETE)
+            continue;
+
+        // A present-stage-local domain is always supported; prefer the domain actually used by the presentation engine
+        bool isFound = false;
+
+        for (uint32_t i = 0; i < timeDomainProps.timeDomainCount; i++) {
+            if (timeDomains[i] == VK_TIME_DOMAIN_PRESENT_STAGE_LOCAL_EXT && (!isFound || timeDomainIds[i] == preferredDomainId)) {
+                m_PresentTimingDomainId = timeDomainIds[i];
+                isFound = true;
+            }
+        }
+
+        NRI_CHECK(isFound, "A present-stage-local time domain must be supported");
+        m_PresentTimingDomainsCounter = timeDomainsCounter;
+
+        return Result::SUCCESS;
+    }
+}
+
 NRI_INLINE Result SwapChainVK::GetPresentTimings(PresentTiming* presentTimings, uint32_t& presentTimingNum) {
     if (!(m_Flags & SwapChainBits::PRESENT_TIMING)) {
         presentTimingNum = 0;
@@ -721,6 +741,7 @@ NRI_INLINE Result SwapChainVK::GetPresentTimings(PresentTiming* presentTimings, 
     Scratch<VkPastPresentationTimingEXT> pastTimings = NRI_ALLOCATE_SCRATCH(m_Device, VkPastPresentationTimingEXT, presentTimingNum);
 
     for (uint32_t i = 0; i < presentTimingNum; i++) {
+        stageTimes[i] = {};
         pastTimings[i] = {VK_STRUCTURE_TYPE_PAST_PRESENTATION_TIMING_EXT};
         pastTimings[i].presentStageCount = 1;
         pastTimings[i].pPresentStages = &stageTimes[i];
@@ -748,33 +769,31 @@ NRI_INLINE Result SwapChainVK::GetPresentTimings(PresentTiming* presentTimings, 
     vkResult = vk.GetSwapchainTimingPropertiesEXT(m_Device, m_Handle, &timingProps, nullptr);
     NRI_RETURN_ON_BAD_VKRESULT(&m_Device, vkResult, "vkGetSwapchainTimingPropertiesEXT");
 
+    if (pastTimingProps.timeDomainsCounter != m_PresentTimingDomainsCounter) {
+        Result result = UpdatePresentTimingDomain();
+
+        if (result != Result::SUCCESS)
+            return result;
+    }
+
     // The present stage clock and the CPU clock at the same moment
     VkSwapchainCalibratedTimestampInfoEXT swapchainTimestampInfo = {VK_STRUCTURE_TYPE_SWAPCHAIN_CALIBRATED_TIMESTAMP_INFO_EXT};
     swapchainTimestampInfo.swapchain = m_Handle;
     swapchainTimestampInfo.presentStage = VK_PRESENT_STAGE_IMAGE_FIRST_PIXEL_OUT_BIT_EXT;
-    swapchainTimestampInfo.timeDomainId = m_PresentTimingDomainId;
 
     VkCalibratedTimestampInfoKHR timestampInfos[2] = {};
-    {
-        // Present stage
-        timestampInfos[0].sType = VK_STRUCTURE_TYPE_CALIBRATED_TIMESTAMP_INFO_KHR;
-        timestampInfos[0].pNext = &swapchainTimestampInfo;
-        timestampInfos[0].timeDomain = VK_TIME_DOMAIN_PRESENT_STAGE_LOCAL_EXT;
-
-        // CPU
-        timestampInfos[1].sType = VK_STRUCTURE_TYPE_CALIBRATED_TIMESTAMP_INFO_KHR;
-        timestampInfos[1].timeDomain = m_Device.GetCalibratedTimestampCPUTimeDomain();
-    }
+    timestampInfos[0].sType = VK_STRUCTURE_TYPE_CALIBRATED_TIMESTAMP_INFO_KHR;
+    timestampInfos[0].pNext = &swapchainTimestampInfo;
+    timestampInfos[0].timeDomain = VK_TIME_DOMAIN_PRESENT_STAGE_LOCAL_EXT;
+    timestampInfos[1].sType = VK_STRUCTURE_TYPE_CALIBRATED_TIMESTAMP_INFO_KHR;
+    timestampInfos[1].timeDomain = m_Device.GetCalibratedTimestampCPUTimeDomain();
 
     uint64_t timestamps[2] = {};
-    uint64_t maxDeviation = 0;
-
-    vkResult = vk.GetCalibratedTimestampsEXT(m_Device, 2, timestampInfos, timestamps, &maxDeviation);
-    NRI_RETURN_ON_BAD_VKRESULT(&m_Device, vkResult, "vkGetCalibratedTimestampsKHR");
+    bool isCalibrated = false;
 
     for (uint32_t i = 0; i < presentTimingNum; i++) {
         const VkPastPresentationTimingEXT& pastTiming = pastTimings[i];
-        uint64_t stageTime = stageTimes[i].time; // 0 - not displayed
+        uint64_t stageTime = stageTimes[i].time;
 
         PresentTiming& presentTiming = presentTimings[i];
         presentTiming = {};
@@ -782,10 +801,33 @@ NRI_INLINE Result SwapChainVK::GetPresentTimings(PresentTiming* presentTimings, 
         presentTiming.refreshDuration = timingProps.refreshDuration;
         presentTiming.isVariableRefresh = timingProps.refreshInterval == UINT64_MAX;
 
-        if (stageTime != 0 && pastTiming.timeDomainId == m_PresentTimingDomainId) {
-            int64_t ticksFromNow = NanosecondsToCpuTicks((int64_t)(stageTime - timestamps[0]), timestampInfos[1].timeDomain);
-            presentTiming.displayTime = (uint64_t)((int64_t)timestamps[1] + ticksFromNow);
+        if (stageTime == 0 || pastTiming.timeDomain != VK_TIME_DOMAIN_PRESENT_STAGE_LOCAL_EXT)
+            continue;
+
+        if (pastTiming.timeDomainId != m_PresentTimingDomainId) {
+            Result result = UpdatePresentTimingDomain(pastTiming.timeDomainId);
+
+            if (result != Result::SUCCESS)
+                return result;
+
+            if (pastTiming.timeDomainId != m_PresentTimingDomainId)
+                continue;
         }
+
+        if (!isCalibrated || swapchainTimestampInfo.timeDomainId != pastTiming.timeDomainId) {
+            swapchainTimestampInfo.timeDomainId = pastTiming.timeDomainId;
+            uint64_t maxDeviation = 0;
+            vkResult = vk.GetCalibratedTimestampsEXT(m_Device, 2, timestampInfos, timestamps, &maxDeviation);
+            NRI_RETURN_ON_BAD_VKRESULT(&m_Device, vkResult, "vkGetCalibratedTimestampsKHR");
+            isCalibrated = true;
+        }
+
+        // A domain can disappear between the properties query and calibration
+        if (timestamps[0] == 0)
+            continue;
+
+        int64_t ticksFromNow = NanosecondsToCpuTicks((int64_t)(stageTime - timestamps[0]), timestampInfos[1].timeDomain);
+        presentTiming.displayTime = (uint64_t)((int64_t)timestamps[1] + ticksFromNow);
     }
 
     return Result::SUCCESS;
