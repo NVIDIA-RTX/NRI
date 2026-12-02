@@ -290,7 +290,7 @@ NRI_INLINE Result SwapChainD3D12::GetPresentTimings(PresentTiming* presentTiming
 
     presentTimingNum = 0;
 
-    // The presentation on screen at the last vblank, the vblank it got there and the time of the last vblank
+    // The last displayed presentation and a vblank sample, which may precede its display
     DXGI_FRAME_STATISTICS frameStatistics = {};
     HRESULT hr = m_SwapChain->GetFrameStatistics(&frameStatistics);
 
@@ -319,9 +319,10 @@ NRI_INLINE Result SwapChainD3D12::GetPresentTimings(PresentTiming* presentTiming
     m_SyncRefreshCount = frameStatistics.SyncRefreshCount;
 
     // The presentation on screen, if it's a tracked one not reported yet
-    uint32_t refreshesSincePresent = frameStatistics.SyncRefreshCount - frameStatistics.PresentRefreshCount;
+    // Signed modular difference: the sync sample can precede or follow presentation
+    int64_t refreshOffset = (int32_t)(frameStatistics.PresentRefreshCount - frameStatistics.SyncRefreshCount);
 
-    if (refreshesSincePresent != 0 && m_RefreshDuration == 0)
+    if (refreshOffset != 0 && m_RefreshDuration == 0)
         return Result::SUCCESS;
 
     uint32_t historyNum = std::min(m_PresentCountNum, (uint32_t)m_PresentCounts.size());
@@ -336,7 +337,7 @@ NRI_INLINE Result SwapChainD3D12::GetPresentTimings(PresentTiming* presentTiming
             PresentTiming& presentTiming = presentTimings[0];
             presentTiming = {};
             presentTiming.presentId = entry.presentId;
-            presentTiming.displayTime = syncQPCTime - refreshesSincePresent * m_RefreshDuration;
+            presentTiming.displayTime = (uint64_t)((int64_t)syncQPCTime + refreshOffset * (int64_t)m_RefreshDuration);
             presentTiming.refreshDuration = (uint64_t)((double)m_RefreshDuration * 1e9 / (double)frequency.QuadPart);
 
             m_ReportedPresentId = entry.presentId;
