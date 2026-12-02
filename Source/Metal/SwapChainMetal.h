@@ -2,6 +2,8 @@
 
 #pragma once
 
+#include <memory>
+
 namespace nri {
 
 struct SwapChainMetal final : public DebugNameBase {
@@ -28,8 +30,21 @@ struct SwapChainMetal final : public DebugNameBase {
     Result Present(FenceMetal& fence, uint64_t presentId);
     Result WaitForPresent(uint64_t presentId);
     Result GetDisplayDesc(DisplayDesc& desc);
+    Result GetPresentTimings(PresentTiming* presentTimings, uint32_t& presentTimingNum);
 
 private:
+    struct PresentTimingState {
+        struct Entry {
+            PresentTiming timing = {};
+            bool isReady = false;
+        };
+
+        Lock lock;
+        std::array<Entry, 64> entries = {};
+        uint32_t readIndex = 0;
+        uint32_t entryNum = 0;
+    };
+
     void ReleaseDrawable();
 
     DeviceMetal& m_Device;
@@ -40,6 +55,8 @@ private:
     MTL::SharedEvent* m_PresentEvent = nullptr; // the latest presented "presentId" (retained by presented handlers)
     Vector<TextureMetal*> m_Textures;
     Vector<const MTL::Texture*> m_DrawableTextures; // identity of the drawable texture last seen in each slot (not retained)
+    // Handlers can outlive the swap chain, device and allocation callbacks; the state uses the standard allocator
+    std::shared_ptr<PresentTimingState> m_PresentTimingState;
     TextureDesc m_TextureDesc = {};
     uint32_t m_TextureIndex = 0;
     uint32_t m_NextSlot = 0;

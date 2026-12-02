@@ -151,12 +151,12 @@ NriStruct(DisplayDesc) {
     bool isHDR;
 };
 
-// Times are CPU timestamps, i.e. "timestampCPU" of "GetCalibratedTimestamps" (QPC ticks on Windows, "CLOCK_MONOTONIC" nanoseconds otherwise)
+// "displayTime" uses the CPU clock of "GetCalibratedTimestamps": QPC ticks on Windows, uptime nanoseconds on METAL, monotonic nanoseconds on VK
 NriStruct(PresentTiming) {
     uint64_t presentId;         // the non-zero "presentId" passed to "QueuePresent"
-    uint64_t displayTime;       // when the first pixel of the image left for the display (0 - the image has not been displayed)
+    uint64_t displayTime;       // when the first pixel of the image left for the display (0 - not displayed or timing unavailable)
     uint64_t refreshDuration;   // duration of the display refresh cycle in nanoseconds, known at the time of the query (0 - unknown)
-    bool isVariableRefresh;     // the display has a variable refresh rate and "refreshDuration" is its shortest refresh cycle (D3D: always false)
+    bool isVariableRefresh;     // the display has a variable refresh rate and "refreshDuration" is its shortest refresh cycle (false if unknown)
 };
 
 // Threadsafe: yes
@@ -185,7 +185,8 @@ NriStruct(SwapChainInterface) {
 
     // Doesn't wait. Returns timings of presentations, which have become known since the previous call, in presentation order
     // "presentTimingNum" - in: "presentTimings" capacity, out: number of returned timings
-    // D3D: reports the most recently displayed presentation only
+    // Timing storage is finite: poll regularly; presentations can be omitted when storage is full
+    // D3D12: reports the most recently displayed presentation only. METAL: refresh duration and variable-refresh status are unknown
     Nri(Result)             (NRI_CALL *GetPresentTimings)       (NriRef(SwapChain) swapChain, NriPtr(PresentTiming) presentTimings, NonNriRef(uint32_t) presentTimingNum);
 };
 

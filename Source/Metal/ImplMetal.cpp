@@ -1135,10 +1135,8 @@ static Result NRI_CALL QueuePresent(SwapChain& swapChain, Fence& fence, uint64_t
     return ((SwapChainMetal&)swapChain).Present((FenceMetal&)fence, presentId);
 }
 
-static Result NRI_CALL GetPresentTimings(SwapChain&, PresentTiming*, uint32_t& presentTimingNum) {
-    presentTimingNum = 0;
-
-    return Result::UNSUPPORTED;
+static Result NRI_CALL GetPresentTimings(SwapChain& swapChain, PresentTiming* presentTimings, uint32_t& presentTimingNum) {
+    return ((SwapChainMetal&)swapChain).GetPresentTimings(presentTimings, presentTimingNum);
 }
 
 Result DeviceMetal::FillFunctionTable(SwapChainInterface& table) const {
