@@ -61,7 +61,7 @@ private:
     void* m_Hwnd = nullptr;
     uint64_t m_PresentTimingDomainId = 0;
     uint64_t m_PresentTimingDomainsCounter = 0;
-    uint32_t m_PresentTimingPendingNum = 0; // requested and not yet returned, i.e. occupied slots of the timing queue
+    uint32_t m_PresentTimingPendingNum = 0; // includes incomplete reports
     uint32_t m_TextureIndex = 0;
     SwapChainBits m_Flags = SwapChainBits::NONE;
     bool m_OwnsNativeObjects = true;

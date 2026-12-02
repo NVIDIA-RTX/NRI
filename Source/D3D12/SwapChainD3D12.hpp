@@ -241,8 +241,6 @@ NRI_INLINE Result SwapChainD3D12::WaitForPresent(uint64_t presentId) {
 }
 
 NRI_INLINE Result SwapChainD3D12::Present(uint64_t presentId) {
-    MaybeUnused(presentId);
-
 #if NRI_ENABLE_NVAPI
     if ((m_Flags & SwapChainBits::ALLOW_LOW_LATENCY) && presentId != 0)
         SetLatencyMarker(presentId, (LatencyMarker)PRESENT_START);
@@ -252,7 +250,7 @@ NRI_INLINE Result SwapChainD3D12::Present(uint64_t presentId) {
     bool allowTearing = (m_Flags & SwapChainBits::ALLOW_TEARING) != 0;
     uint32_t flags = (!vsync && allowTearing) ? DXGI_PRESENT_ALLOW_TEARING : 0;
 
-    // Present timing: frame statistics identify presentations by "present count", which must be the one of this "Present"
+    // Keep each native present count paired with its presentation under concurrent calls
     HRESULT hr = S_OK;
 
     if (m_Flags & SwapChainBits::PRESENT_TIMING) {
@@ -296,17 +294,16 @@ NRI_INLINE Result SwapChainD3D12::GetPresentTimings(PresentTiming* presentTiming
     DXGI_FRAME_STATISTICS frameStatistics = {};
     HRESULT hr = m_SwapChain->GetFrameStatistics(&frameStatistics);
 
-    // A gap in the statistics (i.e. a mode change), not an error
+    // A mode change invalidates the refresh-period estimate
     if (hr == DXGI_ERROR_FRAME_STATISTICS_DISJOINT) {
         m_SyncRefreshCount = 0;
-        m_RefreshDuration = 0; // the refresh cycle may have changed too
+        m_RefreshDuration = 0;
 
         return Result::SUCCESS;
     }
 
     NRI_RETURN_ON_BAD_HRESULT(&m_Device, hr, "IDXGISwapChain::GetFrameStatistics");
 
-    // No vblank time (i.e. no physical display): nothing is known about the presentations
     uint64_t syncQPCTime = (uint64_t)frameStatistics.SyncQPCTime.QuadPart;
 
     if (syncQPCTime == 0)
@@ -318,8 +315,7 @@ NRI_INLINE Result SwapChainD3D12::GetPresentTimings(PresentTiming* presentTiming
     m_SyncQPCTime = syncQPCTime;
     m_SyncRefreshCount = frameStatistics.SyncRefreshCount;
 
-    // The presentation on screen, if it's a tracked one not reported yet
-    // Signed modular difference: the sync sample can precede or follow presentation
+    // The sync sample can precede or follow the displayed presentation
     int64_t refreshOffset = (int32_t)(frameStatistics.PresentRefreshCount - frameStatistics.SyncRefreshCount);
 
     if (refreshOffset != 0 && m_RefreshDuration == 0)

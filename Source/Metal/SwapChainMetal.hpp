@@ -180,7 +180,7 @@ NRI_INLINE Result SwapChainMetal::Present(FenceMetal& fence, uint64_t presentId)
         const auto& state = m_PresentTimingState;
         ExclusiveScope lock(state->lock);
 
-        // A full feedback queue skips timing new presentations without retaining drawables or stalling rendering
+        // A full feedback queue must not stall rendering
         if (state->entryNum < state->entries.size()) {
             uint32_t index = (state->readIndex + state->entryNum) % (uint32_t)state->entries.size();
             PresentTimingState::Entry& entry = state->entries[index];
@@ -189,11 +189,11 @@ NRI_INLINE Result SwapChainMetal::Present(FenceMetal& fence, uint64_t presentId)
             state->entryNum++;
 
             m_Drawable->addPresentedHandler([state, index](MTL::Drawable* drawable) {
-                // Host seconds are Mach absolute time, matching the nanosecond CPU clock of "sampleTimestamps"
+                // Match the uptime nanoseconds returned by "sampleTimestamps"
                 const double presentedTime = drawable->presentedTime();
                 ExclusiveScope callbackLock(state->lock);
                 PresentTimingState::Entry& completedEntry = state->entries[index];
-                completedEntry.timing.displayTime = uint64_t(presentedTime * 1e9);
+                completedEntry.timing.displayTime = (uint64_t)(presentedTime * 1e9);
                 completedEntry.isReady = true;
             });
         }
