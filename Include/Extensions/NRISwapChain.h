@@ -47,7 +47,7 @@ NriEnum(Gravity, uint8_t,
 NriBits(SwapChainBits, uint8_t,
     NONE                = 0,
     VSYNC               = NriBit(0), // cap framerate to the monitor refresh rate (except with "LATEST_READY")
-    WAITABLE            = NriBit(1), // unlock "WaitForPresent" reducing latency (requires "features.waitableSwapChain")
+    WAITABLE            = NriBit(1), // unlock "WaitForPresent" reducing latency (requires "features.waitableSwapChain"; VK: silently ignored if unsupported by the surface)
     ALLOW_TEARING       = NriBit(2), // allow screen tearing if possible (METAL: "displaySyncEnabled = NO", may show partially rendered frames)
     ALLOW_LOW_LATENCY   = NriBit(3), // allow "NRILowLatency" functionality (requires "features.lowLatency")
 

@@ -65,6 +65,7 @@ private:
     uint32_t m_TextureIndex = 0;
     SwapChainBits m_Flags = SwapChainBits::NONE;
     bool m_OwnsNativeObjects = true;
+    bool m_IsPresentIdEnabled = false;
 };
 
 } // namespace nri
