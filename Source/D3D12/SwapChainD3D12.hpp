@@ -251,24 +251,29 @@ NRI_INLINE Result SwapChainD3D12::Present(uint64_t presentId) {
     bool vsync = (m_Flags & SwapChainBits::VSYNC) != 0;
     bool allowTearing = (m_Flags & SwapChainBits::ALLOW_TEARING) != 0;
     uint32_t flags = (!vsync && allowTearing) ? DXGI_PRESENT_ALLOW_TEARING : 0;
-    HRESULT hr = m_SwapChain->Present(vsync ? 1 : 0, flags);
+
+    // Present timing: frame statistics identify presentations by "present count", which must be the one of this "Present"
+    HRESULT hr = S_OK;
+
+    if (m_Flags & SwapChainBits::PRESENT_TIMING) {
+        ExclusiveScope presentLock(m_PresentLock);
+        hr = m_SwapChain->Present(vsync ? 1 : 0, flags);
+
+        uint32_t presentCount = 0;
+
+        if (SUCCEEDED(hr) && presentId != 0 && SUCCEEDED(m_SwapChain->GetLastPresentCount(&presentCount))) {
+            ExclusiveScope lock(m_Lock);
+            m_PresentCounts[m_PresentCountNum++ % m_PresentCounts.size()] = {presentId, presentCount};
+        }
+    } else
+        hr = m_SwapChain->Present(vsync ? 1 : 0, flags);
+
     NRI_RETURN_ON_BAD_HRESULT(&m_Device, hr, "IDXGISwapChain::Present");
 
 #if NRI_ENABLE_NVAPI
     if ((m_Flags & SwapChainBits::ALLOW_LOW_LATENCY) && presentId != 0)
         SetLatencyMarker(presentId, (LatencyMarker)PRESENT_END);
 #endif
-
-    // Present timing: frame statistics identify presentations by "present count"
-    if ((m_Flags & SwapChainBits::PRESENT_TIMING) && presentId != 0) {
-        uint32_t presentCount = 0;
-        hr = m_SwapChain->GetLastPresentCount(&presentCount);
-
-        if (SUCCEEDED(hr)) {
-            ExclusiveScope lock(m_Lock);
-            m_PresentCounts[m_PresentCountNum++ % m_PresentCounts.size()] = {presentId, presentCount};
-        }
-    }
 
     return Result::SUCCESS;
 }

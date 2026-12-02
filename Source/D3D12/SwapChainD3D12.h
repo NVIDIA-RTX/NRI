@@ -65,10 +65,11 @@ private:
     std::array<PresentCountD3D12, 64> m_PresentCounts = {}; // "presentId" to "GetLastPresentCount", for "PRESENT_TIMING"
     uint32_t m_PresentCountNum = 0;
     uint64_t m_ReportedPresentId = 0;
-    uint64_t m_SyncQPCTime = 0;     // the last vblank sample
+    uint64_t m_SyncQPCTime = 0; // the last vblank sample
     uint32_t m_SyncRefreshCount = 0;
     uint64_t m_RefreshDuration = 0; // QPC ticks, measured between vblank samples
-    Lock m_Lock; // "Present" and "GetPresentTimings" may be called from different threads
+    Lock m_Lock;                    // "Present" and "GetPresentTimings" may be called from different threads
+    Lock m_PresentLock;             // "Present" and its present count, taken together with "PRESENT_TIMING"
     void* m_Hwnd = nullptr;
     uint8_t m_Version = 0;
     SwapChainBits m_Flags = SwapChainBits::NONE;
