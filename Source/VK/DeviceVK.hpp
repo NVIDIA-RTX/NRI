@@ -633,8 +633,8 @@ void DeviceVK::ProcessDeviceExtensions(Vector<const char*>& desiredDeviceExts, b
     APPEND_EXT(true, VK_KHR_MAINTENANCE_9_EXTENSION_NAME);
     APPEND_EXT(true, VK_KHR_MAINTENANCE_10_EXTENSION_NAME);
     APPEND_EXT(true, VK_KHR_PIPELINE_LIBRARY_EXTENSION_NAME);
-    APPEND_EXT(true, VK_KHR_PRESENT_ID_EXTENSION_NAME);
-    APPEND_EXT(true, VK_KHR_PRESENT_WAIT_EXTENSION_NAME);
+    APPEND_EXT(true, VK_KHR_PRESENT_ID_2_EXTENSION_NAME);
+    APPEND_EXT(true, VK_KHR_PRESENT_WAIT_2_EXTENSION_NAME);
     APPEND_EXT(true, VK_KHR_SHADER_CLOCK_EXTENSION_NAME);
     APPEND_EXT(true, VK_KHR_SHADER_UNTYPED_POINTERS_EXTENSION_NAME);
     APPEND_EXT(true, VK_KHR_SWAPCHAIN_EXTENSION_NAME);
@@ -654,6 +654,7 @@ void DeviceVK::ProcessDeviceExtensions(Vector<const char*>& desiredDeviceExts, b
     APPEND_EXT(true, VK_KHR_VIDEO_MAINTENANCE_1_EXTENSION_NAME);
     APPEND_EXT(true, VK_KHR_VIDEO_MAINTENANCE_2_EXTENSION_NAME);
     APPEND_EXT(true, VK_EXT_CALIBRATED_TIMESTAMPS_EXTENSION_NAME); // TODO: use KHR (currently coverage is lower)
+    APPEND_EXT(true, VK_KHR_CALIBRATED_TIMESTAMPS_EXTENSION_NAME); // required by "VK_EXT_present_timing"
     APPEND_EXT(true, VK_EXT_CONSERVATIVE_RASTERIZATION_EXTENSION_NAME);
     APPEND_EXT(true, VK_EXT_CUSTOM_BORDER_COLOR_EXTENSION_NAME);
     APPEND_EXT(true, VK_EXT_FRAGMENT_SHADER_INTERLOCK_EXTENSION_NAME);
@@ -665,6 +666,7 @@ void DeviceVK::ProcessDeviceExtensions(Vector<const char*>& desiredDeviceExts, b
     APPEND_EXT(true, VK_EXT_MEMORY_PRIORITY_EXTENSION_NAME);
     APPEND_EXT(true, VK_EXT_MESH_SHADER_EXTENSION_NAME);
     APPEND_EXT(true, VK_EXT_PRESENT_MODE_FIFO_LATEST_READY_EXTENSION_NAME);
+    APPEND_EXT(true, VK_EXT_PRESENT_TIMING_EXTENSION_NAME);
     APPEND_EXT(true, VK_EXT_ROBUSTNESS_2_EXTENSION_NAME); // TODO: use KHR (currently coverage is lower)
     APPEND_EXT(true, VK_EXT_SAMPLE_LOCATIONS_EXTENSION_NAME);
     APPEND_EXT(true, VK_EXT_SHADER_ATOMIC_FLOAT_2_EXTENSION_NAME);
@@ -674,7 +676,7 @@ void DeviceVK::ProcessDeviceExtensions(Vector<const char*>& desiredDeviceExts, b
     APPEND_EXT(true, VK_EXT_MUTABLE_DESCRIPTOR_TYPE_EXTENSION_NAME);
     APPEND_EXT(true, VK_NVX_BINARY_IMPORT_EXTENSION_NAME);
     APPEND_EXT(true, VK_NVX_IMAGE_VIEW_HANDLE_EXTENSION_NAME);
-    APPEND_EXT(true, VK_NV_LOW_LATENCY_2_EXTENSION_NAME);
+    APPEND_EXT(IsExtensionSupported(VK_KHR_PRESENT_ID_2_EXTENSION_NAME, desiredDeviceExts), VK_NV_LOW_LATENCY_2_EXTENSION_NAME);
 }
 
 DeviceVK::DeviceVK(const CallbackInterface& callbacks, const AllocationCallbacks& allocationCallbacks)
@@ -975,8 +977,8 @@ Result DeviceVK::Create(const DeviceCreationDesc& desc, const DeviceCreationVKDe
     PNEXTCHAIN_APPEND_FEATURES(true, KHR, Maintenance8, MAINTENANCE_8);
     PNEXTCHAIN_APPEND_FEATURES(true, KHR, Maintenance9, MAINTENANCE_9);
     PNEXTCHAIN_APPEND_FEATURES(true, KHR, Maintenance10, MAINTENANCE_10);
-    PNEXTCHAIN_APPEND_FEATURES(true, KHR, PresentId, PRESENT_ID);
-    PNEXTCHAIN_APPEND_FEATURES(true, KHR, PresentWait, PRESENT_WAIT);
+    PNEXTCHAIN_APPEND_FEATURES(true, KHR, PresentId2, PRESENT_ID_2);
+    PNEXTCHAIN_APPEND_FEATURES(true, KHR, PresentWait2, PRESENT_WAIT_2);
     PNEXTCHAIN_APPEND_FEATURES(true, KHR, RayQuery, RAY_QUERY);
     PNEXTCHAIN_APPEND_FEATURES(true, KHR, RayTracingMaintenance1, RAY_TRACING_MAINTENANCE_1);
     PNEXTCHAIN_APPEND_FEATURES(true, KHR, RayTracingPipeline, RAY_TRACING_PIPELINE);
@@ -997,6 +999,7 @@ Result DeviceVK::Create(const DeviceCreationDesc& desc, const DeviceCreationVKDe
     PNEXTCHAIN_APPEND_FEATURES(true, EXT, OpacityMicromap, OPACITY_MICROMAP);
     PNEXTCHAIN_APPEND_FEATURES(true, EXT, RayTracingInvocationReorder, RAY_TRACING_INVOCATION_REORDER);
     PNEXTCHAIN_APPEND_FEATURES(true, EXT, PresentModeFifoLatestReady, PRESENT_MODE_FIFO_LATEST_READY);
+    PNEXTCHAIN_APPEND_FEATURES(true, EXT, PresentTiming, PRESENT_TIMING);
     PNEXTCHAIN_APPEND_FEATURES(true, EXT, Robustness2, ROBUSTNESS_2);
     PNEXTCHAIN_APPEND_FEATURES(true, EXT, ShaderAtomicFloat, SHADER_ATOMIC_FLOAT);
     PNEXTCHAIN_APPEND_FEATURES(true, EXT, ShaderAtomicFloat2, SHADER_ATOMIC_FLOAT_2);
@@ -1064,7 +1067,7 @@ Result DeviceVK::Create(const DeviceCreationDesc& desc, const DeviceCreationVKDe
     m_IsSupported.copyCommands2 = (m_MinorVersion > 2 && !unknownFeatures) || IsExtensionSupported(VK_KHR_COPY_COMMANDS_2_EXTENSION_NAME, desiredDeviceExts);
     m_IsSupported.synchronization2 = features13.synchronization2;
     m_IsSupported.swapChainMutableFormat = IsExtensionSupported(VK_KHR_SWAPCHAIN_MUTABLE_FORMAT_EXTENSION_NAME, desiredDeviceExts);
-    m_IsSupported.presentId = PresentIdFeatures.presentId;
+    m_IsSupported.presentId2 = PresentId2Features.presentId2;
     m_IsSupported.memoryPriority = MemoryPriorityFeatures.memoryPriority;
     m_IsSupported.memoryBudget = IsExtensionSupported(VK_EXT_MEMORY_BUDGET_EXTENSION_NAME, desiredDeviceExts);
     m_IsSupported.imageSlicedView = ImageSlicedViewOf3DFeatures.imageSlicedViewOf3D != 0;
@@ -1623,9 +1626,10 @@ Result DeviceVK::Create(const DeviceCreationDesc& desc, const DeviceCreationVKDe
 
         m_Desc.features.swapChain = IsExtensionSupported(VK_KHR_SWAPCHAIN_EXTENSION_NAME, desiredDeviceExts);
         m_Desc.features.presentFromCompute = true;
-        m_Desc.features.waitableSwapChain = m_Desc.features.swapChain != 0 && PresentIdFeatures.presentId != 0 && PresentWaitFeatures.presentWait != 0;
+        m_Desc.features.waitableSwapChain = m_Desc.features.swapChain != 0 && PresentId2Features.presentId2 != 0 && PresentWait2Features.presentWait2 != 0;
         m_Desc.features.resizableSwapChain = m_Desc.features.swapChain != 0 && m_IsSupported.swapChainMaintenance1 != 0;
         m_Desc.features.latestReadySwapChain = m_Desc.features.swapChain != 0 && m_IsSupported.fifoLatestReady != 0;
+        m_Desc.features.presentTiming = m_Desc.features.swapChain != 0 && PresentTimingFeatures.presentTiming != 0 && PresentId2Features.presentId2 != 0 && IsExtensionSupported(VK_KHR_CALIBRATED_TIMESTAMPS_EXTENSION_NAME, desiredDeviceExts) && m_CalibratedTimestampCPUTimeDomain != VK_TIME_DOMAIN_DEVICE_KHR;
         m_Desc.features.layerBasedMultiview = features11.multiview;
         m_Desc.features.textureCompressionBC = features.features.textureCompressionBC;
         m_Desc.features.textureCompressionETC2 = features.features.textureCompressionETC2;
@@ -1709,7 +1713,7 @@ Result DeviceVK::Create(const DeviceCreationDesc& desc, const DeviceCreationVKDe
             m_UnsupportedPipelineStages |= VK_PIPELINE_STAGE_2_RAY_TRACING_SHADER_BIT_KHR;
         }
 
-        m_Desc.features.lowLatency = m_IsSupported.presentId != 0 && IsExtensionSupported(VK_NV_LOW_LATENCY_2_EXTENSION_NAME, desiredDeviceExts);
+        m_Desc.features.lowLatency = m_IsSupported.presentId2 != 0 && IsExtensionSupported(VK_NV_LOW_LATENCY_2_EXTENSION_NAME, desiredDeviceExts);
         m_Desc.features.componentSwizzle = true;
         m_Desc.features.independentFrontAndBackStencilReferenceAndMasks = true;
         m_Desc.features.filterOpMinMax = features12.samplerFilterMinmax;
@@ -2527,8 +2531,15 @@ Result DeviceVK::ResolveDispatchTable(const Vector<const char*>& desiredDeviceEx
         GET_DEVICE_FUNC(GetSwapchainImagesKHR);
     }
 
-    if (IsExtensionSupported(VK_KHR_PRESENT_WAIT_EXTENSION_NAME, desiredDeviceExts))
-        GET_DEVICE_FUNC(WaitForPresentKHR);
+    if (IsExtensionSupported(VK_EXT_PRESENT_TIMING_EXTENSION_NAME, desiredDeviceExts)) {
+        GET_DEVICE_FUNC(SetSwapchainPresentTimingQueueSizeEXT);
+        GET_DEVICE_FUNC(GetSwapchainTimingPropertiesEXT);
+        GET_DEVICE_FUNC(GetSwapchainTimeDomainPropertiesEXT);
+        GET_DEVICE_FUNC(GetPastPresentationTimingEXT);
+    }
+
+    if (IsExtensionSupported(VK_KHR_PRESENT_WAIT_2_EXTENSION_NAME, desiredDeviceExts))
+        GET_DEVICE_FUNC(WaitForPresent2KHR);
 
 #ifndef _WIN32
     if (IsExtensionSupported(VK_EXT_HDR_METADATA_EXTENSION_NAME, desiredDeviceExts))
@@ -2572,6 +2583,10 @@ Result DeviceVK::ResolveDispatchTable(const Vector<const char*>& desiredDeviceEx
     if (IsExtensionSupported(VK_EXT_CALIBRATED_TIMESTAMPS_EXTENSION_NAME, desiredDeviceExts)) {
         GET_INSTANCE_FUNC(GetPhysicalDeviceCalibrateableTimeDomainsEXT);
         GET_DEVICE_FUNC(GetCalibratedTimestampsEXT);
+    } else if (IsExtensionSupported(VK_KHR_CALIBRATED_TIMESTAMPS_EXTENSION_NAME, desiredDeviceExts)) {
+        // The KHR promotion has the same signatures
+        m_VK.GetPhysicalDeviceCalibrateableTimeDomainsEXT = (PFN_vkGetPhysicalDeviceCalibrateableTimeDomainsEXT)m_VK.GetInstanceProcAddr(m_Instance, "vkGetPhysicalDeviceCalibrateableTimeDomainsKHR");
+        m_VK.GetCalibratedTimestampsEXT = (PFN_vkGetCalibratedTimestampsEXT)m_VK.GetDeviceProcAddr(m_Device, "vkGetCalibratedTimestampsKHR");
     }
 
     if (IsExtensionSupported(VK_EXT_DEVICE_FAULT_EXTENSION_NAME, desiredDeviceExts))

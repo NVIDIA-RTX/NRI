@@ -968,6 +968,12 @@ static Result NRI_CALL QueuePresent(SwapChain& swapChain, Fence&, uint64_t) {
     return ((SwapChainWGPU&)swapChain).Present();
 }
 
+static Result NRI_CALL GetPresentTimings(SwapChain&, PresentTiming*, uint32_t& presentTimingNum) {
+    presentTimingNum = 0;
+
+    return Result::UNSUPPORTED;
+}
+
 Result DeviceWGPU::FillFunctionTable(SwapChainInterface& table) const {
     if (!m_Desc.features.swapChain)
         return Result::UNSUPPORTED;
@@ -980,6 +986,7 @@ Result DeviceWGPU::FillFunctionTable(SwapChainInterface& table) const {
     table.WaitForPresent = ::WaitForPresent;
     table.QueuePresent = ::QueuePresent;
     table.GetSwapChainNativeObject = ::GetSwapChainNativeObject;
+    table.GetPresentTimings = ::GetPresentTimings;
 
     return Result::SUCCESS;
 }

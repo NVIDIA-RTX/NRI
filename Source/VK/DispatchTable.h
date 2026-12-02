@@ -208,8 +208,13 @@ struct DispatchTable {
     VK_FUNC(CreateSwapchainKHR);                          // + | ? may return "VK_ERROR_DEVICE_LOST"
     VK_FUNC(DestroySwapchainKHR);                         // - | +
     VK_FUNC(GetSwapchainImagesKHR);                       // + | +
-                                                          // VK_KHR_present_wait
-    VK_FUNC(WaitForPresentKHR);                           // - | ? may return "VK_ERROR_DEVICE_LOST"
+                                                          // VK_KHR_present_wait2
+    VK_FUNC(WaitForPresent2KHR);                          // - | ? may return "VK_ERROR_DEVICE_LOST"
+                                                          // VK_EXT_present_timing
+    VK_FUNC(SetSwapchainPresentTimingQueueSizeEXT);       // + | +
+    VK_FUNC(GetSwapchainTimingPropertiesEXT);             // + | ? may return "VK_ERROR_SURFACE_LOST_KHR"
+    VK_FUNC(GetSwapchainTimeDomainPropertiesEXT);         // + | ? may return "VK_ERROR_SURFACE_LOST_KHR"
+    VK_FUNC(GetPastPresentationTimingEXT);                // + | ? may return "VK_ERROR_DEVICE_LOST"
 #ifndef _WIN32
                                                           // VK_EXT_hdr_metadata
     VK_FUNC(SetHdrMetadataEXT);                           // + | +

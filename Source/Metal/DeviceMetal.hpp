@@ -494,6 +494,7 @@ void DeviceMetal::FillDesc(const AdapterDesc& adapterDesc) {
     // Drawables keep the swap chain size, "CAMetalLayer" scales them to the layer bounds
     m_Desc.features.resizableSwapChain = true;
     m_Desc.features.waitableSwapChain = true;
+    m_Desc.features.presentTiming = true;
     m_Desc.features.presentFromCompute = true;
     m_Desc.features.layerBasedMultiview = m_Desc.other.viewMaxNum > 1;
     m_Desc.features.viewportBasedMultiview = m_Desc.other.viewMaxNum > 1;

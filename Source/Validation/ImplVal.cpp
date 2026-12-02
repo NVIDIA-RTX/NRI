@@ -2239,6 +2239,10 @@ static Result NRI_CALL QueuePresent(SwapChain& swapChain, Fence& releaseSemaphor
     return ((SwapChainVal&)swapChain).Present(releaseSemaphore, presentId);
 }
 
+static Result NRI_CALL GetPresentTimings(SwapChain& swapChain, PresentTiming* presentTimings, uint32_t& presentTimingNum) {
+    return ((SwapChainVal&)swapChain).GetPresentTimings(presentTimings, presentTimingNum);
+}
+
 Result DeviceVal::FillFunctionTable(SwapChainInterface& table) const {
     if (!m_IsExtSupported.swapChain)
         return Result::UNSUPPORTED;
@@ -2251,6 +2255,7 @@ Result DeviceVal::FillFunctionTable(SwapChainInterface& table) const {
     table.WaitForPresent = ::WaitForPresent;
     table.QueuePresent = ::QueuePresent;
     table.GetSwapChainNativeObject = ::GetSwapChainNativeObject;
+    table.GetPresentTimings = ::GetPresentTimings;
 
     return Result::SUCCESS;
 }

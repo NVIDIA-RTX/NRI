@@ -63,6 +63,14 @@ Result SwapChainMetal::Create(const SwapChainDesc& desc) {
 
     m_IsWaitable = bool(desc.flags & SwapChainBits::WAITABLE);
 
+    if (desc.flags & SwapChainBits::PRESENT_TIMING) {
+        try {
+            m_PresentTimingState = std::make_shared<PresentTimingState>();
+        } catch (const std::bad_alloc&) {
+            return Result::OUT_OF_MEMORY;
+        }
+    }
+
     if (m_IsWaitable) {
         m_PresentEvent = m_Device.GetNativeObject()->newSharedEvent();
 
@@ -168,6 +176,29 @@ NRI_INLINE Result SwapChainMetal::Present(FenceMetal& fence, uint64_t presentId)
 
     AutoreleasePoolMetal autoreleasePool;
 
+    if (m_PresentTimingState && presentId != 0) {
+        const auto& state = m_PresentTimingState;
+        ExclusiveScope lock(state->lock);
+
+        // A full feedback queue must not stall rendering
+        if (state->entryNum < state->entries.size()) {
+            uint32_t index = (state->readIndex + state->entryNum) % (uint32_t)state->entries.size();
+            PresentTimingState::Entry& entry = state->entries[index];
+            entry = {};
+            entry.timing.presentId = presentId;
+            state->entryNum++;
+
+            m_Drawable->addPresentedHandler([state, index](MTL::Drawable* drawable) {
+                // Match the uptime nanoseconds returned by "sampleTimestamps"
+                const double presentedTime = drawable->presentedTime();
+                ExclusiveScope callbackLock(state->lock);
+                PresentTimingState::Entry& completedEntry = state->entries[index];
+                completedEntry.timing.displayTime = (uint64_t)(presentedTime * 1e9);
+                completedEntry.isReady = true;
+            });
+        }
+    }
+
     if (m_IsWaitable && presentId) {
         // The handler can be called after the swap chain destruction
         MTL::SharedEvent* event = m_PresentEvent->retain();
@@ -202,4 +233,29 @@ NRI_INLINE Result SwapChainMetal::GetDisplayDesc(DisplayDesc& desc) {
     MaybeUnused(desc);
 
     return Result::UNSUPPORTED;
+}
+
+NRI_INLINE Result SwapChainMetal::GetPresentTimings(PresentTiming* presentTimings, uint32_t& presentTimingNum) {
+    uint32_t capacity = presentTimingNum;
+    presentTimingNum = 0;
+
+    if (!m_PresentTimingState)
+        return Result::UNSUPPORTED;
+
+    const auto& state = m_PresentTimingState;
+    ExclusiveScope lock(state->lock);
+
+    // Consume in presentation order even when handlers finish in a different order
+    while (presentTimingNum < capacity && state->entryNum != 0) {
+        const PresentTimingState::Entry& entry = state->entries[state->readIndex];
+
+        if (!entry.isReady)
+            break;
+
+        presentTimings[presentTimingNum++] = entry.timing;
+        state->readIndex = (state->readIndex + 1) % (uint32_t)state->entries.size();
+        state->entryNum--;
+    }
+
+    return Result::SUCCESS;
 }

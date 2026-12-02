@@ -241,8 +241,6 @@ NRI_INLINE Result SwapChainD3D12::WaitForPresent(uint64_t presentId) {
 }
 
 NRI_INLINE Result SwapChainD3D12::Present(uint64_t presentId) {
-    MaybeUnused(presentId);
-
 #if NRI_ENABLE_NVAPI
     if ((m_Flags & SwapChainBits::ALLOW_LOW_LATENCY) && presentId != 0)
         SetLatencyMarker(presentId, (LatencyMarker)PRESENT_START);
@@ -251,13 +249,99 @@ NRI_INLINE Result SwapChainD3D12::Present(uint64_t presentId) {
     bool vsync = (m_Flags & SwapChainBits::VSYNC) != 0;
     bool allowTearing = (m_Flags & SwapChainBits::ALLOW_TEARING) != 0;
     uint32_t flags = (!vsync && allowTearing) ? DXGI_PRESENT_ALLOW_TEARING : 0;
-    HRESULT hr = m_SwapChain->Present(vsync ? 1 : 0, flags);
+
+    // Keep each native present count paired with its presentation under concurrent calls
+    HRESULT hr = S_OK;
+
+    if (m_Flags & SwapChainBits::PRESENT_TIMING) {
+        ExclusiveScope presentLock(m_PresentLock);
+        hr = m_SwapChain->Present(vsync ? 1 : 0, flags);
+
+        uint32_t presentCount = 0;
+
+        if (SUCCEEDED(hr) && presentId != 0 && SUCCEEDED(m_SwapChain->GetLastPresentCount(&presentCount))) {
+            ExclusiveScope lock(m_Lock);
+            m_PresentCounts[m_PresentCountNum++ % m_PresentCounts.size()] = {presentId, presentCount};
+        }
+    } else
+        hr = m_SwapChain->Present(vsync ? 1 : 0, flags);
+
     NRI_RETURN_ON_BAD_HRESULT(&m_Device, hr, "IDXGISwapChain::Present");
 
 #if NRI_ENABLE_NVAPI
     if ((m_Flags & SwapChainBits::ALLOW_LOW_LATENCY) && presentId != 0)
         SetLatencyMarker(presentId, (LatencyMarker)PRESENT_END);
 #endif
+
+    return Result::SUCCESS;
+}
+
+NRI_INLINE Result SwapChainD3D12::GetPresentTimings(PresentTiming* presentTimings, uint32_t& presentTimingNum) {
+    if (!(m_Flags & SwapChainBits::PRESENT_TIMING)) {
+        presentTimingNum = 0;
+
+        return Result::UNSUPPORTED;
+    }
+
+    if (presentTimingNum == 0)
+        return Result::SUCCESS;
+
+    presentTimingNum = 0;
+
+    ExclusiveScope lock(m_Lock);
+
+    // Capture and process each sample together so concurrent queries cannot reorder statistics epochs
+    DXGI_FRAME_STATISTICS frameStatistics = {};
+    HRESULT hr = m_SwapChain->GetFrameStatistics(&frameStatistics);
+
+    // A mode change invalidates the refresh-period estimate
+    if (hr == DXGI_ERROR_FRAME_STATISTICS_DISJOINT) {
+        m_SyncRefreshCount = 0;
+        m_RefreshDuration = 0;
+
+        return Result::SUCCESS;
+    }
+
+    NRI_RETURN_ON_BAD_HRESULT(&m_Device, hr, "IDXGISwapChain::GetFrameStatistics");
+
+    uint64_t syncQPCTime = (uint64_t)frameStatistics.SyncQPCTime.QuadPart;
+
+    if (syncQPCTime == 0)
+        return Result::SUCCESS;
+
+    if (m_SyncRefreshCount != 0 && frameStatistics.SyncRefreshCount > m_SyncRefreshCount)
+        m_RefreshDuration = (syncQPCTime - m_SyncQPCTime) / (frameStatistics.SyncRefreshCount - m_SyncRefreshCount);
+
+    m_SyncQPCTime = syncQPCTime;
+    m_SyncRefreshCount = frameStatistics.SyncRefreshCount;
+
+    // The sync sample can precede or follow the displayed presentation
+    int64_t refreshOffset = (int32_t)(frameStatistics.PresentRefreshCount - frameStatistics.SyncRefreshCount);
+
+    if (refreshOffset != 0 && m_RefreshDuration == 0)
+        return Result::SUCCESS;
+
+    uint32_t historyNum = std::min(m_PresentCountNum, (uint32_t)m_PresentCounts.size());
+
+    for (uint32_t i = 0; i < historyNum; i++) {
+        const PresentCountD3D12& entry = m_PresentCounts[(m_PresentCountNum - 1 - i) % m_PresentCounts.size()];
+
+        if (entry.presentCount == frameStatistics.PresentCount && entry.presentId > m_ReportedPresentId) {
+            LARGE_INTEGER frequency = {};
+            QueryPerformanceFrequency(&frequency);
+
+            PresentTiming& presentTiming = presentTimings[0];
+            presentTiming = {};
+            presentTiming.presentId = entry.presentId;
+            presentTiming.displayTime = (uint64_t)((int64_t)syncQPCTime + refreshOffset * (int64_t)m_RefreshDuration);
+            presentTiming.refreshDuration = (uint64_t)((double)m_RefreshDuration * 1e9 / (double)frequency.QuadPart);
+
+            m_ReportedPresentId = entry.presentId;
+            presentTimingNum = 1;
+
+            break;
+        }
+    }
 
     return Result::SUCCESS;
 }

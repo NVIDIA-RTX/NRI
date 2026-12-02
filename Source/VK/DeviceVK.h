@@ -110,7 +110,7 @@ struct IsSupported {
     uint32_t storeOpNone                  : 1;
     uint32_t copyCommands2                : 1;
     uint32_t swapChainMutableFormat       : 1;
-    uint32_t presentId                    : 1;
+    uint32_t presentId2                   : 1;
     uint32_t memoryPriority               : 1;
     uint32_t memoryBudget                 : 1;
     uint32_t maintenance4                 : 1;

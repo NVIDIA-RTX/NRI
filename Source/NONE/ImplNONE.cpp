@@ -1414,6 +1414,12 @@ static Result NRI_CALL QueuePresent(SwapChain&, Fence&, uint64_t) {
     return Result::SUCCESS;
 }
 
+static Result NRI_CALL GetPresentTimings(SwapChain&, PresentTiming*, uint32_t& presentTimingNum) {
+    presentTimingNum = 0;
+
+    return Result::SUCCESS;
+}
+
 Result DeviceNONE::FillFunctionTable(SwapChainInterface& table) const {
     table.CreateSwapChain = ::CreateSwapChain;
     table.DestroySwapChain = ::DestroySwapChain;
@@ -1423,6 +1429,7 @@ Result DeviceNONE::FillFunctionTable(SwapChainInterface& table) const {
     table.WaitForPresent = ::WaitForPresent;
     table.QueuePresent = ::QueuePresent;
     table.GetSwapChainNativeObject = ::GetSwapChainNativeObject;
+    table.GetPresentTimings = ::GetPresentTimings;
 
     return Result::SUCCESS;
 }

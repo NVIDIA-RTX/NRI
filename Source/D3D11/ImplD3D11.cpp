@@ -1139,6 +1139,12 @@ static uint64_t NRI_CALL GetSwapChainNativeObject(const SwapChain* swapChain) {
     return swapChain ? (uint64_t)((const SwapChainD3D11*)swapChain)->GetNativeObject() : 0;
 }
 
+static Result NRI_CALL GetPresentTimings(SwapChain&, PresentTiming*, uint32_t& presentTimingNum) {
+    presentTimingNum = 0;
+
+    return Result::UNSUPPORTED;
+}
+
 Result DeviceD3D11::FillFunctionTable(SwapChainInterface& table) const {
     if (!m_Desc.features.swapChain)
         return Result::UNSUPPORTED;
@@ -1151,6 +1157,7 @@ Result DeviceD3D11::FillFunctionTable(SwapChainInterface& table) const {
     table.WaitForPresent = ::WaitForPresent;
     table.QueuePresent = ::QueuePresent;
     table.GetSwapChainNativeObject = ::GetSwapChainNativeObject;
+    table.GetPresentTimings = ::GetPresentTimings;
 
     return Result::SUCCESS;
 }

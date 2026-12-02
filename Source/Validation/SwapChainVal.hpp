@@ -55,6 +55,16 @@ NRI_INLINE Result SwapChainVal::Present(Fence& releaseSemaphore, uint64_t presen
     return GetSwapChainInterfaceImpl().QueuePresent(*GetImpl(), *renderingFinishedSemaphoreImpl, presentId);
 }
 
+NRI_INLINE Result SwapChainVal::GetPresentTimings(PresentTiming* presentTimings, uint32_t& presentTimingNum) {
+    NRI_RETURN_ON_FAILURE(&m_Device, presentTimings || presentTimingNum == 0, Result::INVALID_ARGUMENT, "'presentTimings' is NULL");
+    NRI_RETURN_ON_FAILURE(&m_Device, m_SwapChainDesc.flags & SwapChainBits::PRESENT_TIMING, Result::FAILURE, "Swap chain has not been created with 'PRESENT_TIMING' flag");
+
+    const DeviceDesc& deviceDesc = m_Device.GetDesc();
+    NRI_RETURN_ON_FAILURE(&m_Device, deviceDesc.features.presentTiming, Result::FAILURE, "'features.presentTiming' is false");
+
+    return GetSwapChainInterfaceImpl().GetPresentTimings(*GetImpl(), presentTimings, presentTimingNum);
+}
+
 NRI_INLINE Result SwapChainVal::GetDisplayDesc(DisplayDesc& displayDesc) const {
     return GetSwapChainInterfaceImpl().GetDisplayDesc(*GetImpl(), displayDesc);
 }

@@ -1,6 +1,22 @@
 // © 2021 NVIDIA Corporation
 
 constexpr uint32_t PRESENT_MODE_MAX_NUM = 16;
+constexpr uint32_t PRESENT_TIMING_QUEUE_SIZE = 64;
+
+static inline int64_t NanosecondsToCpuTicks(int64_t ns, VkTimeDomainKHR cpuTimeDomain) {
+#if defined(_WIN32)
+    if (cpuTimeDomain == VK_TIME_DOMAIN_QUERY_PERFORMANCE_COUNTER_KHR) {
+        LARGE_INTEGER frequency = {};
+        QueryPerformanceFrequency(&frequency);
+
+        return (int64_t)((double)ns * (double)frequency.QuadPart / 1e9);
+    }
+#endif
+
+    MaybeUnused(cpuTimeDomain);
+
+    return ns; // "CLOCK_MONOTONIC" and "CLOCK_MONOTONIC_RAW" count nanoseconds
+}
 
 static constexpr VkPresentGravityFlagBitsKHR GetGravity(Gravity gravity) {
     switch (gravity) {
@@ -100,18 +116,34 @@ Result SwapChainVK::Create(const SwapChainDesc& swapChainDesc) {
     latencySurfaceCaps.presentModeCount = (uint32_t)lowLatencyPresentModes.size();
     latencySurfaceCaps.pPresentModes = lowLatencyPresentModes.data();
 
+    bool allowPresentId = m_Device.m_IsSupported.presentId2;
+    bool allowWaitable = m_Device.GetDesc().features.waitableSwapChain && (swapChainDesc.flags & SwapChainBits::WAITABLE);
     bool allowLowLatency = m_Device.GetDesc().features.lowLatency && (swapChainDesc.flags & SwapChainBits::ALLOW_LOW_LATENCY);
-    if (allowLowLatency) {
+
+    if (allowPresentId) {
         VkPhysicalDeviceSurfaceInfo2KHR surfaceInfo = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SURFACE_INFO_2_KHR};
         surfaceInfo.surface = m_Surface;
 
         VkSurfaceCapabilities2KHR surfaceCaps2 = {VK_STRUCTURE_TYPE_SURFACE_CAPABILITIES_2_KHR};
 
+        VkSurfaceCapabilitiesPresentId2KHR presentIdSurfaceCaps = {VK_STRUCTURE_TYPE_SURFACE_CAPABILITIES_PRESENT_ID_2_KHR};
+        VkSurfaceCapabilitiesPresentWait2KHR presentWaitSurfaceCaps = {VK_STRUCTURE_TYPE_SURFACE_CAPABILITIES_PRESENT_WAIT_2_KHR};
+
         PNEXTCHAIN_DECLARE(surfaceCaps2.pNext);
-        PNEXTCHAIN_APPEND_STRUCT(latencySurfaceCaps);
+        PNEXTCHAIN_APPEND_STRUCT(presentIdSurfaceCaps);
+
+        if (allowWaitable)
+            PNEXTCHAIN_APPEND_STRUCT(presentWaitSurfaceCaps);
+
+        if (allowLowLatency)
+            PNEXTCHAIN_APPEND_STRUCT(latencySurfaceCaps);
 
         VkResult vkResult = vk.GetPhysicalDeviceSurfaceCapabilities2KHR(m_Device, &surfaceInfo, &surfaceCaps2);
         NRI_RETURN_ON_BAD_VKRESULT(&m_Device, vkResult, "vkGetPhysicalDeviceSurfaceCapabilities2KHR");
+
+        allowPresentId = presentIdSurfaceCaps.presentId2Supported != 0;
+        allowWaitable = allowWaitable && allowPresentId && presentWaitSurfaceCaps.presentWait2Supported != 0;
+        allowLowLatency = allowLowLatency && allowPresentId;
     }
 
     // Surface format
@@ -283,6 +315,7 @@ Result SwapChainVK::Create(const SwapChainDesc& swapChainDesc) {
     // Scaling mode and caps
     VkExtent2D swapChainExtent = {};
     bool isScalingSupported = false;
+    bool allowPresentTiming = allowPresentId && m_Device.GetDesc().features.presentTiming && (swapChainDesc.flags & SwapChainBits::PRESENT_TIMING);
     uint32_t textureNum = swapChainDesc.textureNum;
     VkSurfaceTransformFlagBitsKHR preTransform = VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR;
     VkCompositeAlphaFlagBitsKHR compositeAlpha = VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR;
@@ -298,9 +331,14 @@ Result SwapChainVK::Create(const SwapChainDesc& swapChainDesc) {
 
         VkSurfacePresentScalingCapabilitiesKHR surfacePresentScalingCaps = {VK_STRUCTURE_TYPE_SURFACE_PRESENT_SCALING_CAPABILITIES_KHR};
 
+        VkPresentTimingSurfaceCapabilitiesEXT presentTimingSurfaceCaps = {VK_STRUCTURE_TYPE_PRESENT_TIMING_SURFACE_CAPABILITIES_EXT};
+
         PNEXTCHAIN_DECLARE(surfaceCaps2.pNext);
         if (m_Device.m_IsSupported.swapChainMaintenance1)
             PNEXTCHAIN_APPEND_STRUCT(surfacePresentScalingCaps);
+
+        if (allowPresentTiming)
+            PNEXTCHAIN_APPEND_STRUCT(presentTimingSurfaceCaps);
 
         PNEXTCHAIN_SET(surfaceInfo.pNext);
         if (m_Device.m_IsSupported.swapChainMaintenance1)
@@ -308,6 +346,9 @@ Result SwapChainVK::Create(const SwapChainDesc& swapChainDesc) {
 
         VkResult vkResult = vk.GetPhysicalDeviceSurfaceCapabilities2KHR(m_Device, &surfaceInfo, &surfaceCaps2);
         NRI_RETURN_ON_BAD_VKRESULT(&m_Device, vkResult, "vkGetPhysicalDeviceSurfaceCapabilities2KHR");
+
+        if (!presentTimingSurfaceCaps.presentTimingSupported || !(presentTimingSurfaceCaps.presentStageQueries & VK_PRESENT_STAGE_IMAGE_FIRST_PIXEL_OUT_BIT_EXT))
+            allowPresentTiming = false;
 
         // TODO: that's the minimal check to detect scaling support
         if (surfacePresentScalingCaps.supportedPresentScaling != 0 && surfacePresentScalingCaps.supportedPresentGravityX != 0 && surfacePresentScalingCaps.supportedPresentGravityY != 0)
@@ -411,6 +452,15 @@ Result SwapChainVK::Create(const SwapChainDesc& swapChainDesc) {
             PNEXTCHAIN_APPEND_STRUCT(imageFormatListCreateInfo);
         }
 
+        if (allowPresentId)
+            swapchainInfo.flags |= VK_SWAPCHAIN_CREATE_PRESENT_ID_2_BIT_KHR;
+
+        if (allowWaitable)
+            swapchainInfo.flags |= VK_SWAPCHAIN_CREATE_PRESENT_WAIT_2_BIT_KHR;
+
+        if (allowPresentTiming)
+            swapchainInfo.flags |= VK_SWAPCHAIN_CREATE_PRESENT_TIMING_BIT_EXT;
+
         // Low latency mode
         VkSwapchainLatencyCreateInfoNV latencyCreateInfo = {VK_STRUCTURE_TYPE_SWAPCHAIN_LATENCY_CREATE_INFO_NV};
         latencyCreateInfo.latencyModeEnable = allowLowLatency;
@@ -449,6 +499,16 @@ Result SwapChainVK::Create(const SwapChainDesc& swapChainDesc) {
     if (result != Result::SUCCESS)
         return result;
 
+    if (allowPresentTiming) {
+        VkResult vkResult = vk.SetSwapchainPresentTimingQueueSizeEXT(m_Device, m_Handle, PRESENT_TIMING_QUEUE_SIZE);
+        NRI_RETURN_ON_BAD_VKRESULT(&m_Device, vkResult, "vkSetSwapchainPresentTimingQueueSizeEXT");
+
+        result = UpdatePresentTimingDomain();
+
+        if (result != Result::SUCCESS)
+            return result;
+    }
+
     // Latency fence
     if (allowLowLatency) {
         FenceDesc fenceDesc = {};
@@ -461,13 +521,17 @@ Result SwapChainVK::Create(const SwapChainDesc& swapChainDesc) {
     // Finalize
     m_Hwnd = swapChainDesc.window.windows.hwnd;
     m_Flags = swapChainDesc.flags;
+    m_IsPresentIdEnabled = allowPresentId;
+
     if (!allowLowLatency)
         m_Flags &= ~SwapChainBits::ALLOW_LOW_LATENCY;
-    if (!m_Device.GetDesc().features.waitableSwapChain)
+    if (!allowWaitable)
         m_Flags &= ~SwapChainBits::WAITABLE;
 
     if (presentMode != VK_PRESENT_MODE_FIFO_LATEST_READY_EXT)
         m_Flags &= ~SwapChainBits::LATEST_READY;
+    if (!allowPresentTiming)
+        m_Flags &= ~SwapChainBits::PRESENT_TIMING;
 
     return Result::SUCCESS;
 }
@@ -478,6 +542,16 @@ Result SwapChainVK::Create(const SwapChainVKDesc& swapChainVKDesc) {
     m_Queue = (QueueVK*)swapChainVKDesc.queue;
     m_Hwnd = swapChainVKDesc.window.hwnd;
     m_Flags = swapChainVKDesc.flags;
+    m_Flags &= ~SwapChainBits::PRESENT_TIMING; // preserve the caller's timing queue and clock selection
+
+    if (!m_Device.GetDesc().features.waitableSwapChain)
+        m_Flags &= ~SwapChainBits::WAITABLE;
+
+    if (!m_Device.GetDesc().features.lowLatency)
+        m_Flags &= ~SwapChainBits::ALLOW_LOW_LATENCY;
+
+    // These flags require the creator to opt the native swap chain into present IDs
+    m_IsPresentIdEnabled = (m_Flags & (SwapChainBits::WAITABLE | SwapChainBits::ALLOW_LOW_LATENCY)) != 0;
 
     Result result = CreateTextures((VkFormat)swapChainVKDesc.vkFormat, swapChainVKDesc.vkImageUsageFlags, swapChainVKDesc.width, swapChainVKDesc.height, swapChainVKDesc.layerNum);
 
@@ -568,14 +642,19 @@ NRI_INLINE Result SwapChainVK::WaitForPresent(uint64_t presentId) {
     if (!(m_Flags & SwapChainBits::WAITABLE) || presentId == 0)
         return Result::UNSUPPORTED;
 
+    VkPresentWait2InfoKHR waitInfo = {VK_STRUCTURE_TYPE_PRESENT_WAIT_2_INFO_KHR};
+    waitInfo.presentId = presentId;
+    waitInfo.timeout = MsToUs(NRI_TIMEOUT_PRESENT);
+
     const auto& vk = m_Device.GetDispatchTable();
-    VkResult vkResult = vk.WaitForPresentKHR(m_Device, m_Handle, presentId, MsToUs(NRI_TIMEOUT_PRESENT));
+    VkResult vkResult = vk.WaitForPresent2KHR(m_Device, m_Handle, &waitInfo);
+
     if (vkResult == VK_ERROR_OUT_OF_DATE_KHR)
         return Result::OUT_OF_DATE;
 
-    NRI_RETURN_ON_BAD_VKRESULT(&m_Device, vkResult, "WaitForPresentKHR");
+    NRI_RETURN_ON_BAD_VKRESULT(&m_Device, vkResult, "vkWaitForPresent2KHR");
 
-    return Result::SUCCESS;
+    return vkResult == VK_TIMEOUT ? Result::FAILURE : Result::SUCCESS;
 }
 
 NRI_INLINE Result SwapChainVK::Present(FenceVK& releaseSemaphore, uint64_t presentIdValue) {
@@ -591,12 +670,28 @@ NRI_INLINE Result SwapChainVK::Present(FenceVK& releaseSemaphore, uint64_t prese
     presentInfo.pSwapchains = &m_Handle;
     presentInfo.pImageIndices = &m_TextureIndex;
 
-    VkPresentIdKHR presentId = {VK_STRUCTURE_TYPE_PRESENT_ID_KHR};
+    PNEXTCHAIN_DECLARE(presentInfo.pNext);
+
+    // Waits and latency still need IDs when the timing queue is full
+    VkPresentId2KHR presentId = {VK_STRUCTURE_TYPE_PRESENT_ID_2_KHR};
     presentId.swapchainCount = 1;
     presentId.pPresentIds = &presentIdValue;
 
-    if (m_Device.m_IsSupported.presentId)
-        presentInfo.pNext = &presentId;
+    if (m_IsPresentIdEnabled && presentIdValue != 0)
+        PNEXTCHAIN_APPEND_STRUCT(presentId);
+
+    VkPresentTimingInfoEXT presentTimingInfo = {VK_STRUCTURE_TYPE_PRESENT_TIMING_INFO_EXT};
+    presentTimingInfo.timeDomainId = m_PresentTimingDomainId;
+    presentTimingInfo.presentStageQueries = VK_PRESENT_STAGE_IMAGE_FIRST_PIXEL_OUT_BIT_EXT;
+
+    VkPresentTimingsInfoEXT presentTimingsInfo = {VK_STRUCTURE_TYPE_PRESENT_TIMINGS_INFO_EXT};
+    presentTimingsInfo.swapchainCount = 1;
+    presentTimingsInfo.pTimingInfos = &presentTimingInfo;
+
+    bool isTimed = (m_Flags & SwapChainBits::PRESENT_TIMING) && presentIdValue != 0 && m_PresentTimingPendingNum < PRESENT_TIMING_QUEUE_SIZE;
+
+    if (isTimed)
+        PNEXTCHAIN_APPEND_STRUCT(presentTimingsInfo);
 
     if ((m_Flags & SwapChainBits::ALLOW_LOW_LATENCY) && presentIdValue != 0)
         SetLatencyMarker(presentIdValue, (LatencyMarker)VK_LATENCY_MARKER_PRESENT_START_NV);
@@ -607,6 +702,9 @@ NRI_INLINE Result SwapChainVK::Present(FenceVK& releaseSemaphore, uint64_t prese
     if ((m_Flags & SwapChainBits::ALLOW_LOW_LATENCY) && presentIdValue != 0)
         SetLatencyMarker(presentIdValue, (LatencyMarker)VK_LATENCY_MARKER_PRESENT_END_NV);
 
+    if (isTimed && vkResult >= 0)
+        m_PresentTimingPendingNum++;
+
     if (vkResult == VK_ERROR_OUT_OF_DATE_KHR)
         return Result::OUT_OF_DATE;
 
@@ -615,7 +713,156 @@ NRI_INLINE Result SwapChainVK::Present(FenceVK& releaseSemaphore, uint64_t prese
     return Result::SUCCESS;
 }
 
+Result SwapChainVK::UpdatePresentTimingDomain(uint64_t preferredDomainId) {
+    const auto& vk = m_Device.GetDispatchTable();
+
+    for (;;) {
+        VkSwapchainTimeDomainPropertiesEXT timeDomainProps = {VK_STRUCTURE_TYPE_SWAPCHAIN_TIME_DOMAIN_PROPERTIES_EXT};
+        VkResult vkResult = vk.GetSwapchainTimeDomainPropertiesEXT(m_Device, m_Handle, &timeDomainProps, nullptr);
+        NRI_RETURN_ON_BAD_VKRESULT(&m_Device, vkResult, "vkGetSwapchainTimeDomainPropertiesEXT");
+
+        Scratch<VkTimeDomainKHR> timeDomains = NRI_ALLOCATE_SCRATCH(m_Device, VkTimeDomainKHR, timeDomainProps.timeDomainCount);
+        Scratch<uint64_t> timeDomainIds = NRI_ALLOCATE_SCRATCH(m_Device, uint64_t, timeDomainProps.timeDomainCount);
+        timeDomainProps.pTimeDomains = timeDomains;
+        timeDomainProps.pTimeDomainIds = timeDomainIds;
+
+        uint64_t timeDomainsCounter = 0;
+        vkResult = vk.GetSwapchainTimeDomainPropertiesEXT(m_Device, m_Handle, &timeDomainProps, &timeDomainsCounter);
+        NRI_RETURN_ON_BAD_VKRESULT(&m_Device, vkResult, "vkGetSwapchainTimeDomainPropertiesEXT");
+
+        if (vkResult == VK_INCOMPLETE)
+            continue;
+
+        // Prefer the presentation engine's current domain after a display change
+        bool isFound = false;
+
+        for (uint32_t i = 0; i < timeDomainProps.timeDomainCount; i++) {
+            if (timeDomains[i] == VK_TIME_DOMAIN_PRESENT_STAGE_LOCAL_EXT && (!isFound || timeDomainIds[i] == preferredDomainId)) {
+                m_PresentTimingDomainId = timeDomainIds[i];
+                isFound = true;
+            }
+        }
+
+        NRI_CHECK(isFound, "A present-stage-local time domain must be supported");
+        m_PresentTimingDomainsCounter = timeDomainsCounter;
+
+        return Result::SUCCESS;
+    }
+}
+
+NRI_INLINE Result SwapChainVK::GetPresentTimings(PresentTiming* presentTimings, uint32_t& presentTimingNum) {
+    if (!(m_Flags & SwapChainBits::PRESENT_TIMING)) {
+        presentTimingNum = 0;
+
+        return Result::UNSUPPORTED;
+    }
+
+    if (presentTimingNum == 0)
+        return Result::SUCCESS;
+
+    presentTimingNum = std::min(presentTimingNum, PRESENT_TIMING_QUEUE_SIZE);
+
+    ExclusiveScope lock(m_Queue->GetLock());
+
+    Scratch<VkPresentStageTimeEXT> stageTimes = NRI_ALLOCATE_SCRATCH(m_Device, VkPresentStageTimeEXT, presentTimingNum);
+    Scratch<VkPastPresentationTimingEXT> pastTimings = NRI_ALLOCATE_SCRATCH(m_Device, VkPastPresentationTimingEXT, presentTimingNum);
+
+    for (uint32_t i = 0; i < presentTimingNum; i++) {
+        stageTimes[i] = {};
+        pastTimings[i] = {VK_STRUCTURE_TYPE_PAST_PRESENTATION_TIMING_EXT};
+        pastTimings[i].presentStageCount = 1;
+        pastTimings[i].pPresentStages = &stageTimes[i];
+    }
+
+    VkPastPresentationTimingInfoEXT pastTimingInfo = {VK_STRUCTURE_TYPE_PAST_PRESENTATION_TIMING_INFO_EXT};
+    pastTimingInfo.swapchain = m_Handle;
+
+    VkPastPresentationTimingPropertiesEXT pastTimingProps = {VK_STRUCTURE_TYPE_PAST_PRESENTATION_TIMING_PROPERTIES_EXT};
+    pastTimingProps.presentationTimingCount = presentTimingNum;
+    pastTimingProps.pPresentationTimings = pastTimings;
+
+    const auto& vk = m_Device.GetDispatchTable();
+    VkResult vkResult = vk.GetPastPresentationTimingEXT(m_Device, &pastTimingInfo, &pastTimingProps);
+    NRI_RETURN_ON_BAD_VKRESULT(&m_Device, vkResult, "vkGetPastPresentationTimingEXT"); // "VK_INCOMPLETE": more are available
+
+    presentTimingNum = pastTimingProps.presentationTimingCount;
+    m_PresentTimingPendingNum -= std::min(m_PresentTimingPendingNum, presentTimingNum);
+
+    if (presentTimingNum == 0)
+        return Result::SUCCESS;
+
+    VkSwapchainTimingPropertiesEXT timingProps = {VK_STRUCTURE_TYPE_SWAPCHAIN_TIMING_PROPERTIES_EXT};
+    vkResult = vk.GetSwapchainTimingPropertiesEXT(m_Device, m_Handle, &timingProps, nullptr);
+    NRI_RETURN_ON_BAD_VKRESULT(&m_Device, vkResult, "vkGetSwapchainTimingPropertiesEXT");
+
+    if (pastTimingProps.timeDomainsCounter != m_PresentTimingDomainsCounter) {
+        Result result = UpdatePresentTimingDomain();
+
+        if (result != Result::SUCCESS)
+            return result;
+    }
+
+    // Stage-local timestamps need a simultaneous CPU sample
+    VkSwapchainCalibratedTimestampInfoEXT swapchainTimestampInfo = {VK_STRUCTURE_TYPE_SWAPCHAIN_CALIBRATED_TIMESTAMP_INFO_EXT};
+    swapchainTimestampInfo.swapchain = m_Handle;
+    swapchainTimestampInfo.presentStage = VK_PRESENT_STAGE_IMAGE_FIRST_PIXEL_OUT_BIT_EXT;
+
+    VkCalibratedTimestampInfoKHR timestampInfos[2] = {};
+    timestampInfos[0].sType = VK_STRUCTURE_TYPE_CALIBRATED_TIMESTAMP_INFO_KHR;
+    timestampInfos[0].pNext = &swapchainTimestampInfo;
+    timestampInfos[0].timeDomain = VK_TIME_DOMAIN_PRESENT_STAGE_LOCAL_EXT;
+    timestampInfos[1].sType = VK_STRUCTURE_TYPE_CALIBRATED_TIMESTAMP_INFO_KHR;
+    timestampInfos[1].timeDomain = m_Device.GetCalibratedTimestampCPUTimeDomain();
+
+    uint64_t timestamps[2] = {};
+    bool isCalibrated = false;
+
+    for (uint32_t i = 0; i < presentTimingNum; i++) {
+        const VkPastPresentationTimingEXT& pastTiming = pastTimings[i];
+        uint64_t stageTime = stageTimes[i].time;
+
+        PresentTiming& presentTiming = presentTimings[i];
+        presentTiming = {};
+        presentTiming.presentId = pastTiming.presentId;
+        presentTiming.refreshDuration = timingProps.refreshDuration;
+        presentTiming.isVariableRefresh = timingProps.refreshInterval == UINT64_MAX;
+
+        if (stageTime == 0 || pastTiming.timeDomain != VK_TIME_DOMAIN_PRESENT_STAGE_LOCAL_EXT)
+            continue;
+
+        if (pastTiming.timeDomainId != m_PresentTimingDomainId) {
+            Result result = UpdatePresentTimingDomain(pastTiming.timeDomainId);
+
+            if (result != Result::SUCCESS)
+                return result;
+
+            if (pastTiming.timeDomainId != m_PresentTimingDomainId)
+                continue;
+        }
+
+        if (!isCalibrated || swapchainTimestampInfo.timeDomainId != pastTiming.timeDomainId) {
+            swapchainTimestampInfo.timeDomainId = pastTiming.timeDomainId;
+            uint64_t maxDeviation = 0;
+            vkResult = vk.GetCalibratedTimestampsEXT(m_Device, 2, timestampInfos, timestamps, &maxDeviation);
+            NRI_RETURN_ON_BAD_VKRESULT(&m_Device, vkResult, "vkGetCalibratedTimestampsKHR");
+            isCalibrated = true;
+        }
+
+        // A domain can disappear between the properties query and calibration
+        if (timestamps[0] == 0)
+            continue;
+
+        int64_t ticksFromNow = NanosecondsToCpuTicks((int64_t)(stageTime - timestamps[0]), timestampInfos[1].timeDomain);
+        presentTiming.displayTime = (uint64_t)((int64_t)timestamps[1] + ticksFromNow);
+    }
+
+    return Result::SUCCESS;
+}
+
 NRI_INLINE Result SwapChainVK::SetLatencySleepMode(const LatencySleepMode& latencySleepMode) {
+    if (!(m_Flags & SwapChainBits::ALLOW_LOW_LATENCY))
+        return Result::UNSUPPORTED;
+
     VkLatencySleepModeInfoNV sleepModeInfo = {VK_STRUCTURE_TYPE_LATENCY_SLEEP_MODE_INFO_NV};
     sleepModeInfo.lowLatencyMode = latencySleepMode.lowLatencyMode;
     sleepModeInfo.lowLatencyBoost = latencySleepMode.lowLatencyBoost;
@@ -629,6 +876,9 @@ NRI_INLINE Result SwapChainVK::SetLatencySleepMode(const LatencySleepMode& laten
 }
 
 NRI_INLINE Result SwapChainVK::SetLatencyMarker(uint64_t presentId, LatencyMarker latencyMarker) {
+    if (!(m_Flags & SwapChainBits::ALLOW_LOW_LATENCY))
+        return Result::UNSUPPORTED;
+
     VkSetLatencyMarkerInfoNV markerInfo = {VK_STRUCTURE_TYPE_SET_LATENCY_MARKER_INFO_NV};
     markerInfo.presentID = presentId;
     markerInfo.marker = (VkLatencyMarkerNV)latencyMarker;
@@ -640,6 +890,9 @@ NRI_INLINE Result SwapChainVK::SetLatencyMarker(uint64_t presentId, LatencyMarke
 }
 
 NRI_INLINE Result SwapChainVK::LatencySleep(uint64_t presentId) {
+    if (!(m_Flags & SwapChainBits::ALLOW_LOW_LATENCY))
+        return Result::UNSUPPORTED;
+
     VkLatencySleepInfoNV sleepInfo = {VK_STRUCTURE_TYPE_LATENCY_SLEEP_INFO_NV};
     sleepInfo.signalSemaphore = *m_LatencyFence;
     sleepInfo.value = presentId;
@@ -660,6 +913,9 @@ NRI_INLINE Result SwapChainVK::LatencySleep(uint64_t presentId) {
 }
 
 NRI_INLINE Result SwapChainVK::GetLatencyReport(LatencyReport& latencyReport) {
+    if (!(m_Flags & SwapChainBits::ALLOW_LOW_LATENCY))
+        return Result::UNSUPPORTED;
+
     VkLatencyTimingsFrameReportNV timingsInfo[64] = {};
     for (uint32_t i = 0; i < GetCountOf(timingsInfo); i++)
         timingsInfo[i].sType = VK_STRUCTURE_TYPE_LATENCY_TIMINGS_FRAME_REPORT_NV;
