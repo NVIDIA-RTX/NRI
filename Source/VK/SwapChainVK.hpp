@@ -762,6 +762,8 @@ NRI_INLINE Result SwapChainVK::GetPresentTimings(PresentTiming* presentTimings, 
     if (presentTimingNum == 0)
         return Result::SUCCESS;
 
+    presentTimingNum = std::min(presentTimingNum, PRESENT_TIMING_QUEUE_SIZE);
+
     ExclusiveScope lock(m_Queue->GetLock());
 
     // Completed reports, in presentation order
