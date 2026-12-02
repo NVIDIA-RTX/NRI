@@ -316,13 +316,16 @@ Result SwapChainVK::Create(const SwapChainDesc& swapChainDesc) {
         VkSurfacePresentScalingCapabilitiesKHR surfacePresentScalingCaps = {VK_STRUCTURE_TYPE_SURFACE_PRESENT_SCALING_CAPABILITIES_KHR};
 
         VkPresentTimingSurfaceCapabilitiesEXT presentTimingSurfaceCaps = {VK_STRUCTURE_TYPE_PRESENT_TIMING_SURFACE_CAPABILITIES_EXT};
+        VkSurfaceCapabilitiesPresentId2KHR presentId2SurfaceCaps = {VK_STRUCTURE_TYPE_SURFACE_CAPABILITIES_PRESENT_ID_2_KHR};
 
         PNEXTCHAIN_DECLARE(surfaceCaps2.pNext);
         if (m_Device.m_IsSupported.swapChainMaintenance1)
             PNEXTCHAIN_APPEND_STRUCT(surfacePresentScalingCaps);
 
-        if (allowPresentTiming)
+        if (allowPresentTiming) {
             PNEXTCHAIN_APPEND_STRUCT(presentTimingSurfaceCaps);
+            PNEXTCHAIN_APPEND_STRUCT(presentId2SurfaceCaps);
+        }
 
         PNEXTCHAIN_SET(surfaceInfo.pNext);
         if (m_Device.m_IsSupported.swapChainMaintenance1)
@@ -332,7 +335,7 @@ Result SwapChainVK::Create(const SwapChainDesc& swapChainDesc) {
         NRI_RETURN_ON_BAD_VKRESULT(&m_Device, vkResult, "vkGetPhysicalDeviceSurfaceCapabilities2KHR");
 
         // Present timing: the time when the first pixel of an image leaves for the display
-        if (!presentTimingSurfaceCaps.presentTimingSupported || !(presentTimingSurfaceCaps.presentStageQueries & VK_PRESENT_STAGE_IMAGE_FIRST_PIXEL_OUT_BIT_EXT))
+        if (!presentTimingSurfaceCaps.presentTimingSupported || !presentId2SurfaceCaps.presentId2Supported || !(presentTimingSurfaceCaps.presentStageQueries & VK_PRESENT_STAGE_IMAGE_FIRST_PIXEL_OUT_BIT_EXT))
             allowPresentTiming = false;
 
         // TODO: that's the minimal check to detect scaling support
