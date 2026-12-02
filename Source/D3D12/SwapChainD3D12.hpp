@@ -290,11 +290,11 @@ NRI_INLINE Result SwapChainD3D12::GetPresentTimings(PresentTiming* presentTiming
 
     presentTimingNum = 0;
 
-    // The last displayed presentation and a vblank sample, which may precede its display
+    ExclusiveScope lock(m_Lock);
+
+    // Capture and process each sample together so concurrent queries cannot reorder statistics epochs
     DXGI_FRAME_STATISTICS frameStatistics = {};
     HRESULT hr = m_SwapChain->GetFrameStatistics(&frameStatistics);
-
-    ExclusiveScope lock(m_Lock);
 
     // A gap in the statistics (i.e. a mode change), not an error
     if (hr == DXGI_ERROR_FRAME_STATISTICS_DISJOINT) {
