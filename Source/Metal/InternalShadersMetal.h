@@ -47,14 +47,7 @@ struct CopyWordsArgsMetal {
 
 struct PrepareRaysIndirectArgsMetal {
     MTL::GPUAddress src;      // "DispatchRaysIndirectDesc"
-    MTL::GPUAddress dst;      // "IRDispatchRaysArgument::DispatchRaysDesc"
-    MTL::GPUAddress dispatch; // "MTLDispatchThreadsIndirectArguments"
-};
-
-// "nri_prepare_rays_indirect_native"
-struct PrepareRaysIndirectNativeArgsMetal {
-    MTL::GPUAddress src;      // "DispatchRaysIndirectDesc"
-    MTL::GPUAddress dst;      // "NriRayDispatchArguments"
+    MTL::GPUAddress dst;      // "IRDispatchRaysArgument::DispatchRaysDesc" or "NriRayDispatchArguments"
     MTL::GPUAddress dispatch; // "MTLDispatchThreadsIndirectArguments"
 };
 

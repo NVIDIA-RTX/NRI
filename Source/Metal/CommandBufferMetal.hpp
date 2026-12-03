@@ -2020,26 +2020,44 @@ void CommandBufferMetal::DispatchRaysNative(const DispatchRaysDesc& desc) {
     m_ComputeEncoder->dispatchThreads(MTL::Size(desc.width, desc.height, desc.depth), m_Pipeline->GetThreadGroupSize());
 }
 
-// "nri_prepare_rays_indirect_native" fills the arguments (except the function table) and "MTLDispatchThreadsIndirectArguments" on the GPU
-void CommandBufferMetal::DispatchRaysIndirectNative(const Buffer& buffer, uint64_t offset) {
-    MTL::ComputePipelineState* prepareRays = GetInternalKernel(InternalKernelMetal::PREPARE_RAYS_INDIRECT_NATIVE);
+// Copy "DispatchRaysIndirectDesc" into the ray dispatch arguments and produce "MTLDispatchThreadsIndirectArguments"
+NRI_INLINE void CommandBufferMetal::CmdDispatchRaysIndirect(const Buffer& buffer, uint64_t offset) {
+    InternalKernelMetal kernel = InternalKernelMetal::PREPARE_RAYS_INDIRECT_NATIVE;
+#if NRI_ENABLE_METAL_SHADER_CONVERTER
+    if (m_Pipeline->IsConverted())
+        kernel = InternalKernelMetal::PREPARE_RAYS_INDIRECT;
+#endif
+
+    MTL::ComputePipelineState* prepareRays = GetInternalKernel(kernel);
 
     if (!prepareRays)
         return;
 
-    RayDispatchArgumentsMetal rayArgs = {};
-    rayArgs.functions = m_Pipeline->GetVisibleFunctionTableResourceID();
-
-    PrepareRaysIndirectNativeArgsMetal args = {};
+    PrepareRaysIndirectArgsMetal args = {};
     args.src = ((const BufferMetal&)buffer).GetGpuAddress() + offset;
-    args.dst = SetRayDispatchArgumentsNative(rayArgs);
+#if NRI_ENABLE_METAL_SHADER_CONVERTER
+    if (m_Pipeline->IsConverted())
+        args.dst = SetRayDispatchArguments({});
+    else
+#endif
+    {
+        RayDispatchArgumentsMetal rayArgs = {};
+        rayArgs.functions = m_Pipeline->GetVisibleFunctionTableResourceID();
+        args.dst = SetRayDispatchArgumentsNative(rayArgs);
+    }
+
     args.dispatch = Upload(nullptr, sizeof(MTL::DispatchThreadsIndirectArguments));
 
     if (!args.dst || !args.dispatch)
         return;
 
+    const MTL::GPUAddress constants = Upload(&args, sizeof(args));
+
+    if (!constants)
+        return;
+
     auto* encoder = BeginCompute();
-    m_InternalArguments->setAddress(Upload(&args, sizeof(args)), INTERNAL_SLOT_CONSTANTS);
+    m_InternalArguments->setAddress(constants, INTERNAL_SLOT_CONSTANTS);
     SetComputeState(m_InternalArguments, prepareRays);
     encoder->dispatchThreads(MTL::Size(1, 1, 1), MTL::Size(1, 1, 1));
     encoder->barrierAfterEncoderStages(MTL::StageDispatch, MTL::StageDispatch, MTL4::VisibilityOptionDevice);
@@ -2100,44 +2118,11 @@ NRI_INLINE void CommandBufferMetal::CmdDispatchRays(const DispatchRaysDesc& desc
     m_ComputeEncoder->dispatchThreads(MTL::Size(desc.width, desc.height, desc.depth), MTL::Size(RAY_DISPATCH_GROUP_SIZE, RAY_DISPATCH_GROUP_SIZE, 1));
 }
 
-NRI_INLINE void CommandBufferMetal::CmdDispatchRaysIndirect(const Buffer& buffer, uint64_t offset) {
-    if (!m_Pipeline->IsConverted()) {
-        DispatchRaysIndirectNative(buffer, offset);
-        return;
-    }
-
-    MTL::ComputePipelineState* prepareRays = GetInternalKernel(InternalKernelMetal::PREPARE_RAYS_INDIRECT);
-
-    if (!prepareRays)
-        return;
-
-    // Copy "DispatchRaysIndirectDesc" into the ray dispatch arguments and produce "MTLDispatchThreadsIndirectArguments"
-    PrepareRaysIndirectArgsMetal args = {};
-    args.src = ((const BufferMetal&)buffer).GetGpuAddress() + offset;
-    args.dst = SetRayDispatchArguments({});
-    args.dispatch = Upload(nullptr, sizeof(MTL::DispatchThreadsIndirectArguments));
-
-    if (!args.dst || !args.dispatch)
-        return;
-
-    auto* encoder = BeginCompute();
-    m_InternalArguments->setAddress(Upload(&args, sizeof(args)), INTERNAL_SLOT_CONSTANTS);
-    SetComputeState(m_InternalArguments, prepareRays);
-    encoder->dispatchThreads(MTL::Size(1, 1, 1), MTL::Size(1, 1, 1));
-    encoder->barrierAfterEncoderStages(MTL::StageDispatch, MTL::StageDispatch, MTL4::VisibilityOptionDevice);
-
-    SetComputeState(m_Arguments, m_Pipeline->GetComputePipeline());
-    encoder->dispatchThreads(args.dispatch);
-}
-
 #else
 
 NRI_INLINE void CommandBufferMetal::CmdDispatchRays(const DispatchRaysDesc& desc) {
     DispatchRaysNative(desc);
 }
 
-NRI_INLINE void CommandBufferMetal::CmdDispatchRaysIndirect(const Buffer& buffer, uint64_t offset) {
-    DispatchRaysIndirectNative(buffer, offset);
-}
 
 #endif

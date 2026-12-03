@@ -135,7 +135,6 @@ private:
 #endif
     MTL::ComputePipelineState* GetInternalKernel(InternalKernelMetal kernel); // records a failure if unavailable
     void DispatchRaysNative(const DispatchRaysDesc& desc);
-    void DispatchRaysIndirectNative(const Buffer& buffer, uint64_t offset);
     MTL::GPUAddress SetRayDispatchArgumentsNative(const RayDispatchArgumentsMetal& args);
 #if NRI_ENABLE_METAL_SHADER_CONVERTER
     MTL::GPUAddress SetRayDispatchArguments(const IRDispatchRaysDescriptor& desc);
