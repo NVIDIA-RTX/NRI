@@ -309,8 +309,11 @@ NRI_INLINE Result SwapChainD3D12::GetPresentTimings(PresentTiming* presentTiming
     if (syncQPCTime == 0)
         return Result::SUCCESS;
 
-    // A sync time that goes backward invalidates the sample: skip it and restart the refresh-period estimate
-    if (m_SyncRefreshCount != 0 && syncQPCTime < m_SyncQPCTime) {
+    // A sync time that goes backward invalidates the sample: skip it until the statistics advance and restart the refresh-period estimate
+    bool isRejected = m_SyncRefreshCount == 0 ? syncQPCTime == m_SyncQPCTime : syncQPCTime < m_SyncQPCTime;
+
+    if (isRejected) {
+        m_SyncQPCTime = syncQPCTime;
         m_SyncRefreshCount = 0;
         m_RefreshDuration = 0;
 
