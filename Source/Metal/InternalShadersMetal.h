@@ -14,6 +14,7 @@ enum class InternalKernelMetal : uint8_t {
     COPY_TOP_LEVEL_HEADER,
     COPY_WORDS,
     PREPARE_RAYS_INDIRECT,
+    PREPARE_RAYS_INDIRECT_NATIVE,
 
     // "CLEAR_STORAGE_TEXTURE + dimension * 3 + type", see "GetClearStorageKernel"
     CLEAR_STORAGE_TEXTURE,
@@ -46,7 +47,7 @@ struct CopyWordsArgsMetal {
 
 struct PrepareRaysIndirectArgsMetal {
     MTL::GPUAddress src;      // "DispatchRaysIndirectDesc"
-    MTL::GPUAddress dst;      // "IRDispatchRaysArgument::DispatchRaysDesc"
+    MTL::GPUAddress dst;      // "IRDispatchRaysArgument::DispatchRaysDesc" or "NriRayDispatchArguments"
     MTL::GPUAddress dispatch; // "MTLDispatchThreadsIndirectArguments"
 };
 
@@ -103,6 +104,11 @@ struct InternalShadersMetal {
 
     inline MTL4::FunctionDescriptor* GetDepthOnlyFragmentFunction() const {
         return m_DepthOnlyFragmentFunction;
+    }
+
+    // "nri_ray_dispatch", the compute function of native ray tracing pipelines (the caller releases it)
+    inline MTL4::FunctionDescriptor* NewRayDispatchFunction() const {
+        return NewFunction("nri_ray_dispatch");
     }
 
     Result Create();

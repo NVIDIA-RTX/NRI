@@ -11,9 +11,16 @@ static inline CommandBufferMetal& GetCommandBuffer(NS::Object* commandBuffer) {
 // Object stage threadgroup memory of Converter's tessellation emulation (as in "metal_irconverter_runtime.h" draw helpers)
 constexpr NS::UInteger TESSELLATION_OBJECT_THREADGROUP_MEMORY_SIZE = 15360;
 
-// Converter's ray dispatch kernel ("RaygenIndirection") is dispatched with 8x8x1 threadgroups and an exact grid
-constexpr uint32_t RAY_DISPATCH_GROUP_SIZE = 8;
 #endif
+
+static inline ShaderTableMetal GetShaderTable(const StridedBufferRegion& region) {
+    ShaderTableMetal table = {};
+    table.startAddress = region.buffer ? ((const BufferMetal*)region.buffer)->GetGpuAddress() + region.offset : 0;
+    table.size = region.size;
+    table.stride = region.stride;
+
+    return table;
+}
 
 static inline MTL::Stages GetBarrierStages(StageBits stages) {
     if (stages == StageBits::ALL)
@@ -1965,6 +1972,98 @@ NRI_INLINE void CommandBufferMetal::CmdWriteAccelerationStructureSizes(const Acc
     encoder->dispatchThreads(MTL::Size(threadNum, 1, 1), MTL::Size(std::min(threadNum, 64u), 1, 1));
 }
 
+// Native ray tracing pipelines: "nri_ray_dispatch" reads heaps and root data like any native compute shader ("buffer(0-2)") and its arguments at
+// "ARGUMENT_SLOT_RAY_DISPATCH" ("NriRayDispatchArguments", "NRI.metal"). Returns the address of the arguments
+MTL::GPUAddress CommandBufferMetal::SetRayDispatchArgumentsNative(const RayDispatchArgumentsMetal& args) {
+    BindArguments(BindPoint::COMPUTE);
+
+    // "nri_ray_dispatch" always declares heaps and root data, Metal validation requires them to be bound even if unused (no descriptor pool,
+    // no samplers or an empty layout). Bind zeros instead (like tessellation emulation does)
+    const MTL::GPUAddress zeros = m_Device.GetConstantsAddress();
+    if (!m_DescriptorPool || !m_DescriptorPool->GetResourceHeapAddress()) {
+        SetArgumentAddress(ARGUMENT_SLOT_RESOURCE_HEAP, zeros);
+        m_AreHeapsDirty = true;
+    }
+
+    if (!m_DescriptorPool || !m_DescriptorPool->GetSamplerHeapAddress()) {
+        SetArgumentAddress(ARGUMENT_SLOT_SAMPLER_HEAP, zeros);
+        m_AreHeapsDirty = true;
+    }
+
+    if (!m_Compute.layout || m_Compute.root.empty())
+        SetArgumentAddress(ARGUMENT_SLOT_ROOT, zeros);
+
+    const MTL::GPUAddress address = Upload(&args, sizeof(args));
+    if (address)
+        SetArgumentAddress(ARGUMENT_SLOT_RAY_DISPATCH, address);
+
+    return address;
+}
+
+void CommandBufferMetal::DispatchRaysNative(const DispatchRaysDesc& desc) {
+    RayDispatchArgumentsMetal args = {};
+    args.raygen = GetShaderTable(desc.raygenShaderRecord);
+    args.miss = GetShaderTable(desc.missShaderBindingTable);
+    args.hit = GetShaderTable(desc.hitShaderBindingTable);
+    args.callable = GetShaderTable(desc.callableShaderBindingTable);
+    args.width = desc.width;
+    args.height = desc.height;
+    args.depth = desc.depth;
+    args.functions = m_Pipeline->GetVisibleFunctionTableResourceID();
+
+    if (!SetRayDispatchArgumentsNative(args))
+        return;
+
+    SetComputeState(m_Arguments, m_Pipeline->GetComputePipeline());
+    m_ComputeEncoder->dispatchThreads(MTL::Size(desc.width, desc.height, desc.depth), m_Pipeline->GetThreadGroupSize());
+}
+
+// Copy "DispatchRaysIndirectDesc" into the ray dispatch arguments and produce "MTLDispatchThreadsIndirectArguments"
+NRI_INLINE void CommandBufferMetal::CmdDispatchRaysIndirect(const Buffer& buffer, uint64_t offset) {
+    InternalKernelMetal kernel = InternalKernelMetal::PREPARE_RAYS_INDIRECT_NATIVE;
+#if NRI_ENABLE_METAL_SHADER_CONVERTER
+    if (m_Pipeline->IsConverted())
+        kernel = InternalKernelMetal::PREPARE_RAYS_INDIRECT;
+#endif
+
+    MTL::ComputePipelineState* prepareRays = GetInternalKernel(kernel);
+
+    if (!prepareRays)
+        return;
+
+    PrepareRaysIndirectArgsMetal args = {};
+    args.src = ((const BufferMetal&)buffer).GetGpuAddress() + offset;
+#if NRI_ENABLE_METAL_SHADER_CONVERTER
+    if (m_Pipeline->IsConverted())
+        args.dst = SetRayDispatchArguments({});
+    else
+#endif
+    {
+        RayDispatchArgumentsMetal rayArgs = {};
+        rayArgs.functions = m_Pipeline->GetVisibleFunctionTableResourceID();
+        args.dst = SetRayDispatchArgumentsNative(rayArgs);
+    }
+
+    args.dispatch = Upload(nullptr, sizeof(MTL::DispatchThreadsIndirectArguments));
+
+    if (!args.dst || !args.dispatch)
+        return;
+
+    const MTL::GPUAddress constants = Upload(&args, sizeof(args));
+
+    if (!constants)
+        return;
+
+    auto* encoder = BeginCompute();
+    m_InternalArguments->setAddress(constants, INTERNAL_SLOT_CONSTANTS);
+    SetComputeState(m_InternalArguments, prepareRays);
+    encoder->dispatchThreads(MTL::Size(1, 1, 1), MTL::Size(1, 1, 1));
+    encoder->barrierAfterEncoderStages(MTL::StageDispatch, MTL::StageDispatch, MTL4::VisibilityOptionDevice);
+
+    SetComputeState(m_Arguments, m_Pipeline->GetComputePipeline());
+    encoder->dispatchThreads(args.dispatch);
+}
+
 #if NRI_ENABLE_METAL_SHADER_CONVERTER
 
 MTL::GPUAddress CommandBufferMetal::SetRayDispatchArguments(const IRDispatchRaysDescriptor& desc) {
@@ -1983,6 +2082,11 @@ MTL::GPUAddress CommandBufferMetal::SetRayDispatchArguments(const IRDispatchRays
 }
 
 NRI_INLINE void CommandBufferMetal::CmdDispatchRays(const DispatchRaysDesc& desc) {
+    if (!m_Pipeline->IsConverted()) {
+        DispatchRaysNative(desc);
+        return;
+    }
+
     auto getAddress = [](const StridedBufferRegion& region) -> uint64_t {
         return region.buffer ? ((const BufferMetal*)region.buffer)->GetGpuAddress() + region.offset : 0;
     };
@@ -2012,37 +2116,10 @@ NRI_INLINE void CommandBufferMetal::CmdDispatchRays(const DispatchRaysDesc& desc
     m_ComputeEncoder->dispatchThreads(MTL::Size(desc.width, desc.height, desc.depth), MTL::Size(RAY_DISPATCH_GROUP_SIZE, RAY_DISPATCH_GROUP_SIZE, 1));
 }
 
-NRI_INLINE void CommandBufferMetal::CmdDispatchRaysIndirect(const Buffer& buffer, uint64_t offset) {
-    MTL::ComputePipelineState* prepareRays = GetInternalKernel(InternalKernelMetal::PREPARE_RAYS_INDIRECT);
-
-    if (!prepareRays)
-        return;
-
-    // Copy "DispatchRaysIndirectDesc" into the ray dispatch arguments and produce "MTLDispatchThreadsIndirectArguments"
-    PrepareRaysIndirectArgsMetal args = {};
-    args.src = ((const BufferMetal&)buffer).GetGpuAddress() + offset;
-    args.dst = SetRayDispatchArguments({});
-    args.dispatch = Upload(nullptr, sizeof(MTL::DispatchThreadsIndirectArguments));
-
-    if (!args.dst || !args.dispatch)
-        return;
-
-    auto* encoder = BeginCompute();
-    m_InternalArguments->setAddress(Upload(&args, sizeof(args)), INTERNAL_SLOT_CONSTANTS);
-    SetComputeState(m_InternalArguments, prepareRays);
-    encoder->dispatchThreads(MTL::Size(1, 1, 1), MTL::Size(1, 1, 1));
-    encoder->barrierAfterEncoderStages(MTL::StageDispatch, MTL::StageDispatch, MTL4::VisibilityOptionDevice);
-
-    SetComputeState(m_Arguments, m_Pipeline->GetComputePipeline());
-    encoder->dispatchThreads(args.dispatch);
-}
-
 #else
 
-NRI_INLINE void CommandBufferMetal::CmdDispatchRays(const DispatchRaysDesc&) {
-}
-
-NRI_INLINE void CommandBufferMetal::CmdDispatchRaysIndirect(const Buffer&, uint64_t) {
+NRI_INLINE void CommandBufferMetal::CmdDispatchRays(const DispatchRaysDesc& desc) {
+    DispatchRaysNative(desc);
 }
 
 #endif

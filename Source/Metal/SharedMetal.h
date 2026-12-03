@@ -70,9 +70,47 @@ constexpr uint32_t ARGUMENT_SLOT_RESOURCE_HEAP = 0;
 constexpr uint32_t ARGUMENT_SLOT_SAMPLER_HEAP = 1;
 constexpr uint32_t ARGUMENT_SLOT_ROOT = 2;
 constexpr uint32_t ARGUMENT_SLOT_MULTIVIEW = 3;      // native only
+constexpr uint32_t ARGUMENT_SLOT_RAY_DISPATCH = 3;   // native ray tracing pipelines ("NriRayDispatchArguments"), matches "kIRRayDispatchArgumentsBindPoint"
 constexpr uint32_t ARGUMENT_SLOT_DRAW_ARGUMENTS = 4; // converted only
 constexpr uint32_t ARGUMENT_SLOT_DRAW_UNIFORMS = 5;  // converted only
 constexpr uint32_t ARGUMENT_SLOT_VERTEX_BUFFER_BASE = 6;
+
+// Native and converted ray dispatches use 8x8x1 threadgroups
+constexpr uint32_t RAY_DISPATCH_GROUP_SIZE = 8;
+
+// Native ray tracing pipelines ("NRI.metal"): shader binding table records start with "NriShaderIdentifier"
+struct ShaderIdentifierMetal {
+    uint64_t intersectionShaderHandle; // visible function table index, 0 - none
+    uint64_t shaderHandle;             // visible function table index, 0 - none
+    uint64_t anyHitShaderHandle;       // visible function table index, 0 - none
+    uint64_t reserved;
+};
+
+struct ShaderTableMetal {
+    MTL::GPUAddress startAddress;
+    uint64_t size;
+    uint64_t stride;
+};
+
+// "NriRayDispatchArguments", bound at "ARGUMENT_SLOT_RAY_DISPATCH" for "nri_ray_dispatch"
+struct RayDispatchArgumentsMetal {
+    ShaderTableMetal raygen;
+    ShaderTableMetal miss;
+    ShaderTableMetal hit;
+    ShaderTableMetal callable;
+    MTL::ResourceID functions; // "visible_function_table<NriRayFunction>"
+    uint32_t width;
+    uint32_t height;
+    uint32_t depth;
+    uint32_t padding;
+};
+
+static_assert(sizeof(ShaderIdentifierMetal) == 32, "Must match 'NriShaderIdentifier' ('NRI.metal')");
+#if NRI_ENABLE_METAL_SHADER_CONVERTER
+static_assert(sizeof(IRShaderIdentifier) == sizeof(ShaderIdentifierMetal), "'shaderGroupIdentifierSize' is the same for native and converted shaders");
+#endif
+static_assert(sizeof(RayDispatchArgumentsMetal) == 120, "Must match 'NriRayDispatchArguments' ('NRI.metal')");
+static_assert(offsetof(RayDispatchArgumentsMetal, functions) == 96 && offsetof(RayDispatchArgumentsMetal, width) == 104, "Must match 'NriRayDispatchArguments' ('NRI.metal')");
 
 // Converted vertex shaders read stage-in attributes from "kIRStageInAttributeStartIndex + reflected attribute index"
 constexpr uint32_t CONVERTED_VERTEX_ATTRIBUTE_BASE = 11;
