@@ -306,11 +306,9 @@ inline void NriTraceRay(thread NriRayContext& context, constant NriAccelerationS
         params.set_opacity_cull_mode(opacity_cull_mode::non_opaque);
 
     if (rayFlags & NRI_RAY_FLAG_SKIP_TRIANGLES)
-        params.assume_geometry_type(geometry_type::bounding_box);
+        params.set_geometry_cull_mode(geometry_cull_mode::triangle);
     else if (rayFlags & NRI_RAY_FLAG_SKIP_PROCEDURAL_PRIMITIVES)
-        params.assume_geometry_type(geometry_type::triangle);
-    else
-        params.assume_geometry_type(geometry_type::triangle | geometry_type::bounding_box);
+        params.set_geometry_cull_mode(geometry_cull_mode::bounding_box);
 
     intersection_query<triangle_data, instancing> query(r, accelerationStructure.accelerationStructure, instanceInclusionMask, params);
 
