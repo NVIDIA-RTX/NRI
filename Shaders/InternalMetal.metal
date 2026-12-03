@@ -8,6 +8,8 @@
 
 using namespace metal;
 
+constant uint RAY_DISPATCH_GROUP_SIZE = 8; // matches "SharedMetal.h"
+
 //============================================================================================================================================================================================
 // "CmdClearAttachments": a full screen triangle per layer, constants at "buffer(3)"
 
@@ -299,8 +301,8 @@ kernel void nri_prepare_rays_indirect(constant PrepareRaysIndirectArgs& args [[b
     args.dispatch[0] = args.src[22];
     args.dispatch[1] = args.src[23];
     args.dispatch[2] = args.src[24];
-    args.dispatch[3] = 8;
-    args.dispatch[4] = 8;
+    args.dispatch[3] = RAY_DISPATCH_GROUP_SIZE;
+    args.dispatch[4] = RAY_DISPATCH_GROUP_SIZE;
     args.dispatch[5] = 1;
 }
 
@@ -339,13 +341,13 @@ kernel void nri_prepare_rays_indirect_native(constant PrepareRaysIndirectNativeA
     args.dispatch[0] = desc.width;
     args.dispatch[1] = desc.height;
     args.dispatch[2] = desc.depth;
-    args.dispatch[3] = 8;
-    args.dispatch[4] = 8;
+    args.dispatch[3] = RAY_DISPATCH_GROUP_SIZE;
+    args.dispatch[4] = RAY_DISPATCH_GROUP_SIZE;
     args.dispatch[5] = 1;
 }
 
 //============================================================================================================================================================================================
-// Native ray tracing pipelines: the compute function, the app's shaders are statically linked visible functions.
+// Native ray tracing pipelines: the compute function, the app's shaders are statically linked visible functions
 // Visible functions can't bind arguments, so the heaps and root data are passed to them in "NriRayContext"
 
 kernel void nri_ray_dispatch(constant NriDescriptorEntry* resourceHeap [[buffer(0)]],

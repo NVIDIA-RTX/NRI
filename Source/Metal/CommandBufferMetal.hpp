@@ -11,9 +11,16 @@ static inline CommandBufferMetal& GetCommandBuffer(NS::Object* commandBuffer) {
 // Object stage threadgroup memory of Converter's tessellation emulation (as in "metal_irconverter_runtime.h" draw helpers)
 constexpr NS::UInteger TESSELLATION_OBJECT_THREADGROUP_MEMORY_SIZE = 15360;
 
-// Converter's ray dispatch kernel ("RaygenIndirection") is dispatched with 8x8x1 threadgroups and an exact grid
-constexpr uint32_t RAY_DISPATCH_GROUP_SIZE = 8;
 #endif
+
+static inline ShaderTableMetal GetShaderTable(const StridedBufferRegion& region) {
+    ShaderTableMetal table = {};
+    table.startAddress = region.buffer ? ((const BufferMetal*)region.buffer)->GetGpuAddress() + region.offset : 0;
+    table.size = region.size;
+    table.stride = region.stride;
+
+    return table;
+}
 
 static inline MTL::Stages GetBarrierStages(StageBits stages) {
     if (stages == StageBits::ALL)
@@ -1965,15 +1972,6 @@ NRI_INLINE void CommandBufferMetal::CmdWriteAccelerationStructureSizes(const Acc
     encoder->dispatchThreads(MTL::Size(threadNum, 1, 1), MTL::Size(std::min(threadNum, 64u), 1, 1));
 }
 
-static inline ShaderTableMetal GetShaderTable(const StridedBufferRegion& region) {
-    ShaderTableMetal table = {};
-    table.startAddress = region.buffer ? ((const BufferMetal*)region.buffer)->GetGpuAddress() + region.offset : 0;
-    table.size = region.size;
-    table.stride = region.stride;
-
-    return table;
-}
-
 // Native ray tracing pipelines: "nri_ray_dispatch" reads heaps and root data like any native compute shader ("buffer(0-2)") and its arguments at
 // "ARGUMENT_SLOT_RAY_DISPATCH" ("NriRayDispatchArguments", "NRI.metal"). Returns the address of the arguments
 MTL::GPUAddress CommandBufferMetal::SetRayDispatchArgumentsNative(const RayDispatchArgumentsMetal& args) {
@@ -2123,6 +2121,5 @@ NRI_INLINE void CommandBufferMetal::CmdDispatchRays(const DispatchRaysDesc& desc
 NRI_INLINE void CommandBufferMetal::CmdDispatchRays(const DispatchRaysDesc& desc) {
     DispatchRaysNative(desc);
 }
-
 
 #endif

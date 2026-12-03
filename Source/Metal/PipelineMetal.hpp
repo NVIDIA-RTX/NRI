@@ -720,6 +720,12 @@ static inline Result LoadMetalBundle(DeviceMetal& device, const PipelineLayoutMe
     return Result::SUCCESS;
 }
 
+// Visible function table: slot 0 is "null", shader "i" is at "1 + i", intersection / any-hit function of hit group "i" is at "1 + shaderNum + i".
+// Visible functions are renamed to "nri_rt_<slot>", since entry points of different shaders may have the same name
+static inline void GetVisibleFunctionName(size_t slot, char (&name)[32]) {
+    snprintf(name, sizeof(name), "nri_rt_%zu", slot);
+}
+
 // "failOnMiss" without a cache fails, since there is nothing to look up in
 static inline MTL::ComputePipelineState* NewComputePipeline(DeviceMetal& device, const PipelineCache* cache, bool failOnMiss, const MTL4::ComputePipelineDescriptor* desc, const MTL4::PipelineStageDynamicLinkingDescriptor* linking, NS::Error** error) {
     if (cache)
@@ -1170,21 +1176,11 @@ Result PipelineMetal::Create(const ComputePipelineDesc& desc) {
 // Ray tracing pipelines take either DXIL shaders (Converter's DXR emulation ABI, conversions are not cached) or native metallibs ("NRI.metal" native
 // ray tracing ABI), not both. Both use the same visible function table layout and 32-byte shader identifiers ("shaderGroupIdentifierSize")
 
-static_assert(sizeof(ShaderIdentifierMetal) == 32, "'shaderGroupIdentifierSize' is the same for native and converted shaders");
-#if NRI_ENABLE_METAL_SHADER_CONVERTER
-static_assert(sizeof(IRShaderIdentifier) == sizeof(ShaderIdentifierMetal), "'shaderGroupIdentifierSize' is the same for native and converted shaders");
-#endif
-
-// Visible function table: slot 0 is "null", shader "i" is at "1 + i", intersection / any-hit function of hit group "i" is at "1 + shaderNum + i".
-// Visible functions are renamed to "nri_rt_<slot>", since entry points of different shaders may have the same name
-static inline void GetVisibleFunctionName(size_t slot, char (&name)[32]) {
-    snprintf(name, sizeof(name), "nri_rt_%zu", slot);
-}
-
 Result PipelineMetal::Create(const RayTracingPipelineDesc& desc) {
     const ShaderLibraryDesc& shaderLibrary = *desc.shaderLibrary;
 
     uint32_t dxilNum = 0;
+
     for (uint32_t i = 0; i < shaderLibrary.shaderNum; i++) {
         if (IsDXIL(shaderLibrary.shaders[i]))
             dxilNum++;
@@ -1237,12 +1233,10 @@ Result PipelineMetal::CreateNativeRayTracing(const RayTracingPipelineDesc& desc)
             if (!index)
                 continue;
 
-
             const StageBits stage = shaderLibrary.shaders[index - 1].stage;
             uint64_t& handle = stage == StageBits::INTERSECTION_SHADER ? identifier.intersectionShaderHandle
-                : stage == StageBits::ANY_HIT_SHADER                    ? identifier.anyHitShaderHandle
-                                                                        : identifier.shaderHandle;
-
+                : stage == StageBits::ANY_HIT_SHADER                   ? identifier.anyHitShaderHandle
+                                                                       : identifier.shaderHandle;
 
             handle = index;
         }
@@ -1254,7 +1248,7 @@ Result PipelineMetal::CreateNativeRayTracing(const RayTracingPipelineDesc& desc)
 
     m_Layout = (const PipelineLayoutMetal*)desc.pipelineLayout;
     m_Converted = false;
-    m_ThreadGroup = MTL::Size(8, 8, 1);
+    m_ThreadGroup = MTL::Size(RAY_DISPATCH_GROUP_SIZE, RAY_DISPATCH_GROUP_SIZE, 1);
 
     const uint32_t shaderNum = shaderLibrary.shaderNum;
     Scratch<MTL::Library*> libraries = NRI_ALLOCATE_SCRATCH(m_Device, MTL::Library*, shaderNum);

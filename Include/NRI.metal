@@ -265,11 +265,13 @@ inline bool NriReportHit(thread NriRayContext& context, float distance, uint hit
     *(thread T*)candidate.attributes = attributes;
 
     const uint status = _NriRunAnyHit(candidate);
+
     if (status == NRI_HIT_STATUS_IGNORE)
         return false;
 
     context.hit.distance = distance;
     context.hit.hitKind = hitKind;
+
     for (uint i = 0; i < NRI_HIT_ATTRIBUTES_MAX_SIZE; i++)
         context.attributes[i] = candidate.attributes[i];
 
@@ -349,10 +351,12 @@ inline void NriTraceRay(thread NriRayContext& context, constant NriAccelerationS
             *(thread float2*)candidate.attributes = query.get_candidate_triangle_barycentric_coord();
 
             const uint status = _NriRunAnyHit(candidate);
+
             if (status != NRI_HIT_STATUS_IGNORE) {
                 query.commit_triangle_intersection();
 
                 committedHitKind = candidate.hit.hitKind;
+
                 for (uint i = 0; i < NRI_HIT_ATTRIBUTES_MAX_SIZE; i++)
                     committedAttributes[i] = candidate.attributes[i];
 
@@ -366,6 +370,7 @@ inline void NriTraceRay(thread NriRayContext& context, constant NriAccelerationS
                 query.commit_bounding_box_intersection(candidate.hit.distance);
 
                 committedHitKind = candidate.hit.hitKind;
+
                 for (uint i = 0; i < NRI_HIT_ATTRIBUTES_MAX_SIZE; i++)
                     committedAttributes[i] = candidate.attributes[i];
 
@@ -398,6 +403,7 @@ inline void NriTraceRay(thread NriRayContext& context, constant NriAccelerationS
             *(thread float2*)callee.attributes = query.get_committed_triangle_barycentric_coord(); // opaque triangles are never candidates
         } else {
             callee.hit.hitKind = committedHitKind;
+
             for (uint i = 0; i < NRI_HIT_ATTRIBUTES_MAX_SIZE; i++)
                 callee.attributes[i] = committedAttributes[i];
         }
