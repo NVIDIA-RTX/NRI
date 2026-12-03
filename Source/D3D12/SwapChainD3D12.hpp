@@ -309,6 +309,14 @@ NRI_INLINE Result SwapChainD3D12::GetPresentTimings(PresentTiming* presentTiming
     if (syncQPCTime == 0)
         return Result::SUCCESS;
 
+    // A sync time that goes backward invalidates the sample: skip it and restart the refresh-period estimate
+    if (m_SyncRefreshCount != 0 && syncQPCTime < m_SyncQPCTime) {
+        m_SyncRefreshCount = 0;
+        m_RefreshDuration = 0;
+
+        return Result::SUCCESS;
+    }
+
     if (m_SyncRefreshCount != 0 && frameStatistics.SyncRefreshCount > m_SyncRefreshCount)
         m_RefreshDuration = (syncQPCTime - m_SyncQPCTime) / (frameStatistics.SyncRefreshCount - m_SyncRefreshCount);
 
