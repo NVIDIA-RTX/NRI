@@ -98,11 +98,11 @@ struct RayDispatchArgumentsMetal {
     ShaderTableMetal miss;
     ShaderTableMetal hit;
     ShaderTableMetal callable;
+    MTL::ResourceID functions; // "visible_function_table<NriRayFunction>"
     uint32_t width;
     uint32_t height;
     uint32_t depth;
     uint32_t padding;
-    MTL::ResourceID functions; // "visible_function_table<NriRayFunction>"
 };
 
 static_assert(sizeof(ShaderIdentifierMetal) == 32, "Must match 'NriShaderIdentifier' ('NRI.metal')");
@@ -110,6 +110,7 @@ static_assert(sizeof(ShaderIdentifierMetal) == 32, "Must match 'NriShaderIdentif
 static_assert(sizeof(IRShaderIdentifier) == sizeof(ShaderIdentifierMetal), "'shaderGroupIdentifierSize' is the same for native and converted shaders");
 #endif
 static_assert(sizeof(RayDispatchArgumentsMetal) == 120, "Must match 'NriRayDispatchArguments' ('NRI.metal')");
+static_assert(offsetof(RayDispatchArgumentsMetal, functions) == 96 && offsetof(RayDispatchArgumentsMetal, width) == 104, "Must match 'NriRayDispatchArguments' ('NRI.metal')");
 
 // Converted vertex shaders read stage-in attributes from "kIRStageInAttributeStartIndex + reflected attribute index"
 constexpr uint32_t CONVERTED_VERTEX_ATTRIBUTE_BASE = 11;

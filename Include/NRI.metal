@@ -149,11 +149,11 @@ struct NriRayDispatchArguments {
     NriShaderTable miss;
     NriShaderTable hit;
     NriShaderTable callable;
+    metal::visible_function_table<NriRayFunction> functions;
     uint width;
     uint height;
     uint depth;
     uint padding;
-    metal::visible_function_table<NriRayFunction> functions;
 };
 
 // DXR "HIT_KIND_*"
@@ -189,22 +189,23 @@ struct NriRayContextInternal {
 };
 
 struct NriRayContext {
+    alignas(32) uchar attributes[NRI_HIT_ATTRIBUTES_MAX_SIZE]; // closest-hit and any-hit: hit attributes ("float2" barycentrics for triangles)
+    metal::raytracing::ray currentRay; // "WorldRayOrigin", "WorldRayDirection", "RayTMin" (hit, miss and intersection shaders)
+    uint3 dispatchIndex;              // "DispatchRaysIndex"
+    uint3 dispatchDimensions;         // "DispatchRaysDimensions"
+    NriRayContextInternal internal;
     constant NriDescriptorEntry* resourceHeap; // "buffer(0)", cast to the shader's heap structure
     constant NriDescriptorEntry* samplerHeap;  // "buffer(1)"
     constant uchar* rootData;                  // "buffer(2)", cast to the shader's root data structure
     constant NriRayDispatchArguments* arguments;
-    uint3 dispatchIndex;      // "DispatchRaysIndex"
-    uint3 dispatchDimensions; // "DispatchRaysDimensions"
-    metal::raytracing::ray currentRay; // "WorldRayOrigin", "WorldRayDirection", "RayTMin" (hit, miss and intersection shaders)
-    uint rayFlags;                     // "RayFlags"
-    NriHitInfo hit;                    // closest-hit, any-hit and intersection shaders
-    alignas(32) uchar attributes[NRI_HIT_ATTRIBUTES_MAX_SIZE]; // closest-hit and any-hit: hit attributes ("float2" barycentrics for triangles)
-    NriRayContextInternal internal;
+    NriHitInfo hit; // closest-hit, any-hit and intersection shaders
+    uint rayFlags;  // "RayFlags"
 };
 
 static_assert(__builtin_offsetof(NriRayContext, attributes) % 32 == 0, "Hit attributes must be aligned to 32 bytes");
 static_assert(sizeof(NriShaderIdentifier) == 32, "Shader identifier ABI mismatch");
 static_assert(sizeof(NriRayDispatchArguments) == 120, "Ray dispatch arguments ABI mismatch");
+static_assert(__builtin_offsetof(NriRayDispatchArguments, functions) == 96 && __builtin_offsetof(NriRayDispatchArguments, width) == 104, "Ray dispatch arguments ABI mismatch");
 
 // DXR "RAY_FLAG_*"
 constant uint NRI_RAY_FLAG_NONE = 0x00;
