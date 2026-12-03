@@ -1222,13 +1222,6 @@ Result PipelineMetal::CreateNativeRayTracing(const RayTracingPipelineDesc& desc)
 
     for (uint32_t i = 0; i < shaderLibrary.shaderNum; i++) {
         const StageBits stage = shaderLibrary.shaders[i].stage;
-        const uint32_t bits = (uint32_t)stage;
-
-        if (!(stage & StageBits::RAY_TRACING_SHADERS) || (bits & (bits - 1)) != 0) {
-            NRI_REPORT_WARNING(&m_Device, "'shaderLibrary->shaders[%u].stage' must be a single ray tracing stage", i);
-
-            return Result::INVALID_ARGUMENT;
-        }
 
         hasCallable |= stage == StageBits::CALLABLE_SHADER;
         hasIntersection |= stage == StageBits::INTERSECTION_SHADER;
@@ -1244,22 +1237,12 @@ Result PipelineMetal::CreateNativeRayTracing(const RayTracingPipelineDesc& desc)
             if (!index)
                 continue;
 
-            if (index > shaderLibrary.shaderNum) {
-                NRI_REPORT_WARNING(&m_Device, "'shaderGroups[%u].shaderIndices' is out of range", i);
-
-                return Result::INVALID_ARGUMENT;
-            }
 
             const StageBits stage = shaderLibrary.shaders[index - 1].stage;
             uint64_t& handle = stage == StageBits::INTERSECTION_SHADER ? identifier.intersectionShaderHandle
                 : stage == StageBits::ANY_HIT_SHADER                    ? identifier.anyHitShaderHandle
                                                                         : identifier.shaderHandle;
 
-            if (handle) {
-                NRI_REPORT_WARNING(&m_Device, "'shaderGroups[%u]' has more than one shader of a stage", i);
-
-                return Result::INVALID_ARGUMENT;
-            }
 
             handle = index;
         }

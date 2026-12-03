@@ -99,7 +99,7 @@ static inline bool IsRayTracingShaderStageValid(StageBits shaderStages, StageBit
         x >>= 1;
     }
 
-    return n == 1;
+    return n == 1 && (shaderStages & allowedStages) == (uint32_t)shaderStages;
 }
 
 #if NRI_ENABLE_D3D12_SUPPORT
@@ -1970,14 +1970,40 @@ NRI_INLINE Result DeviceVal::CreatePipeline(const RayTracingPipelineDesc& rayTra
     NRI_RETURN_ON_FAILURE(this, rayTracingPipelineDesc.shaderGroups != nullptr, Result::INVALID_ARGUMENT, "'shaderGroups' is NULL");
     NRI_RETURN_ON_FAILURE(this, rayTracingPipelineDesc.shaderGroupNum != 0, Result::INVALID_ARGUMENT, "'shaderGroupNum' is 0");
     NRI_RETURN_ON_FAILURE(this, rayTracingPipelineDesc.recursionMaxDepth != 0, Result::INVALID_ARGUMENT, "'recursionMaxDepth' is 0");
+    NRI_RETURN_ON_FAILURE(this, rayTracingPipelineDesc.recursionMaxDepth <= GetDesc().shaderStage.rayTracing.recursionMaxDepth, Result::INVALID_ARGUMENT, "'recursionMaxDepth' exceeds the supported limit");
     NRI_RETURN_ON_FAILURE(this, rayTracingPipelineDesc.robustness < Robustness::MAX_NUM, Result::INVALID_ARGUMENT, "'robustness' is invalid");
 
-    for (uint32_t i = 0; i < rayTracingPipelineDesc.shaderLibrary->shaderNum; i++) {
-        const ShaderDesc& shaderDesc = rayTracingPipelineDesc.shaderLibrary->shaders[i];
+    const ShaderLibraryDesc& shaderLibrary = *rayTracingPipelineDesc.shaderLibrary;
+    NRI_RETURN_ON_FAILURE(this, shaderLibrary.shaders != nullptr, Result::INVALID_ARGUMENT, "'shaderLibrary->shaders' is NULL");
+    NRI_RETURN_ON_FAILURE(this, shaderLibrary.shaderNum != 0, Result::INVALID_ARGUMENT, "'shaderLibrary->shaderNum' is 0");
+
+    for (uint32_t i = 0; i < shaderLibrary.shaderNum; i++) {
+        const ShaderDesc& shaderDesc = shaderLibrary.shaders[i];
 
         NRI_RETURN_ON_FAILURE(this, shaderDesc.bytecode != nullptr, Result::INVALID_ARGUMENT, "'shaderLibrary->shaders[%u].bytecode' is NULL", i);
         NRI_RETURN_ON_FAILURE(this, shaderDesc.size != 0, Result::INVALID_ARGUMENT, "'shaderLibrary->shaders[%u].size' is 0", i);
         NRI_RETURN_ON_FAILURE(this, IsRayTracingShaderStageValid(shaderDesc.stage, StageBits::RAY_TRACING_SHADERS), Result::INVALID_ARGUMENT, "'shaderLibrary->shaders[%u].stage' must include only 1 ray tracing shader stage", i);
+    }
+
+    const uint32_t generalStages = (uint32_t)(StageBits::RAYGEN_SHADER | StageBits::MISS_SHADER | StageBits::CALLABLE_SHADER);
+
+    for (uint32_t i = 0; i < rayTracingPipelineDesc.shaderGroupNum; i++) {
+        uint32_t stages = 0;
+        uint32_t shaderNum = 0;
+
+        for (uint32_t index : rayTracingPipelineDesc.shaderGroups[i].shaderIndices) {
+            if (!index)
+                continue;
+
+            NRI_RETURN_ON_FAILURE(this, index <= shaderLibrary.shaderNum, Result::INVALID_ARGUMENT, "'shaderGroups[%u].shaderIndices' is out of range", i);
+
+            const uint32_t stage = (uint32_t)shaderLibrary.shaders[index - 1].stage;
+            NRI_RETURN_ON_FAILURE(this, !(stages & stage), Result::INVALID_ARGUMENT, "'shaderGroups[%u]' has more than one shader of a stage", i);
+            stages |= stage;
+            shaderNum++;
+        }
+
+        NRI_RETURN_ON_FAILURE(this, !(stages & generalStages) || shaderNum == 1, Result::INVALID_ARGUMENT, "'shaderGroups[%u]' must contain either one general shader or only hit shaders", i);
     }
 
     if (rayTracingPipelineDesc.flags & RayTracingPipelineBits::FAIL_ON_CACHE_MISS) {
