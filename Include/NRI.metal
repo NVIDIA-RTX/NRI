@@ -198,10 +198,11 @@ struct NriRayContext {
     metal::raytracing::ray currentRay; // "WorldRayOrigin", "WorldRayDirection", "RayTMin" (hit, miss and intersection shaders)
     uint rayFlags;                     // "RayFlags"
     NriHitInfo hit;                    // closest-hit, any-hit and intersection shaders
-    uchar attributes[NRI_HIT_ATTRIBUTES_MAX_SIZE]; // closest-hit and any-hit: hit attributes ("float2" barycentrics for triangles)
+    alignas(32) uchar attributes[NRI_HIT_ATTRIBUTES_MAX_SIZE]; // closest-hit and any-hit: hit attributes ("float2" barycentrics for triangles)
     NriRayContextInternal internal;
 };
 
+static_assert(__builtin_offsetof(NriRayContext, attributes) % 32 == 0, "Hit attributes must be aligned to 32 bytes");
 static_assert(sizeof(NriShaderIdentifier) == 32, "Shader identifier ABI mismatch");
 static_assert(sizeof(NriRayDispatchArguments) == 120, "Ray dispatch arguments ABI mismatch");
 
