@@ -320,8 +320,8 @@ static inline BufferBarrierScope GetBufferBarrierScope(const BufferD3D12& buffer
         return {FixClearBarrierSync(sync, access), access};
     }
 
-    const D3D12_RESOURCE_FLAGS resourceFlags = buffer.GetBarrierFlags();
-    if (resourceFlags & D3D12_RESOURCE_FLAG_RAYTRACING_ACCELERATION_STRUCTURE) {
+    const D3D12_BARRIER_ACCESS bufferAccess = buffer.GetBarrierAccess();
+    if (bufferAccess & D3D12_BARRIER_ACCESS_RAYTRACING_ACCELERATION_STRUCTURE_READ) {
         constexpr StageBits readStages = StageBits::RAY_TRACING_SHADERS | StageBits::COMPUTE_SHADER;
         if (state.stages == StageBits::COPY)
             return {sync, D3D12_BARRIER_ACCESS_COPY_SOURCE};
@@ -330,12 +330,11 @@ static inline BufferBarrierScope GetBufferBarrierScope(const BufferD3D12& buffer
             return {sync, D3D12_BARRIER_ACCESS_RAYTRACING_ACCELERATION_STRUCTURE_READ};
 
         // Keep all execution dependencies without enabling non-RTAS writes
-        constexpr D3D12_BARRIER_ACCESS access = D3D12_BARRIER_ACCESS_RAYTRACING_ACCELERATION_STRUCTURE_READ | D3D12_BARRIER_ACCESS_RAYTRACING_ACCELERATION_STRUCTURE_WRITE | D3D12_BARRIER_ACCESS_COPY_SOURCE;
-        return {D3D12_BARRIER_SYNC_ALL, access};
+        return {D3D12_BARRIER_SYNC_ALL, bufferAccess};
     }
 
-    const bool canClear = (resourceFlags & D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS) != 0;
-    const D3D12_BARRIER_ACCESS access = GetBarrierAccessFlags(state, canClear, buffer.GetCopyBarrierAccess());
+    const bool canClear = (bufferAccess & D3D12_BARRIER_ACCESS_UNORDERED_ACCESS) != 0;
+    const D3D12_BARRIER_ACCESS access = GetBarrierAccessFlags(state, canClear, bufferAccess & COPY_BARRIER_ACCESS);
     return {FixClearBarrierSync(sync, access), access};
 }
 

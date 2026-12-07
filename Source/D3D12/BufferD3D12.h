@@ -2,10 +2,6 @@
 
 #pragma once
 
-#if NRI_ENABLE_AGILITY_SDK_SUPPORT
-#    include <mutex>
-#endif
-
 namespace nri {
 
 struct BufferD3D12 final : public DebugNameBase {
@@ -37,10 +33,8 @@ struct BufferD3D12 final : public DebugNameBase {
     }
 
 #if NRI_ENABLE_AGILITY_SDK_SUPPORT
-    D3D12_RESOURCE_FLAGS GetBarrierFlags() const;
-
-    inline D3D12_BARRIER_ACCESS GetCopyBarrierAccess() const {
-        return m_CopyBarrierAccess;
+    inline D3D12_BARRIER_ACCESS GetBarrierAccess() const {
+        return m_BarrierAccess;
     }
 #endif
 
@@ -75,10 +69,7 @@ private:
     BufferDesc m_Desc = {};
 
 #if NRI_ENABLE_AGILITY_SDK_SUPPORT
-    mutable std::once_flag m_BarrierFlagsOnce;
-    mutable D3D12_RESOURCE_FLAGS m_BarrierFlags = D3D12_RESOURCE_FLAG_NONE;
-    D3D12_BARRIER_ACCESS m_CopyBarrierAccess = D3D12_BARRIER_ACCESS_COMMON;
-    bool m_HasBarrierFlags = true;
+    D3D12_BARRIER_ACCESS m_BarrierAccess = D3D12_BARRIER_ACCESS_COMMON;
 #endif
 };
 
