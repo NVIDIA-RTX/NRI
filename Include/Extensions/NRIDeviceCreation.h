@@ -111,8 +111,7 @@ NriStruct(DeviceCreationDesc) {
 // Adapter properties can differ depending on the probed backends
 NRI_API Nri(Result) NRI_CALL nriEnumerateAdapters(NriPtr(AdapterDesc) adapterDescs, NonNriRef(uint32_t) adapterDescNum, Nri(GraphicsAPI) desiredGraphicsAPIs NriDefault(GraphicsAPI::ALL));
 
-// Selects the process-wide Agility SDK before D3D12 use, including adapter enumeration. NULL keeps the current selection.
-// Returns SDK setup errors to the caller
+// Sets Agility process-wide before D3D12 use (including adapter enumeration) and returns setup errors. NULL keeps the current selection
 NRI_API Nri(Result) NRI_CALL nriSetD3D12AgilitySdkPath(const char* d3d12AgilitySdkPath);
 
 NRI_API Nri(Result) NRI_CALL nriCreateDevice(const NriRef(DeviceCreationDesc) deviceCreationDesc, NriOut NriRef(Device*) device);
