@@ -63,6 +63,16 @@ Result CreateDeviceD3D12(const DeviceCreationDesc& desc, const DeviceCreationD3D
     return CreateImplementation(desc.allocationCallbacks, device, Allocate<DeviceD3D12>(desc.allocationCallbacks, desc.callbackInterface, desc.allocationCallbacks), desc, descD3D12);
 }
 
+Result ApplyAgilitySdkD3D12(const char* agilitySdkPath) {
+#if NRI_ENABLE_AGILITY_SDK_SUPPORT
+    return GetResultFromHRESULT(ApplyAgilitySdk(agilitySdkPath));
+#else
+    MaybeUnused(agilitySdkPath);
+
+    return Result::UNSUPPORTED;
+#endif
+}
+
 //============================================================================================================================================================================================
 #pragma region[  Core  ]
 
