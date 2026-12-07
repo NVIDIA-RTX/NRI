@@ -83,7 +83,7 @@ NriStruct(DeviceCreationDesc) {
     // - useful for hosts that cannot export "D3D12SDKVersion" / "D3D12SDKPath" (managed runtimes, plugins)
     // - process-global: NULL keeps the current SDK selection, including a previously supplied custom path
     // - existing global configuration is preserved; switching to a different runtime fails while incompatible devices remain alive
-    // - may be silently ignored if not supported
+    // - ignored on failure (with a warning) or if Agility support is disabled
     NriOptional const char* d3d12AgilitySdkPath;
 
     // Vulkan specific
