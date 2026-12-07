@@ -130,6 +130,10 @@ static inline D3D12_BARRIER_SYNC GetBarrierSyncFlags(StageBits stageBits, Access
     if (stageBits == StageBits::NONE)
         return D3D12_BARRIER_SYNC_NONE;
 
+    // A side without accesses gets conservative "COMMON" access ("NO_ACCESS" for an undefined texture layout). The debug layer refuses "COMMON" with "SYNC_CLEAR_UNORDERED_ACCESS_VIEW" ([1331], then "Close" fails)
+    if (accessBits == AccessBits::NONE && (stageBits & StageBits::CLEAR_STORAGE))
+        return D3D12_BARRIER_SYNC_ALL;
+
     // Gather bits
     D3D12_BARRIER_SYNC flags = D3D12_BARRIER_SYNC_NONE; // = 0
 
@@ -274,6 +278,14 @@ static inline D3D12_BARRIER_ACCESS GetBarrierAccessFlags(AccessBits accessBits) 
 static inline D3D12_BARRIER_ACCESS GetTextureBarrierAccessFlags(const AccessLayoutStage& state) {
     // "NO_ACCESS" requires "SYNC_NONE" for defined layouts, preserve execution dependencies by using conservative access instead
     if (state.access == AccessBits::NONE && state.layout != Layout::UNDEFINED && state.stages != StageBits::NONE)
+        return D3D12_BARRIER_ACCESS_COMMON;
+
+    return GetBarrierAccessFlags(state.access);
+}
+
+static inline D3D12_BARRIER_ACCESS GetBarrierAccessFlags(const AccessStage& state) {
+    // "NO_ACCESS" means "not accessed in this ExecuteCommandLists scope", preserve execution dependencies by using conservative access instead
+    if (state.access == AccessBits::NONE && state.stages != StageBits::NONE)
         return D3D12_BARRIER_ACCESS_COMMON;
 
     return GetBarrierAccessFlags(state.access);
@@ -2680,8 +2692,16 @@ NRI_INLINE void CommandBufferD3D12::Barrier(const BarrierDesc& barrierDesc) {
                 out = {};
                 out.SyncBefore = GetGlobalBarrierSyncFlags(in.before.stages, in.before.access);
                 out.SyncAfter = GetGlobalBarrierSyncFlags(in.after.stages, in.after.access);
-                out.AccessBefore = GetBarrierAccessFlags(in.before.access);
-                out.AccessAfter = GetBarrierAccessFlags(in.after.access);
+                out.AccessBefore = GetBarrierAccessFlags(in.before);
+                out.AccessAfter = GetBarrierAccessFlags(in.after);
+
+                // The debug layer requires "COMMON" access after "COMMON" access in global barriers ([1331], then "Close" fails)
+                if (out.AccessBefore == D3D12_BARRIER_ACCESS_COMMON && out.SyncAfter != D3D12_BARRIER_SYNC_NONE) {
+                    out.AccessAfter = D3D12_BARRIER_ACCESS_COMMON;
+
+                    if (out.SyncAfter & D3D12_BARRIER_SYNC_CLEAR_UNORDERED_ACCESS_VIEW)
+                        out.SyncAfter = D3D12_BARRIER_SYNC_ALL;
+                }
             }
         }
 
@@ -2718,8 +2738,8 @@ NRI_INLINE void CommandBufferD3D12::Barrier(const BarrierDesc& barrierDesc) {
                 out = {};
                 out.SyncBefore = GetBarrierSyncFlags(in.before.stages, in.before.access);
                 out.SyncAfter = GetBarrierSyncFlags(in.after.stages, in.after.access);
-                out.AccessBefore = GetBarrierAccessFlags(in.before.access);
-                out.AccessAfter = GetBarrierAccessFlags(in.after.access);
+                out.AccessBefore = GetBarrierAccessFlags(in.before);
+                out.AccessAfter = GetBarrierAccessFlags(in.after);
                 out.pResource = buffer;
                 out.Offset = 0;
                 out.Size = UINT64_MAX;

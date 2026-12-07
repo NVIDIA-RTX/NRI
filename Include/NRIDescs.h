@@ -537,7 +537,7 @@ NriBits(StageBits, uint32_t,
 // https://docs.vulkan.org/refpages/latest/refpages/source/VkAccessFlagBits2.html
 // https://microsoft.github.io/DirectX-Specs/d3d/D3D12EnhancedBarriers.html#d3d12_barrier_access
 NriBits(AccessBits, uint32_t,
-    NONE                            = 0,        // Mapped to "COMMON" (aka "GENERAL" access), if AgilitySDK is not available, leading to potential discrepancies with VK
+    NONE                            = 0,        // Mapped to "COMMON" (aka "GENERAL" access), if AgilitySDK is not available or "stages" are not "NONE", leading to potential discrepancies with VK
 
     // Buffer                                   // Access   Compatible "StageBits" (including ALL)
     INDEX_BUFFER                    = NriBit(0),    // R        INDEX_INPUT
