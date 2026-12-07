@@ -495,12 +495,11 @@ Result DeviceD3D12::Create(const DeviceCreationDesc& desc, const DeviceCreationD
         if (SUCCEEDED(D3D12GetDebugInterface(IID_PPV_ARGS(&debugController)))) {
             debugController->EnableDebugLayer();
 
-            if (desc.enableD3D12GpuBasedValidation) {
-                ComPtr<ID3D12Debug1> debugController1;
+            // Process-global: set it either way, or it stays enabled for all devices created after one that asked for it
+            ComPtr<ID3D12Debug1> debugController1;
 
-                if (SUCCEEDED(debugController->QueryInterface(IID_PPV_ARGS(&debugController1))))
-                    debugController1->SetEnableGPUBasedValidation(true);
-            }
+            if (SUCCEEDED(debugController->QueryInterface(IID_PPV_ARGS(&debugController1))))
+                debugController1->SetEnableGPUBasedValidation(desc.enableD3D12GpuBasedValidation);
         }
     }
 
