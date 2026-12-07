@@ -82,7 +82,8 @@ NriStruct(DeviceCreationDesc) {
     // Directory holding "D3D12Core.dll" of the Agility SDK NRI was built against:
     // - useful for hosts that cannot export "D3D12SDKVersion" / "D3D12SDKPath" (managed runtimes, plugins)
     // - process-global: NULL keeps the current SDK selection, including a previously supplied custom path
-    // - existing global configuration is preserved; switching to a different runtime fails while incompatible devices remain alive
+    // - Existing global configuration is preserved. Switching to a different runtime fails while incompatible devices remain alive.
+    // - If SDK activation fails, device creation continues with the current runtime selection.
     // - may be silently ignored if not supported
     NriOptional const char* d3d12AgilitySdkPath;
 

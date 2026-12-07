@@ -63,15 +63,21 @@ Result CreateDeviceD3D12(const DeviceCreationDesc& desc, const DeviceCreationD3D
     return CreateImplementation(desc.allocationCallbacks, device, Allocate<DeviceD3D12>(desc.allocationCallbacks, desc.callbackInterface, desc.allocationCallbacks), desc, descD3D12);
 }
 
-Result ApplyAgilitySdkD3D12(const char* agilitySdkPath) {
 #if NRI_ENABLE_AGILITY_SDK_SUPPORT
-    return GetResultFromHRESULT(ApplyAgilitySdk(agilitySdkPath));
-#else
-    MaybeUnused(agilitySdkPath);
+void TryApplyAgilitySdkD3D12(const DeviceCreationDesc& desc) {
+    if (!desc.d3d12AgilitySdkPath)
+        return;
 
-    return Result::UNSUPPORTED;
-#endif
+    HRESULT hr = ApplyAgilitySdk(desc.d3d12AgilitySdkPath);
+    char message[NRI_MAX_MESSAGE_LENGTH];
+    if (SUCCEEDED(hr))
+        snprintf(message, sizeof(message), "Using Agility SDK v1.%u from '%s'", (uint32_t)NRI_AGILITY_SDK_VERSION_MAJOR, desc.d3d12AgilitySdkPath);
+    else
+        snprintf(message, sizeof(message), "Continuing with the current D3D12 runtime. Failed to apply Agility SDK from '%s' (0x%08X)", desc.d3d12AgilitySdkPath, (uint32_t)hr);
+
+    desc.callbackInterface.MessageCallback(SUCCEEDED(hr) ? Message::INFO : Message::WARNING, __FILE__, __LINE__, message, desc.callbackInterface.userArg);
 }
+#endif
 
 //============================================================================================================================================================================================
 #pragma region[  Core  ]
