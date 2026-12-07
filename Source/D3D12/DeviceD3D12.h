@@ -80,6 +80,12 @@ struct DeviceD3D12 final : public DeviceBase {
 #endif
     }
 
+#if NRI_ENABLE_AMDAGS
+    inline const AmdExtD3D12& GetAmdExt() const {
+        return m_AmdExt;
+    }
+#endif
+
     template <typename Implementation, typename Interface, typename... Args>
     [[nodiscard]] inline Result CreateImplementation(Interface*& entity, Args&&... args) {
         return nri::CreateImplementation(GetAllocationCallbacks(), entity, Allocate<Implementation>(GetAllocationCallbacks(), *this), std::forward<Args>(args)...);

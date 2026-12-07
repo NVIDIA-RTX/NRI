@@ -356,7 +356,7 @@ Result SwapChainVK::Create(const SwapChainDesc& swapChainDesc) {
 
         // Caps
         const VkSurfaceCapabilitiesKHR& surfaceCaps = surfaceCaps2.surfaceCapabilities;
-        VkExtent2D desiredExtent = { swapChainDesc.width, swapChainDesc.height };
+        VkExtent2D desiredExtent = {swapChainDesc.width, swapChainDesc.height};
         if (isScalingSupported) {
             swapChainExtent.width = std::max(surfacePresentScalingCaps.minScaledImageExtent.width, std::min(surfacePresentScalingCaps.maxScaledImageExtent.width, desiredExtent.width));
             swapChainExtent.height = std::max(surfacePresentScalingCaps.minScaledImageExtent.height, std::min(surfacePresentScalingCaps.maxScaledImageExtent.height, desiredExtent.height));
@@ -519,7 +519,7 @@ Result SwapChainVK::Create(const SwapChainDesc& swapChainDesc) {
     }
 
     // Finalize
-    m_Hwnd = swapChainDesc.window.windows.hwnd;
+    m_Window = swapChainDesc.window;
     m_Flags = swapChainDesc.flags;
     m_IsPresentIdEnabled = allowPresentId;
 
@@ -540,7 +540,7 @@ Result SwapChainVK::Create(const SwapChainVKDesc& swapChainVKDesc) {
     m_OwnsNativeObjects = false;
     m_Handle = (VkSwapchainKHR)swapChainVKDesc.vkSwapChain;
     m_Queue = (QueueVK*)swapChainVKDesc.queue;
-    m_Hwnd = swapChainVKDesc.window.hwnd;
+    m_Window.windows = swapChainVKDesc.window;
     m_Flags = swapChainVKDesc.flags;
     m_Flags &= ~SwapChainBits::PRESENT_TIMING; // preserve the caller's timing queue and clock selection
 
@@ -711,6 +711,60 @@ NRI_INLINE Result SwapChainVK::Present(FenceVK& releaseSemaphore, uint64_t prese
     NRI_RETURN_ON_BAD_VKRESULT(&m_Device, vkResult, "QueuePresentKHR");
 
     return Result::SUCCESS;
+}
+
+Result SwapChainVK::GetDisplayRefreshInfo(DisplayRefreshInfo& info) {
+    info = {};
+    const auto& vk = m_Device.GetDispatchTable();
+    if (vk.GetSwapchainTimingPropertiesEXT) {
+        VkSwapchainTimingPropertiesEXT properties = {VK_STRUCTURE_TYPE_SWAPCHAIN_TIMING_PROPERTIES_EXT};
+        VkResult vkResult;
+        {
+            ExclusiveScope lock(m_Queue->GetLock());
+            vkResult = vk.GetSwapchainTimingPropertiesEXT(m_Device, m_Handle, &properties, nullptr);
+        }
+        if (vkResult == VK_SUCCESS) {
+            const float rate = properties.refreshDuration ? (float)(1e9 / double(properties.refreshDuration)) : 0.0f;
+            if (properties.refreshInterval == UINT64_MAX) {
+                info.variableRefreshSupport = VariableRefreshSupport::SUPPORTED;
+                info.refreshMode = DisplayRefreshMode::VARIABLE;
+                info.maxRefreshRate = rate;
+            } else if (rate && properties.refreshInterval) {
+                info.nominalRefreshRate = rate;
+                info.refreshMode = DisplayRefreshMode::FIXED;
+            }
+        }
+    }
+
+    DisplayRefreshInfo nativeInfo = {};
+    if (QueryDisplayRefreshInfo(m_Device, m_Window, nativeInfo) == Result::SUCCESS) {
+        if (!info.nominalRefreshRate)
+            info.nominalRefreshRate = nativeInfo.nominalRefreshRate;
+        if (info.variableRefreshSupport == VariableRefreshSupport::UNKNOWN)
+            info.variableRefreshSupport = nativeInfo.variableRefreshSupport;
+        if (info.refreshMode == DisplayRefreshMode::UNKNOWN)
+            info.refreshMode = nativeInfo.refreshMode;
+        // Keep both bounds from the same source
+        if (!info.maxRefreshRate && info.refreshMode == nativeInfo.refreshMode) {
+            info.minRefreshRate = nativeInfo.minRefreshRate;
+            info.maxRefreshRate = nativeInfo.maxRefreshRate;
+        }
+    }
+
+    // The GOOGLE extension models VRR displays as fixed-refresh displays
+    if (!info.nominalRefreshRate && info.refreshMode != DisplayRefreshMode::VARIABLE && vk.GetRefreshCycleDurationGOOGLE) {
+        VkRefreshCycleDurationGOOGLE duration = {};
+        ExclusiveScope lock(m_Queue->GetLock());
+        if (vk.GetRefreshCycleDurationGOOGLE(m_Device, m_Handle, &duration) == VK_SUCCESS && duration.refreshDuration)
+            info.nominalRefreshRate = (float)(1e9 / double(duration.refreshDuration));
+    }
+
+    if (info.refreshMode == DisplayRefreshMode::FIXED) {
+        info.minRefreshRate = info.nominalRefreshRate;
+        info.maxRefreshRate = info.nominalRefreshRate;
+    }
+
+    return GetDisplayRefreshInfoResult(info);
 }
 
 Result SwapChainVK::UpdatePresentTimingDomain(uint64_t preferredDomainId) {
@@ -935,6 +989,7 @@ NRI_INLINE Result SwapChainVK::GetLatencyReport(LatencyReport& latencyReport) {
     latencyReport = {};
     if (getTimingsInfo.timingCount >= 64) {
         const uint32_t i = 63;
+        latencyReport.presentId = timingsInfo[i].presentID;
         latencyReport.inputSampleTimeUs = timingsInfo[i].inputSampleTimeUs;
         latencyReport.simulationStartTimeUs = timingsInfo[i].simStartTimeUs;
         latencyReport.simulationEndTimeUs = timingsInfo[i].simEndTimeUs;

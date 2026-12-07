@@ -41,6 +41,7 @@ NriStruct(LatencyReport) {          // The time stamp written:
     uint64_t osRenderQueueEndTimeUs;
     uint64_t gpuRenderStartTimeUs;      // when the first submission reaches the GPU
     uint64_t gpuRenderEndTimeUs;        // when the final submission finishes on the GPU
+    uint64_t presentId;                 // frame identifier, 0 - no report
 };
 
 // Multi-swapchain is supported only by VK

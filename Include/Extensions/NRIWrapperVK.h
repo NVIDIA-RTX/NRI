@@ -97,7 +97,7 @@ NriStruct(SwapChainVKDesc) {
     Nri(Dim_t) height;
     Nri(Dim_t) layerNum;
     Nri(SwapChainBits) flags;                   // must match native creation; does not reconfigure the swap chain
-    NriOptional Nri(WindowsWindow) window;      // GetDisplayDesc only
+    NriOptional Nri(WindowsWindow) window;      // used by GetDisplayDesc and GetDisplayRefreshInfo
 };
 
 NriStruct(MemoryVKDesc) {

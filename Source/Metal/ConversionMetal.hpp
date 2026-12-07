@@ -127,7 +127,7 @@ MTL::VertexFormat nri::GetVertexFormatMetal(Format format) {
 }
 
 // Metal Feature Set Tables (May 21, 2026): "Texture capabilities by pixel format" and "Texture buffer pixel formats" for Apple7+
-nri::FormatSupportBits nri::GetFormatSupportMetal(MTL::Device& device, Format format) {
+FormatSupportBits nri::GetFormatSupportMetal(MTL::Device& device, Format format) {
     const MTL::PixelFormat pixelFormat = GetPixelFormatMetal(format);
     const MTL::VertexFormat vertexFormat = GetVertexFormatMetal(format);
     const FormatProps& props = GetFormatProps(format);

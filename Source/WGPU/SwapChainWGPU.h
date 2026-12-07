@@ -17,6 +17,7 @@ struct SwapChainWGPU final : public DisplayDescHelper, public DebugNameBase {
     }
 
     Result Create(const SwapChainDesc& swapChainDesc);
+    Result GetDisplayRefreshInfo(DisplayRefreshInfo& info) const;
 
     inline WGPUSurface GetNativeObject() const {
         return m_Surface;
@@ -40,7 +41,7 @@ private:
     DeviceWGPU& m_Device;
     Vector<TextureWGPU*> m_Textures;
     WGPUSurface m_Surface = nullptr;
-    void* m_Hwnd = nullptr;
+    Window m_Window = {};
     uint32_t m_TextureIndex = 0;
     uint32_t m_CurrentTextureIndex = uint32_t(-1);
     Dim_t m_Width = 0;

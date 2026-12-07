@@ -488,6 +488,12 @@ target_include_directories(NRI_Shared
         "Include"
         "Source/Shared"
     PRIVATE
+        $<$<BOOL:${NRI_ENABLE_NVAPI}>:
+            "${nvapi_SOURCE_DIR}"
+        >
+        $<$<BOOL:${NRI_ENABLE_AMDAGS}>:
+            "${amdags_SOURCE_DIR}/ags_lib/inc"
+        >
         $<$<BOOL:${NRI_ENABLE_AGILITY_SDK_SUPPORT}>:
             ${agilitysdk_SOURCE_DIR}/build/native/include
         >
@@ -539,6 +545,8 @@ target_compile_features(NRI_Shared
 )
 target_link_libraries(NRI_Shared
     PRIVATE
+        $<$<BOOL:${WIN32}>:user32>
+        $<$<BOOL:${NRI_ENABLE_NVAPI}>:${NVAPI_LIB}>
         $<$<BOOL:${NRI_ENABLE_NGX_SDK}>:
             ${NGX_LIB}
         >
@@ -546,6 +554,16 @@ target_link_libraries(NRI_Shared
             ${xess_SOURCE_DIR}/lib/libxess.lib
         >
 )
+if(CMAKE_SYSTEM_NAME STREQUAL "Darwin")
+    target_link_libraries(NRI_Shared PRIVATE "-framework CoreFoundation" "-framework CoreGraphics" objc)
+elseif(NRI_ENABLE_XLIB_SUPPORT)
+    find_package(X11 QUIET MODULE COMPONENTS X11_xcb xcb xcb_randr)
+    if(X11_FOUND)
+        target_compile_definitions(NRI_Shared PRIVATE NRI_HAS_XCB_RANDR=1)
+        target_include_directories(NRI_Shared SYSTEM PRIVATE "${X11_xcb_randr_INCLUDE_PATH}")
+        target_link_libraries(NRI_Shared PRIVATE X11::X11_xcb X11::xcb_randr)
+    endif()
+endif()
 set_target_properties(NRI_Shared
     PROPERTIES
         POSITION_INDEPENDENT_CODE ON           # enable PIC...

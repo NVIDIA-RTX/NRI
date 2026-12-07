@@ -7,6 +7,24 @@
 #include "StreamerInterface.h"
 #include "UpscalerInterface.h"
 
+#if defined(NRI_HAS_XCB_RANDR)
+#    include <X11/Xlib-xcb.h>
+#    include <xcb/randr.h>
+#    undef None
+#    undef Status
+#endif
+
+#if defined(__APPLE__)
+#    include <TargetConditionals.h>
+#    if TARGET_OS_OSX
+#        include <CoreGraphics/CoreGraphics.h>
+#        include <dlfcn.h>
+#        include <objc/message.h>
+#        include <objc/runtime.h>
+#        include <pthread.h>
+#    endif
+#endif
+
 #if NRI_ENABLE_METAL_SUPPORT
 #    define METALCPP_SYMBOL_VISIBILITY_HIDDEN
 #    if NRI_METAL_CPP_PRIVATE_IMPLEMENTATION

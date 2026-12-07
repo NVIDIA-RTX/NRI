@@ -92,7 +92,7 @@ jobs:
       - name: Install dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y libx11-dev libwayland-dev ninja-build
+          sudo apt-get install -y libx11-xcb-dev libxcb-randr0-dev libwayland-dev
 
       - name: Deploy
         run: bash Scripts/Linux/1-Deploy.sh -DNRI_ENABLE_NIS_SDK=ON

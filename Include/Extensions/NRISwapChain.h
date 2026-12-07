@@ -151,6 +151,29 @@ NriStruct(DisplayDesc) {
     bool isHDR;
 };
 
+// VRR may be supported but inactive, or active because of another application
+NriEnum(VariableRefreshSupport, uint8_t,
+    UNKNOWN,
+    UNSUPPORTED,
+    SUPPORTED
+);
+
+// Refresh operation in the current display configuration
+NriEnum(DisplayRefreshMode, uint8_t,
+    UNKNOWN,
+    FIXED,
+    VARIABLE
+);
+
+// Rate bounds describe the current configuration
+NriStruct(DisplayRefreshInfo) {
+    float minRefreshRate;       // Hz, 0 - unknown
+    float maxRefreshRate;       // Hz, 0 - unknown
+    float nominalRefreshRate;   // Hz, configured rate (not instantaneous VRR), 0 - unknown
+    Nri(VariableRefreshSupport) variableRefreshSupport;
+    Nri(DisplayRefreshMode) refreshMode;
+};
+
 // "displayTime" uses the CPU clock of "GetCalibratedTimestamps": QPC ticks on Windows, uptime nanoseconds on METAL, monotonic nanoseconds on VK
 NriStruct(PresentTiming) {
     uint64_t presentId;         // the non-zero "presentId" passed to "QueuePresent"
@@ -188,6 +211,11 @@ NriStruct(SwapChainInterface) {
     // Timing storage is finite: poll regularly; presentations can be omitted when storage is full
     // D3D12: reports the most recently displayed presentation only. METAL: refresh duration and variable-refresh status are unknown
     Nri(Result)             (NRI_CALL *GetPresentTimings)       (NriRef(SwapChain) swapChain, NriPtr(PresentTiming) presentTimings, NonNriRef(uint32_t) presentTimingNum);
+
+    // Returns "SUCCESS" if at least one field is known, or "UNSUPPORTED" if all fields are unknown.
+    // macOS window queries require the main thread and a layer associated with a window.
+    // X11 window queries require Xlib thread support when the display connection is shared across threads
+    Nri(Result)             (NRI_CALL *GetDisplayRefreshInfo)  (NriRef(SwapChain) swapChain, NriOut NriRef(DisplayRefreshInfo) displayRefreshInfo);
 };
 
 /*

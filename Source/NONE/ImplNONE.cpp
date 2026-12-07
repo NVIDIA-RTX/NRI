@@ -942,7 +942,8 @@ static Result NRI_CALL LatencySleep(SwapChain&, uint64_t) {
     return Result::SUCCESS;
 }
 
-static Result NRI_CALL GetLatencyReport(const SwapChain&, LatencyReport&) {
+static Result NRI_CALL GetLatencyReport(const SwapChain&, LatencyReport& latencyReport) {
+    latencyReport = {};
     return Result::SUCCESS;
 }
 
@@ -1400,6 +1401,12 @@ static Result NRI_CALL GetDisplayDesc(SwapChain&, DisplayDesc& displayDesc) {
     return Result::SUCCESS;
 }
 
+static Result NRI_CALL GetDisplayRefreshInfo(SwapChain&, DisplayRefreshInfo& displayRefreshInfo) {
+    displayRefreshInfo = {};
+
+    return Result::UNSUPPORTED;
+}
+
 static Result NRI_CALL AcquireNextTexture(SwapChain&, Fence&, uint32_t& textureIndex) {
     textureIndex = 0;
 
@@ -1430,6 +1437,7 @@ Result DeviceNONE::FillFunctionTable(SwapChainInterface& table) const {
     table.QueuePresent = ::QueuePresent;
     table.GetSwapChainNativeObject = ::GetSwapChainNativeObject;
     table.GetPresentTimings = ::GetPresentTimings;
+    table.GetDisplayRefreshInfo = ::GetDisplayRefreshInfo;
 
     return Result::SUCCESS;
 }

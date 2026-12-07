@@ -952,6 +952,10 @@ static Texture* const* NRI_CALL GetSwapChainTextures(const SwapChain& swapChain,
     return ((SwapChainWGPU&)swapChain).GetTextures(textureNum);
 }
 
+static Result NRI_CALL GetDisplayRefreshInfo(SwapChain& swapChain, DisplayRefreshInfo& info) {
+    return ((SwapChainWGPU&)swapChain).GetDisplayRefreshInfo(info);
+}
+
 static Result NRI_CALL GetDisplayDesc(SwapChain& swapChain, DisplayDesc& displayDesc) {
     return ((SwapChainWGPU&)swapChain).GetDisplayDesc(displayDesc);
 }
@@ -982,6 +986,7 @@ Result DeviceWGPU::FillFunctionTable(SwapChainInterface& table) const {
     table.DestroySwapChain = ::DestroySwapChain;
     table.GetSwapChainTextures = ::GetSwapChainTextures;
     table.GetDisplayDesc = ::GetDisplayDesc;
+    table.GetDisplayRefreshInfo = ::GetDisplayRefreshInfo;
     table.AcquireNextTexture = ::AcquireNextTexture;
     table.WaitForPresent = ::WaitForPresent;
     table.QueuePresent = ::QueuePresent;

@@ -2227,6 +2227,10 @@ static Result NRI_CALL GetDisplayDesc(SwapChain& swapChain, DisplayDesc& display
     return ((SwapChainVal&)swapChain).GetDisplayDesc(displayDesc);
 }
 
+static Result NRI_CALL GetDisplayRefreshInfo(SwapChain& swapChain, DisplayRefreshInfo& displayRefreshInfo) {
+    return ((SwapChainVal&)swapChain).GetDisplayRefreshInfo(displayRefreshInfo);
+}
+
 static Result NRI_CALL AcquireNextTexture(SwapChain& swapChain, Fence& acquireSemaphore, uint32_t& textureIndex) {
     return ((SwapChainVal&)swapChain).AcquireNextTexture(acquireSemaphore, textureIndex);
 }
@@ -2256,6 +2260,7 @@ Result DeviceVal::FillFunctionTable(SwapChainInterface& table) const {
     table.QueuePresent = ::QueuePresent;
     table.GetSwapChainNativeObject = ::GetSwapChainNativeObject;
     table.GetPresentTimings = ::GetPresentTimings;
+    table.GetDisplayRefreshInfo = ::GetDisplayRefreshInfo;
 
     return Result::SUCCESS;
 }
