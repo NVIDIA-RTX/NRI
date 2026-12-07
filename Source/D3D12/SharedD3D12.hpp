@@ -531,7 +531,7 @@ void nri::ConvertBottomLevelGeometries(const BottomLevelGeometryDesc* geometries
 }
 
 #if NRI_ENABLE_AGILITY_SDK_SUPPORT
-HRESULT nri::ApplyAgilitySdk(const char* agilitySdkPath) {
+static HRESULT ApplyAgilitySdkPath(const char* agilitySdkPath) {
     // Resolve on demand for compatibility with older Windows versions
     HMODULE d3d12 = GetModuleHandleW(L"d3d12.dll");
 

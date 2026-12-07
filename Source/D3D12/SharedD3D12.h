@@ -207,10 +207,6 @@ D3D12_SHADING_RATE GetShadingRate(ShadingRate shadingRate);
 D3D12_SHADING_RATE_COMBINER GetShadingRateCombiner(ShadingRateCombiner shadingRateCombiner);
 D3D12_FILTER GetFilter(const SamplerDesc& samplerDesc);
 
-#if NRI_ENABLE_AGILITY_SDK_SUPPORT
-HRESULT ApplyAgilitySdk(const char* agilitySdkPath);
-#endif
-
 } // namespace nri
 
 #if NRI_ENABLE_AMDAGS
