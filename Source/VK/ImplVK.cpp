@@ -1348,6 +1348,10 @@ static Result NRI_CALL GetPresentTimings(SwapChain& swapChain, PresentTiming* pr
     return ((SwapChainVK&)swapChain).GetPresentTimings(presentTimings, presentTimingNum);
 }
 
+static Result NRI_CALL GetDisplayRefreshInfo(SwapChain& swapChain, DisplayRefreshInfo& displayRefreshInfo) {
+    return ((SwapChainVK&)swapChain).GetDisplayRefreshInfo(displayRefreshInfo);
+}
+
 Result DeviceVK::FillFunctionTable(SwapChainInterface& table) const {
     if (!m_Desc.features.swapChain)
         return Result::UNSUPPORTED;
@@ -1361,6 +1365,7 @@ Result DeviceVK::FillFunctionTable(SwapChainInterface& table) const {
     table.QueuePresent = ::QueuePresent;
     table.GetSwapChainNativeObject = ::GetSwapChainNativeObject;
     table.GetPresentTimings = ::GetPresentTimings;
+    table.GetDisplayRefreshInfo = ::GetDisplayRefreshInfo;
 
     return Result::SUCCESS;
 }

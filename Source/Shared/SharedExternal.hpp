@@ -2,6 +2,415 @@
 
 #include <cstdarg> // va_start, va_end
 
+#if NRI_ENABLE_NVAPI
+#    include <nvapi.h>
+#endif
+
+#if NRI_ENABLE_AMDAGS
+#    include <amd_ags.h>
+#    include <mutex>
+#endif
+
+#if defined(NRI_HAS_XCB_RANDR)
+#    include <cstdlib>
+#    include <memory>
+#endif
+
+#if defined(_WIN32)
+static DISPLAYCONFIG_RATIONAL GetPathRefreshRate(const DISPLAYCONFIG_PATH_INFO& path, const DISPLAYCONFIG_MODE_INFO* modes, uint32_t modeNum, uint32_t flags) {
+    const DISPLAYCONFIG_PATH_TARGET_INFO& target = path.targetInfo;
+    uint32_t modeIndex = target.modeInfoIdx;
+    if ((flags & QDC_VIRTUAL_MODE_AWARE) && (path.flags & DISPLAYCONFIG_PATH_SUPPORT_VIRTUAL_MODE))
+        modeIndex = target.targetModeInfoIdx;
+
+    // Under Dynamic Refresh Rate, the path rate can represent virtual desktop timing
+    if (modeIndex < modeNum) {
+        const DISPLAYCONFIG_MODE_INFO& mode = modes[modeIndex];
+        if (mode.infoType == DISPLAYCONFIG_MODE_INFO_TYPE_TARGET && mode.id == target.id &&
+            mode.adapterId.LowPart == target.adapterId.LowPart && mode.adapterId.HighPart == target.adapterId.HighPart) {
+            const DISPLAYCONFIG_RATIONAL& rate = mode.targetMode.targetVideoSignalInfo.vSyncFreq;
+            if (rate.Numerator && rate.Denominator)
+                return rate;
+        }
+    }
+
+    return target.refreshRate;
+}
+
+static float GetNominalRefreshRateWindows(const DeviceBase& device, const wchar_t* deviceName) {
+    uint32_t flags = QDC_ONLY_ACTIVE_PATHS | QDC_VIRTUAL_MODE_AWARE;
+#    if defined(QDC_VIRTUAL_REFRESH_RATE_AWARE)
+    flags |= QDC_VIRTUAL_REFRESH_RATE_AWARE;
+#    endif
+
+    for (uint32_t attempt = 0; attempt < 6; attempt++) {
+        uint32_t pathNum = 0;
+        uint32_t modeNum = 0;
+        LONG status = GetDisplayConfigBufferSizes(flags, &pathNum, &modeNum);
+        if (status == ERROR_SUCCESS) {
+            if (!pathNum || !modeNum)
+                break;
+
+            Scratch<DISPLAYCONFIG_PATH_INFO> paths = NRI_ALLOCATE_SCRATCH(device, DISPLAYCONFIG_PATH_INFO, pathNum);
+            Scratch<DISPLAYCONFIG_MODE_INFO> modes = NRI_ALLOCATE_SCRATCH(device, DISPLAYCONFIG_MODE_INFO, modeNum);
+            if (!paths || !modes)
+                break;
+
+            status = QueryDisplayConfig(flags, &pathNum, paths, &modeNum, modes, nullptr);
+            if (status == ERROR_SUCCESS) {
+                DISPLAYCONFIG_RATIONAL refreshRate = {};
+                for (uint32_t i = 0; i < pathNum; i++) {
+                    const DISPLAYCONFIG_PATH_INFO& path = paths[i];
+                    DISPLAYCONFIG_SOURCE_DEVICE_NAME source = {};
+                    source.header.type = DISPLAYCONFIG_DEVICE_INFO_GET_SOURCE_NAME;
+                    source.header.size = sizeof(source);
+                    source.header.adapterId = path.sourceInfo.adapterId;
+                    source.header.id = path.sourceInfo.id;
+                    if (DisplayConfigGetDeviceInfo(&source.header) != ERROR_SUCCESS || lstrcmpiW(source.viewGdiDeviceName, deviceName) != 0)
+                        continue;
+
+                    const DISPLAYCONFIG_RATIONAL rate = GetPathRefreshRate(path, modes, modeNum, flags);
+                    if (!rate.Numerator || !rate.Denominator)
+                        continue;
+
+                    // Mirrored outputs can have different physical rates. Use the desktop mode in that case
+                    if (refreshRate.Numerator && uint64_t(refreshRate.Numerator) * rate.Denominator != uint64_t(rate.Numerator) * refreshRate.Denominator) {
+                        refreshRate = {};
+                        break;
+                    }
+                    refreshRate = rate;
+                }
+                if (refreshRate.Numerator)
+                    return (float)(double(refreshRate.Numerator) / double(refreshRate.Denominator));
+
+                break;
+            }
+        }
+
+        if (status == ERROR_INSUFFICIENT_BUFFER)
+            continue;
+        if (status == ERROR_INVALID_PARAMETER && flags != QDC_ONLY_ACTIVE_PATHS) {
+#    if defined(QDC_VIRTUAL_REFRESH_RATE_AWARE)
+            if (flags & QDC_VIRTUAL_REFRESH_RATE_AWARE) {
+                flags &= ~QDC_VIRTUAL_REFRESH_RATE_AWARE;
+                continue;
+            }
+#    endif
+            flags &= ~QDC_VIRTUAL_MODE_AWARE;
+            continue;
+        }
+        break;
+    }
+
+    DEVMODEW mode = {};
+    mode.dmSize = sizeof(mode);
+    return (EnumDisplaySettingsW(deviceName, ENUM_CURRENT_SETTINGS, &mode) && mode.dmDisplayFrequency > 1) ? (float)mode.dmDisplayFrequency : 0.0f;
+}
+
+#    if NRI_ENABLE_NVAPI
+static void QueryDisplayRefreshInfoNVAPI(const char* deviceName, DisplayRefreshInfo& info) {
+    NvU32 displayId = 0;
+    if (NvAPI_DISP_GetDisplayIdByDisplayName(deviceName, &displayId) != NVAPI_OK)
+        return;
+
+    NV_GET_VRR_INFO state = {};
+    state.version = NV_GET_VRR_INFO_VER;
+    if (NvAPI_Disp_GetVRRInfo(displayId, &state) != NVAPI_OK)
+        return;
+
+    if (state.bIsVRRPossible || state.bIsDisplayInVRRMode)
+        info.variableRefreshSupport = VariableRefreshSupport::SUPPORTED;
+    else if (!state.bIsVRREnabled)
+        info.variableRefreshSupport = VariableRefreshSupport::UNSUPPORTED;
+
+    if (state.bIsDisplayInVRRMode)
+        info.refreshMode = DisplayRefreshMode::VARIABLE;
+    else if (!state.bIsVRREnabled)
+        info.refreshMode = DisplayRefreshMode::FIXED;
+}
+#    endif
+
+#    if NRI_ENABLE_AMDAGS
+static void QueryDisplayRefreshInfoAGS(const char* deviceName, AGSContext* context, Library& library, DisplayRefreshInfo& info) {
+    auto getGPUInfo = (AGS_GETGPUINFO)GetSharedLibraryFunction(library, "agsGetGPUInfo");
+    if (!getGPUInfo)
+        return;
+
+    // A wrapped AGS context can be shared by multiple NRI devices
+    static std::mutex mutex;
+    const std::lock_guard<std::mutex> lock(mutex);
+    AGSGPUInfo gpuInfo = {};
+    if (getGPUInfo(context, &gpuInfo) != AGS_SUCCESS)
+        return;
+
+    for (int i = 0; i < gpuInfo.numDevices; i++) {
+        const AGSDeviceInfo& device = gpuInfo.devices[i];
+        if (GetVendorFromID(device.vendorId) != Vendor::AMD)
+            continue;
+
+        for (int j = 0; j < device.numDisplays; j++) {
+            const AGSDisplayInfo& display = device.displays[j];
+            if (_stricmp(display.displayDeviceName, deviceName) != 0)
+                continue;
+
+            if (info.variableRefreshSupport == VariableRefreshSupport::UNKNOWN)
+                info.variableRefreshSupport = display.freesync ? VariableRefreshSupport::SUPPORTED : VariableRefreshSupport::UNSUPPORTED;
+            if (!info.nominalRefreshRate && display.currentRefreshRate > 0.0f)
+                info.nominalRefreshRate = display.currentRefreshRate;
+
+            return;
+        }
+    }
+}
+#    endif
+
+static void QueryDisplayRefreshInfoWindows(const DeviceBase& device, void* hwnd, DisplayRefreshInfo& info, bool hasNvExt = false, AGSContext* agsContext = nullptr, Library* agsLibrary = nullptr) {
+    if (!hwnd)
+        return;
+
+    MONITORINFOEXW monitor = {};
+    monitor.cbSize = sizeof(monitor);
+    if (!GetMonitorInfoW(MonitorFromWindow((HWND)hwnd, MONITOR_DEFAULTTONULL), &monitor))
+        return;
+
+    info.nominalRefreshRate = GetNominalRefreshRateWindows(device, monitor.szDevice);
+
+    MaybeUnused(hasNvExt, agsContext, agsLibrary);
+#    if NRI_ENABLE_NVAPI || NRI_ENABLE_AMDAGS
+    char deviceName[CCHDEVICENAME] = {};
+    ConvertWcharToChar(monitor.szDevice, deviceName, sizeof(deviceName));
+#        if NRI_ENABLE_NVAPI
+    if (hasNvExt)
+        QueryDisplayRefreshInfoNVAPI(deviceName, info);
+#        endif
+#        if NRI_ENABLE_AMDAGS
+    if (agsContext && agsLibrary && info.variableRefreshSupport == VariableRefreshSupport::UNKNOWN)
+        QueryDisplayRefreshInfoAGS(deviceName, agsContext, *agsLibrary, info);
+#        endif
+#    endif
+
+    if (info.refreshMode == DisplayRefreshMode::FIXED) {
+        info.minRefreshRate = info.nominalRefreshRate;
+        info.maxRefreshRate = info.nominalRefreshRate;
+    }
+}
+
+#    if NRI_ENABLE_D3D11_SUPPORT || NRI_ENABLE_D3D12_SUPPORT
+Result nri::QueryDisplayRefreshInfoD3D(const DeviceBase& device, void* hwnd, DisplayRefreshInfo& info, bool hasNvExt, AGSContext* agsContext, Library* agsLibrary) {
+    info = {};
+    QueryDisplayRefreshInfoWindows(device, hwnd, info, hasNvExt, agsContext, agsLibrary);
+    return GetDisplayRefreshInfoResult(info);
+}
+#    endif
+#endif
+
+#if defined(NRI_HAS_XCB_RANDR)
+static float GetX11RefreshRate(const xcb_randr_mode_info_t* modes, int modeNum, xcb_randr_mode_t modeId) {
+    for (int i = 0; i < modeNum; i++) {
+        const xcb_randr_mode_info_t& mode = modes[i];
+        if (mode.id != modeId || !mode.htotal || !mode.vtotal)
+            continue;
+
+        double total = double(mode.htotal) * mode.vtotal;
+        if (mode.mode_flags & XCB_RANDR_MODE_FLAG_DOUBLE_SCAN)
+            total *= 2.0;
+        if (mode.mode_flags & XCB_RANDR_MODE_FLAG_INTERLACE)
+            total *= 0.5;
+
+        return (float)(mode.dot_clock / total);
+    }
+
+    return 0.0f;
+}
+
+static VariableRefreshSupport GetX11VariableRefreshSupport(xcb_connection_t* connection, xcb_randr_get_crtc_info_reply_t* crtc, xcb_atom_t atom) {
+    const xcb_randr_output_t* outputs = xcb_randr_get_crtc_info_outputs(crtc);
+    VariableRefreshSupport support = VariableRefreshSupport::UNKNOWN;
+    for (uint16_t i = 0; i < crtc->num_outputs; i++) {
+        const auto cookie = xcb_randr_get_output_property(connection, outputs[i], atom, XCB_ATOM_INTEGER, 0, 1, false, false);
+        const std::unique_ptr<xcb_randr_get_output_property_reply_t, decltype(&free)> property(xcb_randr_get_output_property_reply(connection, cookie, nullptr), free);
+        if (!property || property->type != XCB_ATOM_INTEGER || property->format != 32 || property->num_items != 1 || property->bytes_after)
+            return VariableRefreshSupport::UNKNOWN;
+
+        uint32_t value = 0;
+        memcpy(&value, xcb_randr_get_output_property_data(property.get()), sizeof(value));
+        const auto outputSupport = value ? VariableRefreshSupport::SUPPORTED : VariableRefreshSupport::UNSUPPORTED;
+        if (i && support != outputSupport)
+            return VariableRefreshSupport::UNKNOWN;
+        support = outputSupport;
+    }
+
+    return support;
+}
+
+static void QueryDisplayRefreshInfoX11(const X11Window& window, DisplayRefreshInfo& info) {
+    xcb_connection_t* connection = XGetXCBConnection((Display*)window.dpy);
+    if (!connection)
+        return;
+
+    const xcb_query_extension_reply_t* randr = xcb_get_extension_data(connection, &xcb_randr_id);
+    if (!randr || !randr->present)
+        return;
+
+    const auto xid = (xcb_window_t)window.window;
+    const std::unique_ptr<xcb_get_window_attributes_reply_t, decltype(&free)> attributes(xcb_get_window_attributes_reply(connection, xcb_get_window_attributes(connection, xid), nullptr), free);
+    if (!attributes || attributes->map_state != XCB_MAP_STATE_VIEWABLE)
+        return;
+
+    const std::unique_ptr<xcb_get_geometry_reply_t, decltype(&free)> geometry(xcb_get_geometry_reply(connection, xcb_get_geometry(connection, xid), nullptr), free);
+    if (!geometry)
+        return;
+
+    const auto translate = xcb_translate_coordinates(connection, xid, geometry->root, 0, 0);
+    const std::unique_ptr<xcb_translate_coordinates_reply_t, decltype(&free)> position(xcb_translate_coordinates_reply(connection, translate, nullptr), free);
+    if (!position || !position->same_screen)
+        return;
+
+    // RandR 1.3 returns the current configuration without probing displays. Older servers reject the checked request
+    const std::unique_ptr<xcb_randr_get_screen_resources_current_reply_t, decltype(&free)> resources(
+        xcb_randr_get_screen_resources_current_reply(connection, xcb_randr_get_screen_resources_current(connection, geometry->root), nullptr), free);
+    if (!resources)
+        return;
+
+    constexpr char vrrProperty[] = "vrr_capable";
+    const auto atomCookie = xcb_intern_atom(connection, true, sizeof(vrrProperty) - 1, vrrProperty);
+    const std::unique_ptr<xcb_intern_atom_reply_t, decltype(&free)> atom(xcb_intern_atom_reply(connection, atomCookie, nullptr), free);
+
+    const xcb_randr_crtc_t* crtcs = xcb_randr_get_screen_resources_current_crtcs(resources.get());
+    const xcb_randr_mode_info_t* modes = xcb_randr_get_screen_resources_current_modes(resources.get());
+    uint32_t bestOverlap = 0;
+    for (uint16_t i = 0; i < resources->num_crtcs; i++) {
+        const auto cookie = xcb_randr_get_crtc_info(connection, crtcs[i], resources->config_timestamp);
+        const std::unique_ptr<xcb_randr_get_crtc_info_reply_t, decltype(&free)> crtc(xcb_randr_get_crtc_info_reply(connection, cookie, nullptr), free);
+        if (!crtc || crtc->status != XCB_RANDR_SET_CONFIG_SUCCESS || !crtc->mode)
+            continue;
+
+        const int32_t width = std::min(position->dst_x + geometry->width, crtc->x + crtc->width) - std::max(position->dst_x, crtc->x);
+        const int32_t height = std::min(position->dst_y + geometry->height, crtc->y + crtc->height) - std::max(position->dst_y, crtc->y);
+        if (width <= 0 || height <= 0)
+            continue;
+
+        const uint32_t overlap = uint32_t(width) * uint32_t(height);
+        if (overlap < bestOverlap)
+            continue;
+
+        const float rate = GetX11RefreshRate(modes, resources->num_modes, crtc->mode);
+        const auto support = (atom && atom->atom) ? GetX11VariableRefreshSupport(connection, crtc.get(), atom->atom) : VariableRefreshSupport::UNKNOWN;
+        if (overlap > bestOverlap) {
+            bestOverlap = overlap;
+            info.nominalRefreshRate = rate;
+            info.variableRefreshSupport = support;
+        } else {
+            if (info.nominalRefreshRate != rate)
+                info.nominalRefreshRate = 0.0f;
+            if (info.variableRefreshSupport != support)
+                info.variableRefreshSupport = VariableRefreshSupport::UNKNOWN;
+        }
+    }
+
+    if (info.variableRefreshSupport == VariableRefreshSupport::UNSUPPORTED && info.nominalRefreshRate) {
+        info.refreshMode = DisplayRefreshMode::FIXED;
+        info.minRefreshRate = info.nominalRefreshRate;
+        info.maxRefreshRate = info.nominalRefreshRate;
+    }
+}
+#endif
+
+#if defined(__APPLE__) && TARGET_OS_OSX
+template <typename T = id, typename... Args>
+static T GetAppleProperty(id object, const char* name, Args... args) {
+    if (object) {
+        SEL selector = sel_registerName(name);
+        if (class_respondsToSelector(object_getClass(object), selector))
+            return reinterpret_cast<T (*)(id, SEL, Args...)>(objc_msgSend)(object, selector, args...);
+    }
+
+    return {};
+}
+
+static bool IsAppleObjectOfClass(id object, const char* name) {
+    Class type = objc_getClass(name);
+    return type && GetAppleProperty<BOOL>(object, "isKindOfClass:", type);
+}
+
+static id GetAppleScreen(id layer) {
+    id view = GetAppleProperty(layer, "delegate");
+    id window = IsAppleObjectOfClass(view, "NSView") ? GetAppleProperty(view, "window") : nullptr;
+    if (window)
+        return GetAppleProperty(window, "screen");
+
+    // Layer-hosting views can leave the layer delegate unset
+    const auto application = (const id*)dlsym(RTLD_DEFAULT, "NSApp");
+    id windows = GetAppleProperty(application ? *application : nullptr, "windows");
+    const uintptr_t count = GetAppleProperty<uintptr_t>(windows, "count");
+    for (uintptr_t i = 0; i < count; i++) {
+        window = GetAppleProperty(windows, "objectAtIndex:", i);
+        id contentLayer = GetAppleProperty(GetAppleProperty(window, "contentView"), "layer");
+        for (id parent = layer; parent; parent = GetAppleProperty(parent, "superlayer")) {
+            if (parent == contentLayer)
+                return GetAppleProperty(window, "screen");
+        }
+    }
+
+    return nullptr;
+}
+
+static void QueryDisplayRefreshInfoApple(void* layer, DisplayRefreshInfo& info) {
+    if (!layer || !pthread_main_np())
+        return;
+
+    id pool = GetAppleProperty(GetAppleProperty((id)objc_getClass("NSAutoreleasePool"), "alloc"), "init");
+    id screen = GetAppleScreen((id)layer);
+    if (screen) {
+        const double minInterval = GetAppleProperty<double>(screen, "minimumRefreshInterval");
+        const double maxInterval = GetAppleProperty<double>(screen, "maximumRefreshInterval");
+        if (minInterval > 0.0)
+            info.maxRefreshRate = (float)(1.0 / minInterval);
+        if (maxInterval > 0.0 && maxInterval >= minInterval)
+            info.minRefreshRate = (float)(1.0 / maxInterval);
+
+        if (minInterval > 0.0 && maxInterval == minInterval) {
+            info.refreshMode = DisplayRefreshMode::FIXED;
+            info.nominalRefreshRate = info.maxRefreshRate;
+        } else if (minInterval > 0.0 && maxInterval > minInterval) {
+            info.variableRefreshSupport = VariableRefreshSupport::SUPPORTED;
+            info.refreshMode = DisplayRefreshMode::VARIABLE;
+        }
+
+        if (!info.nominalRefreshRate) {
+            id description = GetAppleProperty(screen, "deviceDescription");
+            id number = GetAppleProperty(description, "objectForKey:", CFSTR("NSScreenNumber"));
+            const auto display = GetAppleProperty<CGDirectDisplayID>(number, "unsignedIntValue");
+            CGDisplayModeRef mode = display ? CGDisplayCopyDisplayMode(display) : nullptr;
+            if (mode) {
+                info.nominalRefreshRate = (float)CGDisplayModeGetRefreshRate(mode);
+                CGDisplayModeRelease(mode);
+            }
+        }
+    }
+
+    if (pool)
+        reinterpret_cast<void (*)(id, SEL)>(objc_msgSend)(pool, sel_registerName("drain"));
+}
+#endif
+
+Result nri::QueryDisplayRefreshInfo(const DeviceBase& device, const nri::Window& window, DisplayRefreshInfo& info) {
+    info = {};
+#if defined(_WIN32)
+    QueryDisplayRefreshInfoWindows(device, window.windows.hwnd, info);
+#elif defined(__APPLE__) && TARGET_OS_OSX
+    MaybeUnused(device);
+    QueryDisplayRefreshInfoApple(window.metal.caMetalLayer, info);
+#elif defined(NRI_HAS_XCB_RANDR)
+    MaybeUnused(device);
+    if (window.x11.dpy && window.x11.window)
+        QueryDisplayRefreshInfoX11(window.x11, info);
+#else
+    MaybeUnused(device, window);
+#endif
+    return GetDisplayRefreshInfoResult(info);
+}
+
 #if (NRI_ENABLE_D3D11_SUPPORT || NRI_ENABLE_D3D12_SUPPORT)
 
 constexpr std::array<DxgiFormat, (size_t)Format::MAX_NUM> g_dxgiFormats = {{

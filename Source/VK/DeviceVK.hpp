@@ -638,6 +638,7 @@ void DeviceVK::ProcessDeviceExtensions(Vector<const char*>& desiredDeviceExts, b
     APPEND_EXT(true, VK_KHR_SHADER_CLOCK_EXTENSION_NAME);
     APPEND_EXT(true, VK_KHR_SHADER_UNTYPED_POINTERS_EXTENSION_NAME);
     APPEND_EXT(true, VK_KHR_SWAPCHAIN_EXTENSION_NAME);
+    APPEND_EXT(true, VK_GOOGLE_DISPLAY_TIMING_EXTENSION_NAME);
     APPEND_EXT(true, VK_KHR_SWAPCHAIN_MUTABLE_FORMAT_EXTENSION_NAME);
     APPEND_EXT(true, VK_KHR_UNIFIED_IMAGE_LAYOUTS_EXTENSION_NAME);
     APPEND_EXT(true, VK_KHR_SAMPLER_YCBCR_CONVERSION_EXTENSION_NAME);
@@ -2537,6 +2538,9 @@ Result DeviceVK::ResolveDispatchTable(const Vector<const char*>& desiredDeviceEx
         GET_DEVICE_FUNC(GetSwapchainTimeDomainPropertiesEXT);
         GET_DEVICE_FUNC(GetPastPresentationTimingEXT);
     }
+
+    if (IsExtensionSupported(VK_GOOGLE_DISPLAY_TIMING_EXTENSION_NAME, desiredDeviceExts))
+        GET_DEVICE_FUNC(GetRefreshCycleDurationGOOGLE);
 
     if (IsExtensionSupported(VK_KHR_PRESENT_WAIT_2_EXTENSION_NAME, desiredDeviceExts))
         GET_DEVICE_FUNC(WaitForPresent2KHR);

@@ -1,17 +1,17 @@
 // © 2026 NVIDIA Corporation
 
-static inline WGPUTextureFormat GetTextureViewFormat(nri::Format format, WGPUTextureAspect aspect) {
+static inline WGPUTextureFormat GetTextureViewFormat(Format format, WGPUTextureAspect aspect) {
     if (aspect == WGPUTextureAspect_StencilOnly)
         return WGPUTextureFormat_Stencil8;
 
     if (aspect == WGPUTextureAspect_DepthOnly) {
-        if (format == nri::Format::D24_UNORM_S8_UINT)
+        if (format == Format::D24_UNORM_S8_UINT)
             return WGPUTextureFormat_Depth24Plus;
-        if (format == nri::Format::D32_SFLOAT_S8_UINT)
+        if (format == Format::D32_SFLOAT_S8_UINT)
             return WGPUTextureFormat_Depth32Float;
     }
 
-    return nri::GetTextureFormat(format);
+    return GetTextureFormat(format);
 }
 
 DescriptorWGPU::~DescriptorWGPU() {

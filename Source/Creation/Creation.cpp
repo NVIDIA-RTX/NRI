@@ -44,7 +44,13 @@ using namespace nri;
 Result CreateDeviceNONE(const DeviceCreationDesc& deviceCreationDesc, DeviceBase*& device);
 Result CreateDeviceD3D11(const DeviceCreationDesc& deviceCreationDesc, const DeviceCreationD3D11Desc& deviceCreationDescD3D11, DeviceBase*& device);
 Result CreateDeviceD3D12(const DeviceCreationDesc& deviceCreationDesc, const DeviceCreationD3D12Desc& deviceCreationDescD3D12, DeviceBase*& device);
-Result ApplyAgilitySdkD3D12(const char* agilitySdkPath);
+#if NRI_ENABLE_AGILITY_SDK_SUPPORT
+namespace nri {
+HRESULT ApplyAgilitySdk(const char* agilitySdkPath);
+} // namespace nri
+
+void TryApplyAgilitySdkD3D12(const DeviceCreationDesc& desc);
+#endif
 Result CreateDeviceVK(const DeviceCreationDesc& deviceCreationDesc, const DeviceCreationVKDesc& deviceCreationDescVK, DeviceBase*& device);
 Result CreateDeviceWGPU(const DeviceCreationDesc& deviceCreationDesc, DeviceBase*& device);
 Result CreateDeviceMetal(const DeviceCreationDesc& deviceCreationDesc, const DeviceCreationMetalDesc& deviceCreationMetalDesc, DeviceBase*& device);
@@ -940,10 +946,10 @@ NRI_API Result NRI_CALL nriCreateDevice(const DeviceCreationDesc& deviceCreation
     std::array<AdapterDesc, ADAPTER_MAX_NUM> adapterDescs = {};
     AdapterDesc adapterDesc = {};
     if (!modifiedDeviceCreationDesc.adapterDesc) {
-#if NRI_ENABLE_D3D12_SUPPORT
-        // The D3D12 probes below must not load the system runtime before the requested Agility SDK. Failures are reported by the device creation
-        if (modifiedDeviceCreationDesc.graphicsAPI == GraphicsAPI::D3D12 && modifiedDeviceCreationDesc.d3d12AgilitySdkPath)
-            ApplyAgilitySdkD3D12(modifiedDeviceCreationDesc.d3d12AgilitySdkPath);
+#if NRI_ENABLE_AGILITY_SDK_SUPPORT
+        // Select the requested Agility SDK before the probes can load the system runtime
+        if (modifiedDeviceCreationDesc.graphicsAPI == GraphicsAPI::D3D12)
+            TryApplyAgilitySdkD3D12(modifiedDeviceCreationDesc);
 #endif
 
         // A VK device needs the VK pass only; the D3D pass would create D3D12 devices and keep "D3D12Core.dll" loaded. A D3D12 adapter desc depends on the VK pass (queue counts), so other APIs probe everything
@@ -999,8 +1005,13 @@ NRI_API Result NRI_CALL nriCreateDevice(const DeviceCreationDesc& deviceCreation
 #endif
 
 #if NRI_ENABLE_D3D12_SUPPORT
-    if (modifiedDeviceCreationDesc.graphicsAPI == GraphicsAPI::D3D12)
+    if (modifiedDeviceCreationDesc.graphicsAPI == GraphicsAPI::D3D12) {
+#    if NRI_ENABLE_AGILITY_SDK_SUPPORT
+        if (deviceCreationDesc.adapterDesc)
+            TryApplyAgilitySdkD3D12(modifiedDeviceCreationDesc);
+#    endif
         result = CreateDeviceD3D12(modifiedDeviceCreationDesc, {}, deviceImpl);
+    }
 #endif
 
 #if NRI_ENABLE_VK_SUPPORT
@@ -1397,12 +1408,11 @@ NRI_API Result NRI_CALL nriEnumerateAdapters(AdapterDesc* outAdapterDescs, uint3
 }
 
 NRI_API Result NRI_CALL nriSetD3D12AgilitySdkPath(const char* d3d12AgilitySdkPath) {
-    // NULL keeps the current SDK selection, as for "d3d12AgilitySdkPath"
     if (!d3d12AgilitySdkPath)
         return Result::SUCCESS;
 
-#if NRI_ENABLE_D3D12_SUPPORT
-    return ApplyAgilitySdkD3D12(d3d12AgilitySdkPath);
+#if NRI_ENABLE_AGILITY_SDK_SUPPORT
+    return GetResultFromHRESULT(nri::ApplyAgilitySdk(d3d12AgilitySdkPath));
 #else
     return Result::UNSUPPORTED;
 #endif

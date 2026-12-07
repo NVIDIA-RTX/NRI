@@ -532,7 +532,7 @@ void nri::ConvertBottomLevelGeometries(const BottomLevelGeometryDesc* geometries
 
 #if NRI_ENABLE_AGILITY_SDK_SUPPORT
 HRESULT nri::ApplyAgilitySdk(const char* agilitySdkPath) {
-    // Resolve on demand so that a NULL path does not require this export on older Windows versions. "d3d12.dll" may not be loaded yet if delay-loaded
+    // Resolve on demand for compatibility with older Windows versions
     HMODULE d3d12 = GetModuleHandleW(L"d3d12.dll");
 
     if (!d3d12)
@@ -543,7 +543,6 @@ HRESULT nri::ApplyAgilitySdk(const char* agilitySdkPath) {
     if (!getInterface)
         return DXGI_ERROR_UNSUPPORTED;
 
-    // Before any D3D12 runtime is loaded there is no process state to preserve
     bool hasGlobalState = GetModuleHandleW(L"D3D12Core.dll") != nullptr;
 
     ComPtr<ID3D12SDKConfiguration1> sdkConfiguration;
@@ -558,13 +557,12 @@ HRESULT nri::ApplyAgilitySdk(const char* agilitySdkPath) {
     if (FAILED(hr))
         return hr;
 
-    // Preserve process-global settings (the debug layer, GPU validation, DRED and experimental features). Without a loaded runtime it fails with "D3D12_ERROR_INVALID_REDIST"
+    // Without a loaded runtime, "InitializeFromGlobalState" can return "D3D12_ERROR_INVALID_REDIST"
     hr = deviceFactory->InitializeFromGlobalState();
 
     if (FAILED(hr) && (hasGlobalState || hr != D3D12_ERROR_INVALID_REDIST))
         return hr;
 
-    // Apply to the process state so that every D3D12 entry point, including the debug layer and AGS, uses the SDK. The runtime rejects SDK changes incompatible with live devices
     return deviceFactory->ApplyToGlobalState();
 }
 #endif

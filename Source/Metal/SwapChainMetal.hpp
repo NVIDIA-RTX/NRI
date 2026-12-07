@@ -235,6 +235,12 @@ NRI_INLINE Result SwapChainMetal::GetDisplayDesc(DisplayDesc& desc) {
     return Result::UNSUPPORTED;
 }
 
+NRI_INLINE Result SwapChainMetal::GetDisplayRefreshInfo(DisplayRefreshInfo& info) {
+    Window window = {};
+    window.metal.caMetalLayer = m_Layer;
+    return QueryDisplayRefreshInfo(m_Device, window, info);
+}
+
 NRI_INLINE Result SwapChainMetal::GetPresentTimings(PresentTiming* presentTimings, uint32_t& presentTimingNum) {
     uint32_t capacity = presentTimingNum;
     presentTimingNum = 0;

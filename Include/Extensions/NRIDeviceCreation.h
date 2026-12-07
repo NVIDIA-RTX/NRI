@@ -83,7 +83,7 @@ NriStruct(DeviceCreationDesc) {
     // - useful for hosts that cannot export "D3D12SDKVersion" / "D3D12SDKPath" (managed runtimes, plugins)
     // - process-global: NULL keeps the current SDK selection, including a previously supplied custom path
     // - existing global configuration is preserved; switching to a different runtime fails while incompatible devices remain alive
-    // - may be silently ignored if not supported
+    // - ignored on failure (with a warning) or if Agility support is disabled
     NriOptional const char* d3d12AgilitySdkPath;
 
     // Vulkan specific
@@ -111,8 +111,8 @@ NriStruct(DeviceCreationDesc) {
 // Adapter properties can differ depending on the probed backends
 NRI_API Nri(Result) NRI_CALL nriEnumerateAdapters(NriPtr(AdapterDesc) adapterDescs, NonNriRef(uint32_t) adapterDescNum, Nri(GraphicsAPI) desiredGraphicsAPIs NriDefault(GraphicsAPI::ALL));
 
-// Applies "d3d12AgilitySdkPath" to the process ahead of any D3D12 use, including the D3D12 probes of "nriEnumerateAdapters",
-// which otherwise load the system runtime first. Same rules as "d3d12AgilitySdkPath", which can then stay NULL
+// Selects the process-wide Agility SDK before D3D12 use, including adapter enumeration. NULL keeps the current selection.
+// Returns SDK setup errors to the caller
 NRI_API Nri(Result) NRI_CALL nriSetD3D12AgilitySdkPath(const char* d3d12AgilitySdkPath);
 
 NRI_API Nri(Result) NRI_CALL nriCreateDevice(const NriRef(DeviceCreationDesc) deviceCreationDesc, NriOut NriRef(Device*) device);

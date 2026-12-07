@@ -1,5 +1,14 @@
 // © 2021 NVIDIA Corporation
 
+NRI_INLINE Result SwapChainD3D12::GetDisplayRefreshInfo(DisplayRefreshInfo& info) const {
+#if NRI_ENABLE_AMDAGS
+    const auto& amdExt = m_Device.GetAmdExt();
+    return QueryDisplayRefreshInfoD3D(m_Device, m_Hwnd, info, m_Device.HasNvExt(), amdExt.context, amdExt.library);
+#else
+    return QueryDisplayRefreshInfoD3D(m_Device, m_Hwnd, info, m_Device.HasNvExt());
+#endif
+}
+
 constexpr std::array<DXGI_FORMAT, (size_t)SwapChainFormat::MAX_NUM> g_swapChainFormat = {
     DXGI_FORMAT_R16G16B16A16_FLOAT, // BT709_G10_16BIT
     DXGI_FORMAT_R8G8B8A8_UNORM,     // BT709_G22_8BIT
@@ -412,6 +421,7 @@ NRI_INLINE Result SwapChainD3D12::GetLatencyReport(LatencyReport& latencyReport)
 
     if (status == NVAPI_OK) {
         const uint32_t i = 63; // the most recent frame
+        latencyReport.presentId = params.frameReport[i].frameID;
         latencyReport.inputSampleTimeUs = params.frameReport[i].inputSampleTime;
         latencyReport.simulationStartTimeUs = params.frameReport[i].simStartTime;
         latencyReport.simulationEndTimeUs = params.frameReport[i].simEndTime;

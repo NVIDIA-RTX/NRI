@@ -30,6 +30,7 @@ struct SwapChainMetal final : public DebugNameBase {
     Result Present(FenceMetal& fence, uint64_t presentId);
     Result WaitForPresent(uint64_t presentId);
     Result GetDisplayDesc(DisplayDesc& desc);
+    Result GetDisplayRefreshInfo(DisplayRefreshInfo& info);
     Result GetPresentTimings(PresentTiming* presentTimings, uint32_t& presentTimingNum);
 
 private:

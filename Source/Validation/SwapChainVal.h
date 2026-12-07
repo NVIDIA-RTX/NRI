@@ -33,6 +33,7 @@ struct SwapChainVal final : public ObjectVal {
     Result Present(Fence& releaseSemaphore, uint64_t presentId);
     Result GetPresentTimings(PresentTiming* presentTimings, uint32_t& presentTimingNum);
     Result GetDisplayDesc(DisplayDesc& displayDesc) const;
+    Result GetDisplayRefreshInfo(DisplayRefreshInfo& displayRefreshInfo) const;
 
     Result SetLatencySleepMode(const LatencySleepMode& latencySleepMode);
     Result SetLatencyMarker(uint64_t presentId, LatencyMarker latencyMarker);

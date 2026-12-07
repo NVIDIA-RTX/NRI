@@ -34,7 +34,7 @@ struct SwapChainVK final : public DisplayDescHelper, DebugNameBase {
     //================================================================================================================
 
     inline Result GetDisplayDesc(DisplayDesc& displayDesc) {
-        return DisplayDescHelper::GetDisplayDesc(m_Hwnd, displayDesc);
+        return DisplayDescHelper::GetDisplayDesc(m_Window.windows.hwnd, displayDesc);
     }
 
     Texture* const* GetTextures(uint32_t& textureNum) const;
@@ -42,6 +42,7 @@ struct SwapChainVK final : public DisplayDescHelper, DebugNameBase {
     Result WaitForPresent(uint64_t presentId);
     Result Present(FenceVK& releaseSemaphore, uint64_t presentId);
     Result GetPresentTimings(PresentTiming* presentTimings, uint32_t& presentTimingNum);
+    Result GetDisplayRefreshInfo(DisplayRefreshInfo& displayRefreshInfo);
 
     Result SetLatencySleepMode(const LatencySleepMode& latencySleepMode);
     Result SetLatencyMarker(uint64_t presentId, LatencyMarker latencyMarker);
@@ -58,7 +59,7 @@ private:
     VkSwapchainKHR m_Handle = VK_NULL_HANDLE;
     VkSurfaceKHR m_Surface = VK_NULL_HANDLE;
     QueueVK* m_Queue = nullptr;
-    void* m_Hwnd = nullptr;
+    Window m_Window = {};
     uint64_t m_PresentTimingDomainId = 0;
     uint64_t m_PresentTimingDomainsCounter = 0;
     uint32_t m_PresentTimingPendingNum = 0; // includes incomplete reports

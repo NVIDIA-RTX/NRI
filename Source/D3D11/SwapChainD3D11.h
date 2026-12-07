@@ -19,6 +19,7 @@ struct SwapChainD3D11 final : public DisplayDescHelper, DebugNameBase {
     ~SwapChainD3D11();
 
     Result Create(const SwapChainDesc& swapChainDesc);
+    Result GetDisplayRefreshInfo(DisplayRefreshInfo& info) const;
     Result Create(const SwapChainD3D11Desc& swapChainDesc);
 
     inline IDXGISwapChain* GetNativeObject() const {

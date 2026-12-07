@@ -489,15 +489,6 @@ Result DeviceD3D12::Create(const DeviceCreationDesc& desc, const DeviceCreationD
     // Get adapter description as early as possible for meaningful error reporting
     m_Desc.adapterDesc = *desc.adapterDesc;
 
-#if NRI_ENABLE_AGILITY_SDK_SUPPORT
-    if (desc.d3d12AgilitySdkPath && !m_IsWrapped) {
-        HRESULT hr = ApplyAgilitySdk(desc.d3d12AgilitySdkPath);
-        NRI_RETURN_ON_BAD_HRESULT(this, hr, "ApplyAgilitySdk");
-
-        NRI_REPORT_INFO(this, "Using Agility SDK v1.%u from '%s'", (uint32_t)NRI_AGILITY_SDK_VERSION_MAJOR, desc.d3d12AgilitySdkPath);
-    }
-#endif
-
     // IMPORTANT: Must be called before the D3D12 device is created, or the D3D12 runtime removes the device
     if (desc.enableGraphicsAPIValidation) {
         ComPtr<ID3D12Debug> debugController;
