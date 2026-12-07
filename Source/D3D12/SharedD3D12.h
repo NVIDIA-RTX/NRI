@@ -145,6 +145,10 @@ constexpr uint32_t DRED_BREADCRUMB_HISTORY_MAX_NUM = 64 * 1024;
 constexpr uint32_t DRED_BREADCRUMB_RADIUS = 4;
 constexpr AccessBits RESOLVE_ATTACHMENT_ACCESS = AccessBits::RESOLVE_ATTACHMENT_SOURCE | AccessBits::RESOLVE_ATTACHMENT_DESTINATION;
 
+#if NRI_ENABLE_AGILITY_SDK_SUPPORT
+constexpr D3D12_BARRIER_ACCESS COPY_BARRIER_ACCESS = D3D12_BARRIER_ACCESS_COPY_SOURCE | D3D12_BARRIER_ACCESS_COPY_DEST;
+#endif
+
 static_assert(D3D12_DESCRIPTOR_HEAP_TYPE_NUM_TYPES <= (1 << DESCRIPTOR_HANDLE_HEAP_TYPE_BIT_NUM), "Out of bounds");
 static_assert(DESCRIPTORS_BATCH_SIZE < (1 << DESCRIPTOR_HANDLE_HEAP_OFFSET_BIT_NUM), "Out of bounds");
 
@@ -179,7 +183,7 @@ void ConvertBottomLevelGeometries(const BottomLevelGeometryDesc* geometries, uin
     D3D12_RAYTRACING_GEOMETRY_OMM_LINKAGE_DESC* micromapDescs);
 
 bool GetTextureDesc(const TextureD3D12Desc& textureD3D12Desc, TextureDesc& textureDesc);
-bool GetBufferDesc(const BufferD3D12Desc& bufferD3D12Desc, BufferDesc& bufferDesc);
+bool GetBufferDesc(const D3D12_RESOURCE_DESC& desc, uint32_t structureStride, BufferDesc& bufferDesc);
 uint64_t GetMemorySizeD3D12(const MemoryD3D12Desc& memoryD3D12Desc);
 D3D12_RESIDENCY_PRIORITY ConvertPriority(float priority);
 D3D12_RAYTRACING_ACCELERATION_STRUCTURE_TYPE GetAccelerationStructureType(AccelerationStructureType accelerationStructureType);

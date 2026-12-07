@@ -2,6 +2,10 @@
 
 #pragma once
 
+#if NRI_ENABLE_AGILITY_SDK_SUPPORT
+#    include <mutex>
+#endif
+
 namespace nri {
 
 struct BufferD3D12 final : public DebugNameBase {
@@ -32,6 +36,14 @@ struct BufferD3D12 final : public DebugNameBase {
         return m_MappedMemory != nullptr;
     }
 
+#if NRI_ENABLE_AGILITY_SDK_SUPPORT
+    D3D12_RESOURCE_FLAGS GetBarrierFlags() const;
+
+    inline D3D12_BARRIER_ACCESS GetCopyBarrierAccess() const {
+        return m_CopyBarrierAccess;
+    }
+#endif
+
     Result Create(const BufferDesc& bufferDesc);
     Result Create(const BufferD3D12Desc& bufferD3D12Desc);
     Result Allocate(MemoryLocation memoryLocation, float priority, bool committed);
@@ -61,6 +73,13 @@ private:
     ComPtr<D3D12MA::Allocation> m_VmaAllocation = nullptr;
     uint8_t* m_MappedMemory = nullptr;
     BufferDesc m_Desc = {};
+
+#if NRI_ENABLE_AGILITY_SDK_SUPPORT
+    mutable std::once_flag m_BarrierFlagsOnce;
+    mutable D3D12_RESOURCE_FLAGS m_BarrierFlags = D3D12_RESOURCE_FLAG_NONE;
+    D3D12_BARRIER_ACCESS m_CopyBarrierAccess = D3D12_BARRIER_ACCESS_COMMON;
+    bool m_HasBarrierFlags = true;
+#endif
 };
 
 inline D3D12_GPU_VIRTUAL_ADDRESS GetBufferAddress(const Buffer* buffer, uint64_t offset) {

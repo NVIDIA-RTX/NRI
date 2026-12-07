@@ -282,8 +282,6 @@ static inline D3D12_BARRIER_ACCESS GetTextureBarrierAccessFlags(const AccessLayo
     return GetBarrierAccessFlags(state.access);
 }
 
-constexpr D3D12_BARRIER_ACCESS COPY_BARRIER_ACCESS = D3D12_BARRIER_ACCESS_COPY_SOURCE | D3D12_BARRIER_ACCESS_COPY_DEST;
-
 static inline D3D12_BARRIER_ACCESS GetBarrierAccessFlags(const AccessStage& state, bool canClear, D3D12_BARRIER_ACCESS copyAccess = COPY_BARRIER_ACCESS) {
     if (state.access != AccessBits::NONE || state.stages == StageBits::NONE)
         return GetBarrierAccessFlags(state.access);
@@ -310,28 +308,16 @@ static inline D3D12_BARRIER_SYNC FixClearBarrierSync(D3D12_BARRIER_SYNC sync, D3
     return sync;
 }
 
-static inline bool NeedsBarrierAccess(const AccessStage& state) {
-    return state.access == AccessBits::NONE && state.stages != StageBits::NONE;
-}
-
-static inline D3D12_BARRIER_ACCESS GetBufferCopyBarrierAccess(ID3D12Resource& buffer) {
-    D3D12_HEAP_PROPERTIES props = {};
-    if (FAILED(buffer.GetHeapProperties(&props, nullptr)))
-        return D3D12_BARRIER_ACCESS_COMMON;
-
-    if (props.Type == D3D12_HEAP_TYPE_READBACK || (props.Type == D3D12_HEAP_TYPE_CUSTOM && props.CPUPageProperty == D3D12_CPU_PAGE_PROPERTY_WRITE_BACK))
-        return D3D12_BARRIER_ACCESS_COPY_DEST;
-
-    if (props.Type == D3D12_HEAP_TYPE_UPLOAD || props.Type == D3D12_HEAP_TYPE_GPU_UPLOAD ||
-        (props.Type == D3D12_HEAP_TYPE_CUSTOM && props.CPUPageProperty == D3D12_CPU_PAGE_PROPERTY_WRITE_COMBINE))
-        return D3D12_BARRIER_ACCESS_COPY_SOURCE;
-
-    return COPY_BARRIER_ACCESS;
-}
-
-static inline void SetBufferBarrierScope(D3D12_RESOURCE_FLAGS resourceFlags, D3D12_BARRIER_ACCESS copyAccess, const AccessStage& state, D3D12_BARRIER_SYNC& sync, D3D12_BARRIER_ACCESS& access) {
+static inline void SetBufferBarrierScope(const BufferD3D12& buffer, const AccessStage& state, D3D12_BARRIER_SYNC& sync, D3D12_BARRIER_ACCESS& access) {
     sync = GetBarrierSyncFlags(state.stages, state.access);
-    if ((resourceFlags & D3D12_RESOURCE_FLAG_RAYTRACING_ACCELERATION_STRUCTURE) && NeedsBarrierAccess(state)) {
+    if (state.access != AccessBits::NONE || state.stages == StageBits::NONE) {
+        access = GetBarrierAccessFlags(state.access);
+        sync = FixClearBarrierSync(sync, access);
+        return;
+    }
+
+    const D3D12_RESOURCE_FLAGS resourceFlags = buffer.GetBarrierFlags();
+    if (resourceFlags & D3D12_RESOURCE_FLAG_RAYTRACING_ACCELERATION_STRUCTURE) {
         constexpr StageBits readStages = StageBits::RAY_TRACING_SHADERS | StageBits::COMPUTE_SHADER;
         if (state.stages == StageBits::COPY)
             access = D3D12_BARRIER_ACCESS_COPY_SOURCE;
@@ -343,7 +329,8 @@ static inline void SetBufferBarrierScope(D3D12_RESOURCE_FLAGS resourceFlags, D3D
             access = D3D12_BARRIER_ACCESS_RAYTRACING_ACCELERATION_STRUCTURE_READ | D3D12_BARRIER_ACCESS_RAYTRACING_ACCELERATION_STRUCTURE_WRITE | D3D12_BARRIER_ACCESS_COPY_SOURCE;
         }
     } else {
-        access = GetBarrierAccessFlags(state, (resourceFlags & D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS) != 0, copyAccess);
+        const bool canClear = (resourceFlags & D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS) != 0;
+        access = GetBarrierAccessFlags(state, canClear, buffer.GetCopyBarrierAccess());
         sync = FixClearBarrierSync(sync, access);
     }
 }
@@ -2767,73 +2754,40 @@ NRI_INLINE void CommandBufferD3D12::Barrier(const BarrierDesc& barrierDesc) {
         }
 
         // Buffer
+        Scratch<D3D12_BUFFER_BARRIER> bufferBarriers = NRI_ALLOCATE_SCRATCH(m_Device, D3D12_BUFFER_BARRIER, barrierDesc.bufferNum);
         uint32_t bufferBarrierNum = 0;
 
         for (uint32_t i = 0; i < barrierDesc.bufferNum; i++) {
             const BufferBarrierDesc& in = barrierDesc.buffers[i];
             const BufferD3D12& buffer = *(BufferD3D12*)in.buffer;
 
-            if (HasVideoBufferUsage(buffer.GetDesc().usage))
+            // D3D12 validation rejects VIDEO_* access flags in enhanced buffer barriers
+            if (HasVideoBufferUsage(buffer.GetDesc().usage)) {
+                videoBufferResourceBarriers[videoBufferResourceBarrierNum] = {};
+                videoBufferResourceBarrierNum += AddVideoBufferResourceBarriers(
+                    m_CommandListType,
+                    (ID3D12Resource*)buffer,
+                    in.before.access,
+                    in.after.access,
+                    &videoBufferResourceBarriers[videoBufferResourceBarrierNum],
+                    0);
                 continue;
+            }
 
-            bufferBarrierNum++;
+            D3D12_BUFFER_BARRIER& out = bufferBarriers[bufferBarrierNum++];
+            out = {};
+            SetBufferBarrierScope(buffer, in.before, out.SyncBefore, out.AccessBefore);
+            SetBufferBarrierScope(buffer, in.after, out.SyncAfter, out.AccessAfter);
+            out.pResource = buffer;
+            out.Offset = 0;
+            out.Size = UINT64_MAX;
         }
 
-        Scratch<D3D12_BUFFER_BARRIER> bufferBarriers = NRI_ALLOCATE_SCRATCH(m_Device, D3D12_BUFFER_BARRIER, barrierDesc.bufferNum);
         if (bufferBarrierNum) {
             D3D12_BARRIER_GROUP* barrierGroup = &barrierGroups[barriersGroupsNum++];
             barrierGroup->Type = D3D12_BARRIER_TYPE_BUFFER;
             barrierGroup->NumBarriers = bufferBarrierNum;
             barrierGroup->pBufferBarriers = bufferBarriers;
-
-            uint32_t bufferBarrierIndex = 0;
-
-            for (uint32_t i = 0; i < barrierDesc.bufferNum; i++) {
-                const BufferBarrierDesc& in = barrierDesc.buffers[i];
-                const BufferD3D12& buffer = *(BufferD3D12*)in.buffer;
-
-                if (HasVideoBufferUsage(buffer.GetDesc().usage))
-                    continue;
-
-                D3D12_RESOURCE_FLAGS resourceFlags = D3D12_RESOURCE_FLAG_NONE;
-                D3D12_BARRIER_ACCESS copyAccess = COPY_BARRIER_ACCESS;
-                if (NeedsBarrierAccess(in.before) || NeedsBarrierAccess(in.after)) {
-                    ID3D12Resource* resource = buffer;
-                    resourceFlags = resource->GetDesc().Flags;
-
-                    if (!(resourceFlags & D3D12_RESOURCE_FLAG_RAYTRACING_ACCELERATION_STRUCTURE) &&
-                        ((NeedsBarrierAccess(in.before) && (in.before.stages & StageBits::COPY)) ||
-                         (NeedsBarrierAccess(in.after) && (in.after.stages & StageBits::COPY))))
-                        copyAccess = GetBufferCopyBarrierAccess(*resource);
-                }
-
-                D3D12_BUFFER_BARRIER& out = bufferBarriers[bufferBarrierIndex++];
-                out = {};
-                SetBufferBarrierScope(resourceFlags, copyAccess, in.before, out.SyncBefore, out.AccessBefore);
-                SetBufferBarrierScope(resourceFlags, copyAccess, in.after, out.SyncAfter, out.AccessAfter);
-                out.pResource = buffer;
-                out.Offset = 0;
-                out.Size = UINT64_MAX;
-            }
-        }
-
-        // D3D12 validation rejects VIDEO_* access flags in D3D12_BUFFER_BARRIER.
-        // Video buffers are created on the legacy state path, so route their barriers through ResourceBarrier as well.
-        for (uint32_t i = 0; i < barrierDesc.bufferNum; i++) {
-            const BufferBarrierDesc& in = barrierDesc.buffers[i];
-            const BufferD3D12& buffer = *(BufferD3D12*)in.buffer;
-
-            if (!HasVideoBufferUsage(buffer.GetDesc().usage))
-                continue;
-
-            videoBufferResourceBarriers[videoBufferResourceBarrierNum] = {};
-            videoBufferResourceBarrierNum += AddVideoBufferResourceBarriers(
-                m_CommandListType,
-                (ID3D12Resource*)buffer,
-                in.before.access,
-                in.after.access,
-                &videoBufferResourceBarriers[videoBufferResourceBarrierNum],
-                0);
         }
 
         // Texture
