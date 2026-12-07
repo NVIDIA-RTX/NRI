@@ -130,10 +130,6 @@ static inline D3D12_BARRIER_SYNC GetBarrierSyncFlags(StageBits stageBits, Access
     if (stageBits == StageBits::NONE)
         return D3D12_BARRIER_SYNC_NONE;
 
-    // A side without accesses gets conservative "COMMON" access ("NO_ACCESS" for an undefined texture layout). The debug layer refuses "COMMON" with "SYNC_CLEAR_UNORDERED_ACCESS_VIEW" ([1331], then "Close" fails)
-    if (accessBits == AccessBits::NONE && (stageBits & StageBits::CLEAR_STORAGE))
-        return D3D12_BARRIER_SYNC_ALL;
-
     // Gather bits
     D3D12_BARRIER_SYNC flags = D3D12_BARRIER_SYNC_NONE; // = 0
 
@@ -276,19 +272,80 @@ static inline D3D12_BARRIER_ACCESS GetBarrierAccessFlags(AccessBits accessBits) 
 }
 
 static inline D3D12_BARRIER_ACCESS GetTextureBarrierAccessFlags(const AccessLayoutStage& state) {
-    // "NO_ACCESS" requires "SYNC_NONE" for defined layouts, preserve execution dependencies by using conservative access instead
-    if (state.access == AccessBits::NONE && state.layout != Layout::UNDEFINED && state.stages != StageBits::NONE)
+    if (state.access == AccessBits::NONE && state.layout != Layout::UNDEFINED && state.stages != StageBits::NONE) {
+        if (state.stages == StageBits::CLEAR_STORAGE && state.layout == Layout::SHADER_RESOURCE_STORAGE)
+            return D3D12_BARRIER_ACCESS_UNORDERED_ACCESS;
+
         return D3D12_BARRIER_ACCESS_COMMON;
+    }
 
     return GetBarrierAccessFlags(state.access);
 }
 
-static inline D3D12_BARRIER_ACCESS GetBarrierAccessFlags(const AccessStage& state) {
-    // "NO_ACCESS" means "not accessed in this ExecuteCommandLists scope", preserve execution dependencies by using conservative access instead
-    if (state.access == AccessBits::NONE && state.stages != StageBits::NONE)
+constexpr D3D12_BARRIER_ACCESS COPY_BARRIER_ACCESS = D3D12_BARRIER_ACCESS_COPY_SOURCE | D3D12_BARRIER_ACCESS_COPY_DEST;
+
+static inline D3D12_BARRIER_ACCESS GetBarrierAccessFlags(const AccessStage& state, bool canClear, D3D12_BARRIER_ACCESS copyAccess = COPY_BARRIER_ACCESS) {
+    if (state.access != AccessBits::NONE || state.stages == StageBits::NONE)
+        return GetBarrierAccessFlags(state.access);
+
+    if (state.stages == StageBits::COPY)
+        return copyAccess;
+
+    if (canClear) {
+        if (state.stages == StageBits::CLEAR_STORAGE)
+            return D3D12_BARRIER_ACCESS_UNORDERED_ACCESS;
+
+        if (state.stages == (StageBits::COPY | StageBits::CLEAR_STORAGE) && copyAccess != D3D12_BARRIER_ACCESS_COMMON)
+            return copyAccess | D3D12_BARRIER_ACCESS_UNORDERED_ACCESS;
+    }
+
+    return D3D12_BARRIER_ACCESS_COMMON;
+}
+
+static inline D3D12_BARRIER_SYNC FixClearBarrierSync(D3D12_BARRIER_SYNC sync, D3D12_BARRIER_ACCESS access) {
+    if ((sync & D3D12_BARRIER_SYNC_CLEAR_UNORDERED_ACCESS_VIEW) &&
+        (access == D3D12_BARRIER_ACCESS_COMMON || access == D3D12_BARRIER_ACCESS_NO_ACCESS))
+        return D3D12_BARRIER_SYNC_ALL;
+
+    return sync;
+}
+
+static inline bool NeedsBarrierAccess(const AccessStage& state) {
+    return state.access == AccessBits::NONE && state.stages != StageBits::NONE;
+}
+
+static inline D3D12_BARRIER_ACCESS GetBufferCopyBarrierAccess(ID3D12Resource& buffer) {
+    D3D12_HEAP_PROPERTIES props = {};
+    if (FAILED(buffer.GetHeapProperties(&props, nullptr)))
         return D3D12_BARRIER_ACCESS_COMMON;
 
-    return GetBarrierAccessFlags(state.access);
+    if (props.Type == D3D12_HEAP_TYPE_READBACK || (props.Type == D3D12_HEAP_TYPE_CUSTOM && props.CPUPageProperty == D3D12_CPU_PAGE_PROPERTY_WRITE_BACK))
+        return D3D12_BARRIER_ACCESS_COPY_DEST;
+
+    if (props.Type == D3D12_HEAP_TYPE_UPLOAD || props.Type == D3D12_HEAP_TYPE_GPU_UPLOAD ||
+        (props.Type == D3D12_HEAP_TYPE_CUSTOM && props.CPUPageProperty == D3D12_CPU_PAGE_PROPERTY_WRITE_COMBINE))
+        return D3D12_BARRIER_ACCESS_COPY_SOURCE;
+
+    return COPY_BARRIER_ACCESS;
+}
+
+static inline void SetBufferBarrierScope(D3D12_RESOURCE_FLAGS resourceFlags, D3D12_BARRIER_ACCESS copyAccess, const AccessStage& state, D3D12_BARRIER_SYNC& sync, D3D12_BARRIER_ACCESS& access) {
+    sync = GetBarrierSyncFlags(state.stages, state.access);
+    if ((resourceFlags & D3D12_RESOURCE_FLAG_RAYTRACING_ACCELERATION_STRUCTURE) && NeedsBarrierAccess(state)) {
+        constexpr StageBits readStages = StageBits::RAY_TRACING_SHADERS | StageBits::COMPUTE_SHADER;
+        if (state.stages == StageBits::COPY)
+            access = D3D12_BARRIER_ACCESS_COPY_SOURCE;
+        else if (state.stages != StageBits::ALL && !(state.stages & ~readStages))
+            access = D3D12_BARRIER_ACCESS_RAYTRACING_ACCELERATION_STRUCTURE_READ;
+        else {
+            // Keep all execution dependencies without enabling non-RTAS writes
+            sync = D3D12_BARRIER_SYNC_ALL;
+            access = D3D12_BARRIER_ACCESS_RAYTRACING_ACCELERATION_STRUCTURE_READ | D3D12_BARRIER_ACCESS_RAYTRACING_ACCELERATION_STRUCTURE_WRITE | D3D12_BARRIER_ACCESS_COPY_SOURCE;
+        }
+    } else {
+        access = GetBarrierAccessFlags(state, (resourceFlags & D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS) != 0, copyAccess);
+        sync = FixClearBarrierSync(sync, access);
+    }
 }
 
 constexpr std::array<D3D12_BARRIER_LAYOUT, (size_t)Layout::MAX_NUM> g_BarrierLayouts = {
@@ -2679,30 +2736,34 @@ NRI_INLINE void CommandBufferD3D12::Barrier(const BarrierDesc& barrierDesc) {
         // Global
         Scratch<D3D12_GLOBAL_BARRIER> globalBarriers = NRI_ALLOCATE_SCRATCH(m_Device, D3D12_GLOBAL_BARRIER, barrierDesc.globalNum);
 
-        if (barrierDesc.globalNum) {
+        uint32_t globalBarrierNum = 0;
+        for (uint32_t i = 0; i < barrierDesc.globalNum; i++) {
+            const GlobalBarrierDesc& in = barrierDesc.globals[i];
+
+            // An execution-only global barrier without a destination scope has no work to block
+            if ((in.before.access | in.after.access) == AccessBits::NONE && in.after.stages == StageBits::NONE)
+                continue;
+
+            D3D12_GLOBAL_BARRIER& out = globalBarriers[globalBarrierNum++];
+            out = {};
+            out.SyncBefore = GetGlobalBarrierSyncFlags(in.before.stages, in.before.access);
+            out.SyncAfter = GetGlobalBarrierSyncFlags(in.after.stages, in.after.access);
+            out.AccessBefore = GetBarrierAccessFlags(in.before, true);
+            out.AccessAfter = GetBarrierAccessFlags(in.after, true);
+
+            // Global "COMMON" access before a barrier requires "COMMON" after it
+            if (out.AccessBefore == D3D12_BARRIER_ACCESS_COMMON)
+                out.AccessAfter = D3D12_BARRIER_ACCESS_COMMON;
+
+            out.SyncBefore = FixClearBarrierSync(out.SyncBefore, out.AccessBefore);
+            out.SyncAfter = FixClearBarrierSync(out.SyncAfter, out.AccessAfter);
+        }
+
+        if (globalBarrierNum) {
             D3D12_BARRIER_GROUP* barrierGroup = &barrierGroups[barriersGroupsNum++];
             barrierGroup->Type = D3D12_BARRIER_TYPE_GLOBAL;
-            barrierGroup->NumBarriers = barrierDesc.globalNum;
+            barrierGroup->NumBarriers = globalBarrierNum;
             barrierGroup->pGlobalBarriers = globalBarriers;
-
-            for (uint32_t i = 0; i < barrierDesc.globalNum; i++) {
-                const GlobalBarrierDesc& in = barrierDesc.globals[i];
-
-                D3D12_GLOBAL_BARRIER& out = globalBarriers[i];
-                out = {};
-                out.SyncBefore = GetGlobalBarrierSyncFlags(in.before.stages, in.before.access);
-                out.SyncAfter = GetGlobalBarrierSyncFlags(in.after.stages, in.after.access);
-                out.AccessBefore = GetBarrierAccessFlags(in.before);
-                out.AccessAfter = GetBarrierAccessFlags(in.after);
-
-                // The debug layer requires "COMMON" access after "COMMON" access in global barriers ([1331], then "Close" fails)
-                if (out.AccessBefore == D3D12_BARRIER_ACCESS_COMMON && out.SyncAfter != D3D12_BARRIER_SYNC_NONE) {
-                    out.AccessAfter = D3D12_BARRIER_ACCESS_COMMON;
-
-                    if (out.SyncAfter & D3D12_BARRIER_SYNC_CLEAR_UNORDERED_ACCESS_VIEW)
-                        out.SyncAfter = D3D12_BARRIER_SYNC_ALL;
-                }
-            }
         }
 
         // Buffer
@@ -2734,12 +2795,22 @@ NRI_INLINE void CommandBufferD3D12::Barrier(const BarrierDesc& barrierDesc) {
                 if (HasVideoBufferUsage(buffer.GetDesc().usage))
                     continue;
 
+                D3D12_RESOURCE_FLAGS resourceFlags = D3D12_RESOURCE_FLAG_NONE;
+                D3D12_BARRIER_ACCESS copyAccess = COPY_BARRIER_ACCESS;
+                if (NeedsBarrierAccess(in.before) || NeedsBarrierAccess(in.after)) {
+                    ID3D12Resource* resource = buffer;
+                    resourceFlags = resource->GetDesc().Flags;
+
+                    if (!(resourceFlags & D3D12_RESOURCE_FLAG_RAYTRACING_ACCELERATION_STRUCTURE) &&
+                        ((NeedsBarrierAccess(in.before) && (in.before.stages & StageBits::COPY)) ||
+                         (NeedsBarrierAccess(in.after) && (in.after.stages & StageBits::COPY))))
+                        copyAccess = GetBufferCopyBarrierAccess(*resource);
+                }
+
                 D3D12_BUFFER_BARRIER& out = bufferBarriers[bufferBarrierIndex++];
                 out = {};
-                out.SyncBefore = GetBarrierSyncFlags(in.before.stages, in.before.access);
-                out.SyncAfter = GetBarrierSyncFlags(in.after.stages, in.after.access);
-                out.AccessBefore = GetBarrierAccessFlags(in.before);
-                out.AccessAfter = GetBarrierAccessFlags(in.after);
+                SetBufferBarrierScope(resourceFlags, copyAccess, in.before, out.SyncBefore, out.AccessBefore);
+                SetBufferBarrierScope(resourceFlags, copyAccess, in.after, out.SyncAfter, out.AccessAfter);
                 out.pResource = buffer;
                 out.Offset = 0;
                 out.Size = UINT64_MAX;
@@ -2830,10 +2901,10 @@ NRI_INLINE void CommandBufferD3D12::Barrier(const BarrierDesc& barrierDesc) {
                     PlaneBits planes = dst.Subresources.FirstPlane ? PlaneBits::STENCIL : PlaneBits::DEPTH;
                     AccessLayoutStage before = GetResolveAttachmentState(in.before, textureDesc.format, planes, shaderResource);
                     AccessLayoutStage after = GetResolveAttachmentState(in.after, textureDesc.format, planes, shaderResource);
-                    dst.SyncBefore = GetBarrierSyncFlags(before.stages, before.access);
-                    dst.SyncAfter = GetBarrierSyncFlags(after.stages, after.access);
                     dst.AccessBefore = GetTextureBarrierAccessFlags(before);
                     dst.AccessAfter = GetTextureBarrierAccessFlags(after);
+                    dst.SyncBefore = FixClearBarrierSync(GetBarrierSyncFlags(before.stages, before.access), dst.AccessBefore);
+                    dst.SyncAfter = FixClearBarrierSync(GetBarrierSyncFlags(after.stages, after.access), dst.AccessAfter);
                     dst.LayoutBefore = GetBarrierLayout(before.layout, before.access, isCopyList || IsCopyQueue(in.srcQueue));
                     dst.LayoutAfter = GetBarrierLayout(after.layout, after.access, isCopyList || IsCopyQueue(in.dstQueue));
                 }
