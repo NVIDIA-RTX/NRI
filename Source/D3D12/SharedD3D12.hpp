@@ -438,13 +438,19 @@ bool nri::GetTextureDesc(const TextureD3D12Desc& textureD3D12Desc, TextureDesc& 
     return true;
 }
 
-bool nri::GetBufferDesc(const D3D12_RESOURCE_DESC& desc, uint32_t structureStride, BufferDesc& bufferDesc) {
+bool nri::GetBufferDesc(const BufferD3D12Desc& bufferD3D12Desc, BufferDesc& bufferDesc) {
+    bufferDesc = {};
+
+    ID3D12Resource* resource = bufferD3D12Desc.d3d12Resource;
+    if (!resource)
+        return false;
+
+    D3D12_RESOURCE_DESC desc = resource->GetDesc();
     if (desc.Dimension != D3D12_RESOURCE_DIMENSION_BUFFER)
         return false;
 
-    bufferDesc = {};
     bufferDesc.size = desc.Width;
-    bufferDesc.structureStride = structureStride;
+    bufferDesc.structureStride = bufferD3D12Desc.structureStride;
 
     // There are almost no restrictions on usages in D3D12
     bufferDesc.usage = BufferUsageBits::VERTEX | BufferUsageBits::INDEX | BufferUsageBits::CONSTANT | BufferUsageBits::ARGUMENT | BufferUsageBits::ACCELERATION_STRUCTURE_BUILD_INPUT;

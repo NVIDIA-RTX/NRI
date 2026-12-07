@@ -32,12 +32,6 @@ struct BufferD3D12 final : public DebugNameBase {
         return m_MappedMemory != nullptr;
     }
 
-#if NRI_ENABLE_AGILITY_SDK_SUPPORT
-    inline D3D12_BARRIER_ACCESS GetBarrierAccess() const {
-        return m_BarrierAccess;
-    }
-#endif
-
     Result Create(const BufferDesc& bufferDesc);
     Result Create(const BufferD3D12Desc& bufferD3D12Desc);
     Result Allocate(MemoryLocation memoryLocation, float priority, bool committed);
@@ -67,10 +61,6 @@ private:
     ComPtr<D3D12MA::Allocation> m_VmaAllocation = nullptr;
     uint8_t* m_MappedMemory = nullptr;
     BufferDesc m_Desc = {};
-
-#if NRI_ENABLE_AGILITY_SDK_SUPPORT
-    D3D12_BARRIER_ACCESS m_BarrierAccess = D3D12_BARRIER_ACCESS_COMMON;
-#endif
 };
 
 inline D3D12_GPU_VIRTUAL_ADDRESS GetBufferAddress(const Buffer* buffer, uint64_t offset) {

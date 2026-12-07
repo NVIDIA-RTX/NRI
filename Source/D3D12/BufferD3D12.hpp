@@ -1,32 +1,5 @@
 // © 2021 NVIDIA Corporation
 
-#if NRI_ENABLE_AGILITY_SDK_SUPPORT
-static D3D12_BARRIER_ACCESS GetBufferBarrierAccess(D3D12_RESOURCE_FLAGS flags, const D3D12_HEAP_PROPERTIES& heapProps) {
-    if (flags & D3D12_RESOURCE_FLAG_RAYTRACING_ACCELERATION_STRUCTURE)
-        return D3D12_BARRIER_ACCESS_RAYTRACING_ACCELERATION_STRUCTURE_READ | D3D12_BARRIER_ACCESS_RAYTRACING_ACCELERATION_STRUCTURE_WRITE | D3D12_BARRIER_ACCESS_COPY_SOURCE;
-
-    const D3D12_BARRIER_ACCESS access = (flags & D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS) ? D3D12_BARRIER_ACCESS_UNORDERED_ACCESS : D3D12_BARRIER_ACCESS_COMMON;
-    switch (heapProps.Type) {
-        case D3D12_HEAP_TYPE_DEFAULT:
-            return access | COPY_BARRIER_ACCESS;
-        case D3D12_HEAP_TYPE_UPLOAD:
-        case D3D12_HEAP_TYPE_GPU_UPLOAD:
-            return access | D3D12_BARRIER_ACCESS_COPY_SOURCE;
-        case D3D12_HEAP_TYPE_READBACK:
-            return access | D3D12_BARRIER_ACCESS_COPY_DEST;
-        case D3D12_HEAP_TYPE_CUSTOM:
-            // CPU-visible custom heaps can have the same properties for upload and readback
-            if (heapProps.CPUPageProperty == D3D12_CPU_PAGE_PROPERTY_NOT_AVAILABLE)
-                return access | COPY_BARRIER_ACCESS;
-            break;
-        default:
-            break;
-    }
-
-    return access;
-}
-#endif
-
 Result BufferD3D12::Create(const BufferDesc& bufferDesc) {
     m_Desc = bufferDesc;
 
@@ -34,27 +7,12 @@ Result BufferD3D12::Create(const BufferDesc& bufferDesc) {
 }
 
 Result BufferD3D12::Create(const BufferD3D12Desc& bufferD3D12Desc) {
-    ID3D12Resource* resource = bufferD3D12Desc.d3d12Resource;
-    if (!resource)
+    if (bufferD3D12Desc.desc)
+        m_Desc = *bufferD3D12Desc.desc;
+    else if (!GetBufferDesc(bufferD3D12Desc, m_Desc))
         return Result::INVALID_ARGUMENT;
 
-    if (bufferD3D12Desc.desc) {
-        m_Desc = *bufferD3D12Desc.desc;
-#if NRI_ENABLE_AGILITY_SDK_SUPPORT
-        if (m_Device.GetDesc().features.enhancedBarriers)
-            m_BarrierAccess = GetBufferBarrierAccess(resource->GetDesc().Flags, {});
-#endif
-    } else {
-        const D3D12_RESOURCE_DESC desc = resource->GetDesc();
-        if (!GetBufferDesc(desc, bufferD3D12Desc.structureStride, m_Desc))
-            return Result::INVALID_ARGUMENT;
-
-#if NRI_ENABLE_AGILITY_SDK_SUPPORT
-        m_BarrierAccess = GetBufferBarrierAccess(desc.Flags, {});
-#endif
-    }
-
-    m_Buffer = (ID3D12ResourceBest*)resource;
+    m_Buffer = (ID3D12ResourceBest*)bufferD3D12Desc.d3d12Resource;
 
     return Result::SUCCESS;
 }
@@ -108,11 +66,6 @@ Result BufferD3D12::Allocate(MemoryLocation memoryLocation, float priority, bool
 
     D3D12_HEAP_PROPERTIES heapProps = {};
     heapProps.Type = allocationDesc.HeapType;
-
-#if NRI_ENABLE_AGILITY_SDK_SUPPORT
-    m_BarrierAccess = GetBufferBarrierAccess(desc1.Flags, heapProps);
-#endif
-
 
     return SetPriorityAndPersistentlyMap(priority, committed, heapProps);
 }
@@ -178,10 +131,6 @@ Result BufferD3D12::BindMemory(const MemoryD3D12& memory, uint64_t offset) {
             NRI_RETURN_ON_BAD_HRESULT(&m_Device, hr, "ID3D12Device8::CreatePlacedResource1");
         }
     }
-
-#if NRI_ENABLE_AGILITY_SDK_SUPPORT
-    m_BarrierAccess = GetBufferBarrierAccess(desc1.Flags, heapDesc.Properties);
-#endif
 
     return SetPriorityAndPersistentlyMap(memory.GetPriority(), isCommitted, heapDesc.Properties);
 }
