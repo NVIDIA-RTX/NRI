@@ -111,6 +111,10 @@ NriStruct(DeviceCreationDesc) {
 // Adapter properties can differ depending on the probed backends
 NRI_API Nri(Result) NRI_CALL nriEnumerateAdapters(NriPtr(AdapterDesc) adapterDescs, NonNriRef(uint32_t) adapterDescNum, Nri(GraphicsAPI) desiredGraphicsAPIs NriDefault(GraphicsAPI::ALL));
 
+// Applies "d3d12AgilitySdkPath" to the process ahead of any D3D12 use, including the D3D12 probes of "nriEnumerateAdapters",
+// which otherwise load the system runtime first. Same rules as "d3d12AgilitySdkPath", which can then stay NULL
+NRI_API Nri(Result) NRI_CALL nriSetD3D12AgilitySdkPath(const char* d3d12AgilitySdkPath);
+
 NRI_API Nri(Result) NRI_CALL nriCreateDevice(const NriRef(DeviceCreationDesc) deviceCreationDesc, NriOut NriRef(Device*) device);
 NRI_API void NRI_CALL nriDestroyDevice(NriPtr(Device) device);
 

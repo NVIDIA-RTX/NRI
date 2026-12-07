@@ -1396,6 +1396,18 @@ NRI_API Result NRI_CALL nriEnumerateAdapters(AdapterDesc* outAdapterDescs, uint3
     return outAdapterDescNum == 0 ? Result::UNSUPPORTED : Result::SUCCESS;
 }
 
+NRI_API Result NRI_CALL nriSetD3D12AgilitySdkPath(const char* d3d12AgilitySdkPath) {
+    // NULL keeps the current SDK selection, as for "d3d12AgilitySdkPath"
+    if (!d3d12AgilitySdkPath)
+        return Result::SUCCESS;
+
+#if NRI_ENABLE_D3D12_SUPPORT
+    return ApplyAgilitySdkD3D12(d3d12AgilitySdkPath);
+#else
+    return Result::UNSUPPORTED;
+#endif
+}
+
 NRI_API void NRI_CALL nriReportLiveObjects() {
 #if (NRI_ENABLE_D3D11_SUPPORT || NRI_ENABLE_D3D12_SUPPORT)
     ComPtr<IDXGIDebug1> pDebug;
