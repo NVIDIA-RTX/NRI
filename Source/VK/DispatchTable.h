@@ -20,6 +20,7 @@ struct DispatchTable {
     VK_FUNC(GetDeviceGroupPeerMemoryFeatures);
     VK_FUNC(GetPhysicalDeviceFormatProperties2);
     VK_FUNC(GetPhysicalDeviceImageFormatProperties2);
+    VK_FUNC(GetPhysicalDeviceSparseImageFormatProperties2);
     VK_FUNC(GetPhysicalDeviceExternalBufferProperties);
     VK_FUNC(GetPhysicalDeviceExternalSemaphoreProperties);
     VK_FUNC(CreateDevice); // may return "VK_ERROR_DEVICE_LOST"
@@ -108,6 +109,7 @@ struct DispatchTable {
     VK_FUNC(InvalidateMappedMemoryRanges);                // + | +
     VK_FUNC(QueueSubmit);                                 // - | + may return "VK_ERROR_DEVICE_LOST"
     VK_FUNC(QueueWaitIdle);                               // - | + may return "VK_ERROR_DEVICE_LOST"
+    VK_FUNC(QueueBindSparse);                             // - | + may return "VK_ERROR_DEVICE_LOST"
     VK_FUNC(ResetCommandPool);                            // - | +
     VK_FUNC(ResetDescriptorPool);                         // - | +
     VK_FUNC(AllocateCommandBuffers);                      // - | +
@@ -154,6 +156,7 @@ struct DispatchTable {
     VK_FUNC(BindImageMemory2);                            // + | +
     VK_FUNC(GetBufferMemoryRequirements2);                // + | +
     VK_FUNC(GetImageMemoryRequirements2);                 // + | +
+    VK_FUNC(GetImageSparseMemoryRequirements2);           // + | +
                                                           // v1.2
     VK_FUNC(CreateRenderPass2);                           // + | +
     VK_FUNC(GetSemaphoreCounterValue);                    // + | + TODO: may return "VK_ERROR_DEVICE_LOST"

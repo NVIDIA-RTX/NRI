@@ -214,6 +214,7 @@ struct DeviceNONE final : public DeviceBase {
     Result FillFunctionTable(HelperInterface& table) const override;
     Result FillFunctionTable(LowLatencyInterface& table) const override;
     Result FillFunctionTable(MeshShaderInterface& table) const override;
+    Result FillFunctionTable(TilingInterface& table) const override;
     Result FillFunctionTable(RayTracingInterface& table) const override;
     Result FillFunctionTable(VideoInterface& table) const override;
     Result FillFunctionTable(StreamerInterface& table) const override;
@@ -970,6 +971,29 @@ static void NRI_CALL CmdDrawMeshTasksIndirect(CommandBuffer&, const Buffer&, uin
 Result DeviceNONE::FillFunctionTable(MeshShaderInterface& table) const {
     table.CmdDrawMeshTasks = ::CmdDrawMeshTasks;
     table.CmdDrawMeshTasksIndirect = ::CmdDrawMeshTasksIndirect;
+
+    return Result::SUCCESS;
+}
+
+#pragma endregion
+
+//============================================================================================================================================================================================
+#pragma region[  Tiling  ]
+
+static void NRI_CALL GetTextureTiling(const Texture&, TextureTilingDesc& textureTilingDesc) {
+    textureTilingDesc = {};
+    textureTilingDesc.tileWidth = 1;
+    textureTilingDesc.tileHeight = 1;
+    textureTilingDesc.tileDepth = 1;
+}
+
+static Result NRI_CALL QueueBindTiles(Queue&, const BindTilesDesc&) {
+    return Result::SUCCESS;
+}
+
+Result DeviceNONE::FillFunctionTable(TilingInterface& table) const {
+    table.GetTextureTiling = ::GetTextureTiling;
+    table.QueueBindTiles = ::QueueBindTiles;
 
     return Result::SUCCESS;
 }

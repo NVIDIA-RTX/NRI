@@ -68,11 +68,13 @@ NriStruct(BufferD3D12Desc) {
     ID3D12Resource* d3d12Resource;
     NriOptional const NriPtr(BufferDesc) desc;  // not all information can be retrieved from the resource if not provided
     NriOptional uint32_t structureStride;       // must be provided if used as a structured or raw buffer
+    NriOptional bool reserved;                  // created by "CreateReservedResource*", makes it "TILED"
 };
 
 NriStruct(TextureD3D12Desc) {
     ID3D12Resource* d3d12Resource;
     NriOptional DXGIFormat format;              // must be provided "as a compatible typed format" if the resource is typeless
+    NriOptional bool reserved;                  // created by "CreateReservedResource*", makes it "TILED"
 };
 
 NriStruct(MemoryD3D12Desc) {

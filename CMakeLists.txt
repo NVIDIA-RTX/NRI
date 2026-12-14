@@ -1244,6 +1244,7 @@ set(NRI_EXTENSIONS
     "Include/Extensions/NRIRayTracing.h"
     "Include/Extensions/NRIStreamer.h"
     "Include/Extensions/NRISwapChain.h"
+    "Include/Extensions/NRITiling.h"
     "Include/Extensions/NRIUpscaler.h"
     "Include/Extensions/NRIVideo.h"
     "Include/Extensions/NRIWrapperD3D11.h"

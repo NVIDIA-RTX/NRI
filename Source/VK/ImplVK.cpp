@@ -925,6 +925,29 @@ Result DeviceVK::FillFunctionTable(MeshShaderInterface& table) const {
 #pragma endregion
 
 //============================================================================================================================================================================================
+#pragma region[  Tiling  ]
+
+static void NRI_CALL GetTextureTiling(const Texture& texture, TextureTilingDesc& textureTilingDesc) {
+    ((TextureVK&)texture).GetTiling(textureTilingDesc);
+}
+
+static Result NRI_CALL QueueBindTiles(Queue& queue, const BindTilesDesc& bindTilesDesc) {
+    return ((QueueVK&)queue).BindTiles(bindTilesDesc);
+}
+
+Result DeviceVK::FillFunctionTable(TilingInterface& table) const {
+    if (!m_Desc.tiers.tiledResources)
+        return Result::UNSUPPORTED;
+
+    table.GetTextureTiling = ::GetTextureTiling;
+    table.QueueBindTiles = ::QueueBindTiles;
+
+    return Result::SUCCESS;
+}
+
+#pragma endregion
+
+//============================================================================================================================================================================================
 #pragma region[  RayTracing  ]
 
 static Result NRI_CALL CreateRayTracingPipeline(Device& device, const RayTracingPipelineDesc& pipelineDesc, Pipeline*& pipeline) {

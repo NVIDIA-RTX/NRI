@@ -777,6 +777,10 @@ NRI_API Result NRI_CALL nriGetInterface(const Device& device, const char* interf
         realInterfaceSize = sizeof(RayTracingInterface);
         if (realInterfaceSize == interfaceSize)
             result = deviceBase.FillFunctionTable(*(RayTracingInterface*)interfacePtr);
+    } else if (hash == Hash(NRI_STRINGIFY(TilingInterface))) {
+        realInterfaceSize = sizeof(TilingInterface);
+        if (realInterfaceSize == interfaceSize)
+            result = deviceBase.FillFunctionTable(*(TilingInterface*)interfacePtr);
     } else if (hash == Hash(NRI_STRINGIFY(VideoInterface))) {
         realInterfaceSize = sizeof(VideoInterface);
         if (realInterfaceSize == interfaceSize)

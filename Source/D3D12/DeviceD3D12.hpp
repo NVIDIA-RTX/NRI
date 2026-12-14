@@ -1189,6 +1189,9 @@ void DeviceD3D12::FillDesc(bool disableD3D12EnhancedBarrier) {
     m_Desc.tiers.rayTracing = (uint8_t)std::max(options5.RaytracingTier - D3D12_RAYTRACING_TIER_1_0 + 1, 0);
     m_Desc.tiers.shadingRate = (uint8_t)options6.VariableShadingRateTier;
     m_Desc.tiers.memory = options.ResourceHeapTier == D3D12_RESOURCE_HEAP_TIER_2 ? 1 : 0;
+    m_Desc.tiers.tiledResources = (uint8_t)options.TiledResourcesTier;
+    m_Desc.features.bindTilesOnCompute = m_Desc.tiers.tiledResources != 0;
+    m_Desc.features.bindTilesOnCopy = m_Desc.tiers.tiledResources != 0;
 
     if (m_Desc.tiers.rayTracing && m_Desc.shaderModel >= NriShaderModel(6, 9)) {
         m_Desc.tiers.shaderExecutionReordering = 1;
@@ -1522,7 +1525,7 @@ void DeviceD3D12::GetResourceDesc(const BufferDesc& bufferDesc, D3D12_RESOURCE_D
     desc.Flags = GetBufferFlags(bufferDesc.usage);
 
 #if NRI_ENABLE_AGILITY_SDK_SUPPORT
-    if (m_TightAlignmentTier != 0) {
+    if (m_TightAlignmentTier != 0 && !(bufferDesc.usage & BufferUsageBits::TILED)) {
         desc.Flags |= D3D12_RESOURCE_FLAG_USE_TIGHT_ALIGNMENT;
 
         // Tight buffer alignment may be smaller than AS and micromap address requirements
@@ -1553,6 +1556,13 @@ void DeviceD3D12::GetResourceDesc(const TextureDesc& textureDesc, D3D12_RESOURCE
     if (textureDesc.sharingMode == SharingMode::SIMULTANEOUS)
         desc.Flags |= D3D12_RESOURCE_FLAG_ALLOW_SIMULTANEOUS_ACCESS;
 
+    // https://learn.microsoft.com/en-us/windows/win32/api/d3d12/ne-d3d12-d3d12_texture_layout
+    if (textureDesc.usage & TextureUsageBits::TILED) {
+        desc.Layout = D3D12_TEXTURE_LAYOUT_64KB_UNDEFINED_SWIZZLE;
+
+        return;
+    }
+
     // https://github.com/microsoft/DirectX-Specs/blob/master/d3d/D3D12TightPlacedResourceAlignment.md
 #if NRI_ENABLE_AGILITY_SDK_SUPPORT
     if (m_TightAlignmentTier > 1)
@@ -1576,7 +1586,7 @@ void DeviceD3D12::GetMemoryDesc(MemoryLocation memoryLocation, const D3D12_RESOU
             heapFlags = D3D12_HEAP_FLAG_ALLOW_ONLY_BUFFERS;
         else if (isRTorDS) {
             heapFlags = D3D12_HEAP_FLAG_ALLOW_ONLY_RT_DS_TEXTURES;
-            mustBeDedicated = true;
+            mustBeDedicated = resourceDesc.Layout != D3D12_TEXTURE_LAYOUT_64KB_UNDEFINED_SWIZZLE; // tiles of tiled textures share memory
         } else
             heapFlags = D3D12_HEAP_FLAG_ALLOW_ONLY_NON_RT_DS_TEXTURES;
     }
@@ -2370,6 +2380,15 @@ NRI_INLINE FormatSupportBits DeviceD3D12::GetFormatSupport(Format format) const 
 
         if (supportBits & FormatSupportBits::STORAGE_BUFFER)
             UPDATE_SUPPORT2_BITS(anyAtomics, FormatSupportBits::STORAGE_BUFFER_ATOMICS);
+
+        // Tiled textures have a color format
+        const bool isTiled = m_Desc.tiers.tiledResources && !formatProps.isDepth && !formatProps.isStencil && (formatSupport.Support2 & D3D12_FORMAT_SUPPORT2_TILED);
+
+        if (isTiled && (formatSupport.Support1 & D3D12_FORMAT_SUPPORT1_TEXTURE2D))
+            supportBits |= FormatSupportBits::TILED;
+
+        if (isTiled && m_Desc.tiers.tiledResources >= 3 && (formatSupport.Support1 & D3D12_FORMAT_SUPPORT1_TEXTURE3D))
+            supportBits |= FormatSupportBits::TILED_3D;
 
         D3D12_FEATURE_DATA_MULTISAMPLE_QUALITY_LEVELS qualityLevels = {dxgiFormat};
         for (uint32_t i = 0; i < 3; i++) {

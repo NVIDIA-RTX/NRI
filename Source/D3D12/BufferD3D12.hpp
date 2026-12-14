@@ -3,6 +3,23 @@
 Result BufferD3D12::Create(const BufferDesc& bufferDesc) {
     m_Desc = bufferDesc;
 
+    if (m_Desc.usage & BufferUsageBits::TILED) {
+        D3D12_RESOURCE_DESC1 desc1 = {};
+        m_Device.GetResourceDesc(m_Desc, desc1);
+
+#if NRI_ENABLE_AGILITY_SDK_SUPPORT
+        if (m_Device.GetVersion() >= 10 && m_Device.GetDesc().features.enhancedBarriers) {
+            HRESULT hr = m_Device->CreateReservedResource2((D3D12_RESOURCE_DESC*)&desc1, D3D12_BARRIER_LAYOUT_UNDEFINED, nullptr, nullptr, NO_CASTABLE_FORMATS, IID_PPV_ARGS(&m_Buffer));
+            NRI_RETURN_ON_BAD_HRESULT(&m_Device, hr, "ID3D12Device10::CreateReservedResource2");
+
+            return Result::SUCCESS;
+        }
+#endif
+
+        HRESULT hr = m_Device->CreateReservedResource1((D3D12_RESOURCE_DESC*)&desc1, D3D12_RESOURCE_STATE_COMMON, nullptr, nullptr, IID_PPV_ARGS(&m_Buffer));
+        NRI_RETURN_ON_BAD_HRESULT(&m_Device, hr, "ID3D12Device4::CreateReservedResource1");
+    }
+
     return Result::SUCCESS;
 }
 
@@ -13,6 +30,9 @@ Result BufferD3D12::Create(const BufferD3D12Desc& bufferD3D12Desc) {
         return Result::INVALID_ARGUMENT;
 
     m_Buffer = (ID3D12ResourceBest*)bufferD3D12Desc.d3d12Resource;
+
+    if (bufferD3D12Desc.reserved)
+        m_Desc.usage |= BufferUsageBits::TILED;
 
     return Result::SUCCESS;
 }

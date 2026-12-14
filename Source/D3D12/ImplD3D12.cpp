@@ -927,6 +927,29 @@ Result DeviceD3D12::FillFunctionTable(MeshShaderInterface& table) const {
 #pragma endregion
 
 //============================================================================================================================================================================================
+#pragma region[  Tiling  ]
+
+static void NRI_CALL GetTextureTiling(const Texture& texture, TextureTilingDesc& textureTilingDesc) {
+    textureTilingDesc = ((TextureD3D12&)texture).GetTilingDesc();
+}
+
+static Result NRI_CALL QueueBindTiles(Queue& queue, const BindTilesDesc& bindTilesDesc) {
+    return ((QueueD3D12&)queue).BindTiles(bindTilesDesc);
+}
+
+Result DeviceD3D12::FillFunctionTable(TilingInterface& table) const {
+    if (!m_Desc.tiers.tiledResources)
+        return Result::UNSUPPORTED;
+
+    table.GetTextureTiling = ::GetTextureTiling;
+    table.QueueBindTiles = ::QueueBindTiles;
+
+    return Result::SUCCESS;
+}
+
+#pragma endregion
+
+//============================================================================================================================================================================================
 #pragma region[  RayTracing  ]
 
 static Result NRI_CALL CreateRayTracingPipeline(Device& device, const RayTracingPipelineDesc& rayTracingPipelineDesc, Pipeline*& pipeline) {

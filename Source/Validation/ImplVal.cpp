@@ -1326,10 +1326,12 @@ static uint32_t NRI_CALL CalculateAllocationNumber(const Device& device, const R
 
     for (uint32_t i = 0; i < resourceGroupDesc.bufferNum; i++) {
         NRI_RETURN_ON_FAILURE(&deviceVal, resourceGroupDesc.buffers[i] != nullptr, 0, "'buffers[%u]' is NULL", i);
+        NRI_RETURN_ON_FAILURE(&deviceVal, !(((BufferVal*)resourceGroupDesc.buffers[i])->GetDesc().usage & BufferUsageBits::TILED), 0, "'buffers[%u]' is tiled (see 'QueueBindTiles')", i);
     }
 
     for (uint32_t i = 0; i < resourceGroupDesc.textureNum; i++) {
         NRI_RETURN_ON_FAILURE(&deviceVal, resourceGroupDesc.textures[i] != nullptr, 0, "'textures[%u]' is NULL", i);
+        NRI_RETURN_ON_FAILURE(&deviceVal, !(((TextureVal*)resourceGroupDesc.textures[i])->GetDesc().usage & TextureUsageBits::TILED), 0, "'textures[%u]' is tiled (see 'QueueBindTiles')", i);
     }
 
     HelperDeviceMemoryAllocator allocator(deviceVal.GetCoreInterface(), (Device&)device);
@@ -1347,10 +1349,12 @@ static Result NRI_CALL AllocateAndBindMemory(Device& device, const ResourceGroup
 
     for (uint32_t i = 0; i < resourceGroupDesc.bufferNum; i++) {
         NRI_RETURN_ON_FAILURE(&deviceVal, resourceGroupDesc.buffers[i] != nullptr, Result::INVALID_ARGUMENT, "'buffers[%u]' is NULL", i);
+        NRI_RETURN_ON_FAILURE(&deviceVal, !(((BufferVal*)resourceGroupDesc.buffers[i])->GetDesc().usage & BufferUsageBits::TILED), Result::INVALID_ARGUMENT, "'buffers[%u]' is tiled (see 'QueueBindTiles')", i);
     }
 
     for (uint32_t i = 0; i < resourceGroupDesc.textureNum; i++) {
         NRI_RETURN_ON_FAILURE(&deviceVal, resourceGroupDesc.textures[i] != nullptr, Result::INVALID_ARGUMENT, "'textures[%u]' is NULL", i);
+        NRI_RETURN_ON_FAILURE(&deviceVal, !(((TextureVal*)resourceGroupDesc.textures[i])->GetDesc().usage & TextureUsageBits::TILED), Result::INVALID_ARGUMENT, "'textures[%u]' is tiled (see 'QueueBindTiles')", i);
     }
 
     HelperDeviceMemoryAllocator allocator(deviceVal.GetCoreInterface(), device);
@@ -1537,6 +1541,34 @@ Result DeviceVal::FillFunctionTable(MeshShaderInterface& table) const {
 
     table.CmdDrawMeshTasks = ::CmdDrawMeshTasks;
     table.CmdDrawMeshTasksIndirect = ::CmdDrawMeshTasksIndirect;
+
+    return Result::SUCCESS;
+}
+
+#pragma endregion
+
+//============================================================================================================================================================================================
+#pragma region[  Tiling  ]
+
+static void NRI_CALL GetTextureTiling(const Texture& texture, TextureTilingDesc& textureTilingDesc) {
+    const TextureVal& textureVal = (TextureVal&)texture;
+
+    textureTilingDesc = {};
+    NRI_RETURN_ON_FAILURE(&textureVal.GetDevice(), textureVal.GetDesc().usage & TextureUsageBits::TILED, ReturnVoid(), "'texture' is not 'TILED'");
+
+    textureVal.GetTilingInterfaceImpl().GetTextureTiling(*textureVal.GetImpl(), textureTilingDesc);
+}
+
+static Result NRI_CALL QueueBindTiles(Queue& queue, const BindTilesDesc& bindTilesDesc) {
+    return ((QueueVal&)queue).BindTiles(bindTilesDesc);
+}
+
+Result DeviceVal::FillFunctionTable(TilingInterface& table) const {
+    if (!m_IsExtSupported.tiling)
+        return Result::UNSUPPORTED;
+
+    table.GetTextureTiling = ::GetTextureTiling;
+    table.QueueBindTiles = ::QueueBindTiles;
 
     return Result::SUCCESS;
 }

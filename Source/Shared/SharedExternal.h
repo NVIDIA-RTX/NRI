@@ -44,6 +44,7 @@ typedef uint32_t DXGI_FORMAT;
 #include "Extensions/NRIRayTracing.h"
 #include "Extensions/NRIStreamer.h"
 #include "Extensions/NRISwapChain.h"
+#include "Extensions/NRITiling.h"
 #include "Extensions/NRIUpscaler.h"
 #include "Extensions/NRIVideo.h"
 #include "Extensions/NRIWrapperD3D11.h"
