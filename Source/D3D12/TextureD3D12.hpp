@@ -25,8 +25,8 @@ Result TextureD3D12::Create(const TextureDesc& textureDesc) {
     } else
 #endif
     {
-        HRESULT hr = m_Device->CreateReservedResource1((D3D12_RESOURCE_DESC*)&desc1, D3D12_RESOURCE_STATE_COMMON, isRenderableSurface ? &clearValue : nullptr, nullptr, IID_PPV_ARGS(&m_Texture));
-        NRI_RETURN_ON_BAD_HRESULT(&m_Device, hr, "ID3D12Device4::CreateReservedResource1");
+        HRESULT hr = m_Device->CreateReservedResource((D3D12_RESOURCE_DESC*)&desc1, D3D12_RESOURCE_STATE_COMMON, isRenderableSurface ? &clearValue : nullptr, IID_PPV_ARGS(&m_Texture));
+        NRI_RETURN_ON_BAD_HRESULT(&m_Device, hr, "ID3D12Device::CreateReservedResource");
     }
 
     InitializeTiling();

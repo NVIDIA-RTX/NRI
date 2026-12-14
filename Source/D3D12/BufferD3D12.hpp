@@ -16,8 +16,8 @@ Result BufferD3D12::Create(const BufferDesc& bufferDesc) {
         }
 #endif
 
-        HRESULT hr = m_Device->CreateReservedResource1((D3D12_RESOURCE_DESC*)&desc1, D3D12_RESOURCE_STATE_COMMON, nullptr, nullptr, IID_PPV_ARGS(&m_Buffer));
-        NRI_RETURN_ON_BAD_HRESULT(&m_Device, hr, "ID3D12Device4::CreateReservedResource1");
+        HRESULT hr = m_Device->CreateReservedResource((D3D12_RESOURCE_DESC*)&desc1, D3D12_RESOURCE_STATE_COMMON, nullptr, IID_PPV_ARGS(&m_Buffer));
+        NRI_RETURN_ON_BAD_HRESULT(&m_Device, hr, "ID3D12Device::CreateReservedResource");
     }
 
     return Result::SUCCESS;
