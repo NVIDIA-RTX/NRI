@@ -1,17 +1,16 @@
 // © 2021 NVIDIA Corporation
 
-static inline void UpdateTileMappings(ID3D12CommandQueue* queue, ID3D12Resource* resource, const D3D12_TILED_RESOURCE_COORDINATE& coordinate, const D3D12_TILE_REGION_SIZE& regionSize, const MemoryD3D12* memory, uint64_t memoryOffset, bool singleMemoryTile) {
-    D3D12_TILE_RANGE_FLAGS rangeFlags = D3D12_TILE_RANGE_FLAG_NULL;
+static inline void SetTileRange(const MemoryD3D12* memory, uint64_t memoryOffset, bool singleMemoryTile, UINT tileNum, D3D12_TILE_RANGE_FLAGS& rangeFlags, UINT& heapRangeStartOffset, UINT& rangeTileCount) {
+    NRI_CHECK(!memory || ((ID3D12Heap*)*memory && ((memory->GetOffset() + memoryOffset) % TILE_SIZE) == 0), "Tiles need memory with a heap and a tile-aligned offset");
 
-    if (memory)
+    rangeFlags = D3D12_TILE_RANGE_FLAG_NULL;
+    heapRangeStartOffset = 0;
+    rangeTileCount = tileNum;
+
+    if (memory) {
         rangeFlags = singleMemoryTile ? D3D12_TILE_RANGE_FLAG_REUSE_SINGLE_TILE : D3D12_TILE_RANGE_FLAG_NONE;
-
-    UINT heapRangeStartOffset = memory ? (UINT)((memory->GetOffset() + memoryOffset) / TILE_SIZE) : 0;
-    UINT rangeTileCount = regionSize.NumTiles;
-    ID3D12Heap* heap = memory ? (ID3D12Heap*)*memory : nullptr;
-    NRI_CHECK(!memory || (heap && ((memory->GetOffset() + memoryOffset) % TILE_SIZE) == 0), "Tiles need memory with a heap and a tile-aligned offset");
-
-    queue->UpdateTileMappings(resource, 1, &coordinate, &regionSize, heap, 1, &rangeFlags, &heapRangeStartOffset, &rangeTileCount, D3D12_TILE_MAPPING_FLAG_NONE);
+        heapRangeStartOffset = (UINT)((memory->GetOffset() + memoryOffset) / TILE_SIZE);
+    }
 }
 
 Result QueueD3D12::Create(QueueType queueType, float priority) {
@@ -102,19 +101,42 @@ NRI_INLINE Result QueueD3D12::BindTiles(const BindTilesDesc& bindTilesDesc) {
         fence->QueueWait(*this, fenceSubmitDesc.value);
     }
 
+    // One "UpdateTileMappings" per run of consecutive bindings of the same resource to the same memory (each call is costly)
+    const uint32_t bindingNum = std::max(bindTilesDesc.bufferNum, bindTilesDesc.textureNum);
+    Scratch<D3D12_TILED_RESOURCE_COORDINATE> coordinates = NRI_ALLOCATE_SCRATCH(m_Device, D3D12_TILED_RESOURCE_COORDINATE, bindingNum);
+    Scratch<D3D12_TILE_REGION_SIZE> regionSizes = NRI_ALLOCATE_SCRATCH(m_Device, D3D12_TILE_REGION_SIZE, bindingNum);
+    Scratch<D3D12_TILE_RANGE_FLAGS> rangeFlags = NRI_ALLOCATE_SCRATCH(m_Device, D3D12_TILE_RANGE_FLAGS, bindingNum);
+    Scratch<UINT> heapRangeStartOffsets = NRI_ALLOCATE_SCRATCH(m_Device, UINT, bindingNum);
+    Scratch<UINT> rangeTileCounts = NRI_ALLOCATE_SCRATCH(m_Device, UINT, bindingNum);
+
+    uint32_t runNum = 0;
+
     for (uint32_t i = 0; i < bindTilesDesc.bufferNum; i++) {
         const BufferTileBindingDesc& bufferTileBindingDesc = bindTilesDesc.buffers[i];
         const BufferD3D12& buffer = *(BufferD3D12*)bufferTileBindingDesc.buffer;
 
-        D3D12_TILED_RESOURCE_COORDINATE coordinate = {};
+        D3D12_TILED_RESOURCE_COORDINATE& coordinate = coordinates[runNum];
+        coordinate = {};
         coordinate.X = (UINT)(bufferTileBindingDesc.offset / TILE_SIZE);
 
         const uint64_t size = bufferTileBindingDesc.size == WHOLE_SIZE ? buffer.GetDesc().size - bufferTileBindingDesc.offset : bufferTileBindingDesc.size;
 
-        D3D12_TILE_REGION_SIZE regionSize = {};
+        D3D12_TILE_REGION_SIZE& regionSize = regionSizes[runNum];
+        regionSize = {};
         regionSize.NumTiles = (UINT)((size + TILE_SIZE - 1) / TILE_SIZE);
 
-        UpdateTileMappings(m_Queue, buffer, coordinate, regionSize, (MemoryD3D12*)bufferTileBindingDesc.memory, bufferTileBindingDesc.memoryOffset, bufferTileBindingDesc.singleMemoryTile);
+        const MemoryD3D12* memory = (MemoryD3D12*)bufferTileBindingDesc.memory;
+        SetTileRange(memory, bufferTileBindingDesc.memoryOffset, bufferTileBindingDesc.singleMemoryTile, regionSize.NumTiles, rangeFlags[runNum], heapRangeStartOffsets[runNum], rangeTileCounts[runNum]);
+        runNum++;
+
+        const BufferTileBindingDesc* next = i + 1 < bindTilesDesc.bufferNum ? &bindTilesDesc.buffers[i + 1] : nullptr;
+
+        if (!next || next->buffer != bufferTileBindingDesc.buffer || next->memory != bufferTileBindingDesc.memory) {
+            ID3D12Heap* heap = memory ? (ID3D12Heap*)*memory : nullptr;
+            m_Queue->UpdateTileMappings(buffer, runNum, coordinates, regionSizes, heap, runNum, rangeFlags, heapRangeStartOffsets, rangeTileCounts, D3D12_TILE_MAPPING_FLAG_NONE);
+
+            runNum = 0;
+        }
     }
 
     for (uint32_t i = 0; i < bindTilesDesc.textureNum; i++) {
@@ -124,8 +146,11 @@ NRI_INLINE Result QueueD3D12::BindTiles(const BindTilesDesc& bindTilesDesc) {
 
         const TextureTilingDesc& textureTilingDesc = texture.GetTilingDesc();
 
-        D3D12_TILED_RESOURCE_COORDINATE coordinate = {};
-        D3D12_TILE_REGION_SIZE regionSize = {};
+        D3D12_TILED_RESOURCE_COORDINATE& coordinate = coordinates[runNum];
+        coordinate = {};
+
+        D3D12_TILE_REGION_SIZE& regionSize = regionSizes[runNum];
+        regionSize = {};
 
         if (region.mipOffset >= textureTilingDesc.standardMipNum) {
             // Any packed mip addresses the packed tiles
@@ -148,7 +173,18 @@ NRI_INLINE Result QueueD3D12::BindTiles(const BindTilesDesc& bindTilesDesc) {
             regionSize.NumTiles = regionSize.Width * regionSize.Height * regionSize.Depth;
         }
 
-        UpdateTileMappings(m_Queue, texture, coordinate, regionSize, (MemoryD3D12*)textureTileBindingDesc.memory, textureTileBindingDesc.memoryOffset, textureTileBindingDesc.singleMemoryTile);
+        const MemoryD3D12* memory = (MemoryD3D12*)textureTileBindingDesc.memory;
+        SetTileRange(memory, textureTileBindingDesc.memoryOffset, textureTileBindingDesc.singleMemoryTile, regionSize.NumTiles, rangeFlags[runNum], heapRangeStartOffsets[runNum], rangeTileCounts[runNum]);
+        runNum++;
+
+        const TextureTileBindingDesc* next = i + 1 < bindTilesDesc.textureNum ? &bindTilesDesc.textures[i + 1] : nullptr;
+
+        if (!next || next->texture != textureTileBindingDesc.texture || next->memory != textureTileBindingDesc.memory) {
+            ID3D12Heap* heap = memory ? (ID3D12Heap*)*memory : nullptr;
+            m_Queue->UpdateTileMappings(texture, runNum, coordinates, regionSizes, heap, runNum, rangeFlags, heapRangeStartOffsets, rangeTileCounts, D3D12_TILE_MAPPING_FLAG_NONE);
+
+            runNum = 0;
+        }
     }
 
     for (uint32_t i = 0; i < bindTilesDesc.signalFenceNum; i++) {

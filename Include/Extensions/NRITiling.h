@@ -71,6 +71,7 @@ NriStruct(TilingInterface) {
     // - ordered with other work only by "waitFences" and "signalFences" (VK: not ordered with "QueueSubmit" on the same queue), i.e. work using
     //   the new tiles must wait for a signal fence, and the binding must wait for work still using the old ones
     // - a tile must not be bound more than once in one call
+    // - D3D12: consecutive bindings of the same resource to the same memory go into one "UpdateTileMappings" call (group them, each call has a fixed cost)
     Nri(Result) (NRI_CALL *QueueBindTiles)      (NriRef(Queue) queue, const NriRef(BindTilesDesc) bindTilesDesc);
 };
 
