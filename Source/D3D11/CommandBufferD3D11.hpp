@@ -241,7 +241,7 @@ NRI_INLINE void CommandBufferD3D11::ClearAttachments(const ClearAttachmentDesc* 
 
             if (clearAttachmentDesc.planes & PlaneBits::COLOR) {
                 const DescriptorD3D11& attachment = *m_RenderTargets[clearAttachmentDesc.colorAttachmentIndex].attachment;
-                Color32f color = GetRenderTargetClearColor(attachment.GetFormat(), clearAttachmentDesc.value.color);
+                Color32f color = GetRenderTargetClearColorD3D(attachment.GetFormat(), clearAttachmentDesc.value.color);
                 m_DeferredContext->ClearRenderTargetView(attachment, &color.x);
             } else {
                 uint32_t clearFlags = 0;
@@ -267,7 +267,7 @@ NRI_INLINE void CommandBufferD3D11::ClearAttachments(const ClearAttachmentDesc* 
 
                 if (clearAttachmentDesc.planes & PlaneBits::COLOR) {
                     const DescriptorD3D11& attachment = *m_RenderTargets[clearAttachmentDesc.colorAttachmentIndex].attachment;
-                    Color32f color = GetRenderTargetClearColor(attachment.GetFormat(), clearAttachmentDesc.value.color);
+                    Color32f color = GetRenderTargetClearColorD3D(attachment.GetFormat(), clearAttachmentDesc.value.color);
                     m_DeferredContext->ClearView(attachment, &color.x, rectsD3D, rectNum);
                 } else
                     NRI_CHECK(false, "Rectangular depth-stencil attachment clears are unsupported");
@@ -311,7 +311,7 @@ NRI_INLINE void CommandBufferD3D11::BeginRendering(const RenderingDesc& renderin
     // Clear
     for (uint32_t i = 0; i < renderingDesc.colorNum; i++) {
         if (renderingDesc.colors[i].loadOp == LoadOp::CLEAR) {
-            Color32f color = GetRenderTargetClearColor(m_RenderTargets[i].attachment->GetFormat(), renderingDesc.colors[i].clearValue.color);
+            Color32f color = GetRenderTargetClearColorD3D(m_RenderTargets[i].attachment->GetFormat(), renderingDesc.colors[i].clearValue.color);
             m_DeferredContext->ClearRenderTargetView(renderTargets[i], &color.x);
         }
     }

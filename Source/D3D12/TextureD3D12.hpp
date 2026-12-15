@@ -25,7 +25,7 @@ Result TextureD3D12::Allocate(MemoryLocation memoryLocation, float priority, boo
         clearValue.DepthStencil.Depth = m_Desc.optimizedClearValue.depthStencil.depth;
         clearValue.DepthStencil.Stencil = m_Desc.optimizedClearValue.depthStencil.stencil;
     } else {
-        Color32f color = GetRenderTargetClearColor(m_Desc.format, m_Desc.optimizedClearValue.color);
+        Color32f color = GetRenderTargetClearColorD3D(m_Desc.format, m_Desc.optimizedClearValue.color);
         clearValue.Color[0] = color.x;
         clearValue.Color[1] = color.y;
         clearValue.Color[2] = color.z;
@@ -91,7 +91,7 @@ Result TextureD3D12::BindMemory(const MemoryD3D12& memory, uint64_t offset) {
         clearValue.DepthStencil.Depth = m_Desc.optimizedClearValue.depthStencil.depth;
         clearValue.DepthStencil.Stencil = m_Desc.optimizedClearValue.depthStencil.stencil;
     } else {
-        Color32f color = GetRenderTargetClearColor(m_Desc.format, m_Desc.optimizedClearValue.color);
+        Color32f color = GetRenderTargetClearColorD3D(m_Desc.format, m_Desc.optimizedClearValue.color);
         clearValue.Color[0] = color.x;
         clearValue.Color[1] = color.y;
         clearValue.Color[2] = color.z;

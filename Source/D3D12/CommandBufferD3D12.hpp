@@ -2165,7 +2165,7 @@ NRI_INLINE void CommandBufferD3D12::ClearAttachments(const ClearAttachmentDesc* 
         if (clearAttachmentDescs[i].planes & PlaneBits::COLOR) {
             const DescriptorD3D12* attachment = m_RenderTargets[clearAttachmentDesc.colorAttachmentIndex].attachment;
             D3D12_CPU_DESCRIPTOR_HANDLE handle = {attachment->GetDescriptorHandleCPU()};
-            Color32f color = GetRenderTargetClearColor(attachment->GetFormat(), clearAttachmentDesc.value.color);
+            Color32f color = GetRenderTargetClearColorD3D(attachment->GetFormat(), clearAttachmentDesc.value.color);
             GetGraphicsCommandList()->ClearRenderTargetView(handle, &color.x, rectNum, d3dRects);
         } else {
             D3D12_CLEAR_FLAGS clearFlags = (D3D12_CLEAR_FLAGS)0;
@@ -2239,7 +2239,7 @@ NRI_INLINE void CommandBufferD3D12::BeginRendering(const RenderingDesc& renderin
         const AttachmentDesc& attachmentDesc = renderingDesc.colors[i];
 
         if (attachmentDesc.loadOp == LoadOp::CLEAR) {
-            Color32f color = GetRenderTargetClearColor(m_RenderTargets[i].attachment->GetFormat(), attachmentDesc.clearValue.color);
+            Color32f color = GetRenderTargetClearColorD3D(m_RenderTargets[i].attachment->GetFormat(), attachmentDesc.clearValue.color);
             GetGraphicsCommandList()->ClearRenderTargetView(renderTargets[i], &color.x, 0, nullptr);
         }
     }

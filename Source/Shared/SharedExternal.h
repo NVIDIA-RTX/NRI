@@ -677,17 +677,17 @@ static inline bool IsStencilReadOnly(Layout layout) {
     return layout == Layout::DEPTH_STENCIL_READONLY || layout == Layout::DEPTH_ATTACHMENT_STENCIL_READONLY;
 }
 
-// D3D render target clears take floats, converted to the format: integer values are exact up to 2^24
-static inline Color32f GetRenderTargetClearColor(Format format, const Color& color) {
+// D3D render target clears take numeric floats even for integer formats
+static inline Color32f GetRenderTargetClearColorD3D(Format format, const Color& color) {
     const FormatProps& formatProps = GetFormatProps(format);
 
-    if (formatProps.isInteger && formatProps.isSigned)
+    if (!formatProps.isInteger)
+        return color.f;
+
+    if (formatProps.isSigned)
         return {(float)color.i.x, (float)color.i.y, (float)color.i.z, (float)color.i.w};
 
-    if (formatProps.isInteger)
-        return {(float)color.ui.x, (float)color.ui.y, (float)color.ui.z, (float)color.ui.w};
-
-    return color.f;
+    return {(float)color.ui.x, (float)color.ui.y, (float)color.ui.z, (float)color.ui.w};
 }
 
 constexpr std::array<Layout, (size_t)TextureView::MAX_NUM> g_TextureViewLayouts = {
