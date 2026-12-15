@@ -540,6 +540,50 @@ void DeviceWGPU::WriteBuffer(WGPUBuffer buffer, uint64_t offset, const void* dat
     wgpuQueueWriteBuffer(m_Queue, buffer, offset, data, size);
 }
 
+Result DeviceWGPU::ReadBufferWords(WGPUBuffer buffer, const uint64_t* offsets, uint32_t wordNum, uint8_t* data) {
+    HostCopyContextWGPU* context = nullptr;
+    Result result = AcquireHostCopyContext(context);
+    if (result != Result::SUCCESS)
+        return result;
+
+    uint64_t size = uint64_t(wordNum) * 4;
+    result = EnsureReadbackBuffer(*context, size);
+    if (result == Result::SUCCESS) {
+        WGPUCommandEncoderDescriptor encoderDesc = WGPU_COMMAND_ENCODER_DESCRIPTOR_INIT;
+        WGPUCommandEncoder encoder = wgpuDeviceCreateCommandEncoder(m_Device, &encoderDesc);
+        if (encoder) {
+            for (uint32_t i = 0; i < wordNum; i++)
+                wgpuCommandEncoderCopyBufferToBuffer(encoder, buffer, offsets[i], *context->readbackBuffer, uint64_t(i) * 4, 4);
+
+            WGPUCommandBufferDescriptor commandBufferDesc = WGPU_COMMAND_BUFFER_DESCRIPTOR_INIT;
+            WGPUCommandBuffer commandBuffer = wgpuCommandEncoderFinish(encoder, &commandBufferDesc);
+            wgpuCommandEncoderRelease(encoder);
+
+            if (commandBuffer) {
+                {
+                    ExclusiveScope lock(m_QueueLock);
+                    wgpuQueueSubmitForIndex(m_Queue, 1, &commandBuffer);
+                }
+
+                wgpuCommandBufferRelease(commandBuffer);
+
+                const void* mapped = context->readbackBuffer->Map(0, size);
+                if (mapped) {
+                    memcpy(data, mapped, size);
+                    context->readbackBuffer->Unmap();
+                } else
+                    result = Result::FAILURE;
+            } else
+                result = Result::FAILURE;
+        } else
+            result = Result::FAILURE;
+    }
+
+    ReleaseHostCopyContext(*context);
+
+    return result;
+}
+
 HostCopyLayoutWGPU DeviceWGPU::GetHostCopyLayout(const TextureWGPU& texture, const TextureRegionDesc& region, uint64_t& offset, bool alignForBufferCopy) const {
     const TextureDesc& textureDesc = texture.GetDesc();
     const FormatProps& formatProps = GetFormatProps(textureDesc.format);

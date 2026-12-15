@@ -86,7 +86,11 @@ NriNamespaceEnd
 
 #define NRI_IMGUI_OVERRIDE_HDR_SCALE(hdrScale) (ImDrawCallback)1, _NriCastFloatToVoidPtr(hdrScale)
 
+#include <string.h>
+
 inline void* _NriCastFloatToVoidPtr(float f) {
-    // This cast selects ImGui's fast path
-    return *(void**)&f;
+    // ImGui stores this as an opaque callback value
+    uint32_t bits;
+    memcpy(&bits, &f, sizeof(bits));
+    return (void*)(uintptr_t)bits;
 }

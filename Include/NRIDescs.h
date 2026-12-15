@@ -1075,6 +1075,7 @@ NriBits(DescriptorRangeBits, uint8_t,
 
     // Requires "tiers.resourceBinding >= 1"; descriptor validity is additionally restricted by the tier
     PARTIALLY_BOUND                         = NriBit(0),    // descriptors in range may not contain valid descriptors at the time the descriptors are consumed (but referenced descriptors must be valid)
+    // WGPU: buffer descriptors in the same array must have matching offsets and sizes
     ARRAY                                   = NriBit(1),    // descriptors in range are organized into an array
 
     // Requires "tiers.bindless >= 1" and "tiers.resourceBinding >= 2"

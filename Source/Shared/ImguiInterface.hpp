@@ -648,7 +648,8 @@ void ImguiImpl::CmdCopyDataInternal(CommandBuffer& commandBuffer, Streamer& stre
                 dst.clipRect = src.ClipRect;
 
                 if (src.UserCallback) {
-                    dst.hdrScale = *(float*)&src.UserCallbackData;
+                    uint32_t bits = (uint32_t)(uintptr_t)src.UserCallbackData;
+                    memcpy(&dst.hdrScale, &bits, sizeof(bits));
                     dst.isHdrScaleOverride = true;
                 } else {
                     dst.drawIndexedDesc.indexNum = src.ElemCount;

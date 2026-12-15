@@ -59,6 +59,12 @@ Result BufferWGPU::SetHostVisible(MemoryLocation memoryLocation) {
 }
 
 void* BufferWGPU::Map(uint64_t offset, uint64_t size) {
+    if (offset > m_Desc.size || (size != WHOLE_SIZE && size > m_Desc.size - offset)) {
+        NRI_REPORT_WARNING(&m_Device, "invalid buffer map range");
+
+        return nullptr;
+    }
+
     m_MapOffset = offset;
     m_MapSize = size == WHOLE_SIZE ? m_Desc.size - offset : size;
 
@@ -107,6 +113,36 @@ void* BufferWGPU::Map(uint64_t offset, uint64_t size) {
     if (m_CpuMemory.empty())
         m_CpuMemory.resize((size_t)Align(std::max<uint64_t>(m_Desc.size, 4), 4));
 
+    if (m_MapSize) {
+        uint64_t end = offset + m_MapSize;
+        uint64_t offsets[2];
+        uint32_t wordNum = 0;
+
+        if (offset & 3)
+            offsets[wordNum++] = offset & ~3ull;
+
+        if ((end & 3) && end < m_Desc.size) {
+            uint64_t last = end & ~3ull;
+            if (!wordNum || last != offsets[0])
+                offsets[wordNum++] = last;
+        }
+
+        // Read the partial words from the GPU because the CPU copy can be stale
+        if (wordNum) {
+            uint8_t words[8];
+            if (m_Device.ReadBufferWords(m_Buffer, offsets, wordNum, words) != Result::SUCCESS) {
+                NRI_REPORT_WARNING(&m_Device, "cannot preserve adjacent bytes of an unaligned buffer upload");
+                m_MapOffset = 0;
+                m_MapSize = 0;
+
+                return nullptr;
+            }
+
+            for (uint32_t i = 0; i < wordNum; i++)
+                memcpy(m_CpuMemory.data() + offsets[i], words + i * 4, 4);
+        }
+    }
+
     return m_CpuMemory.data() + offset;
 }
 
@@ -125,9 +161,6 @@ void BufferWGPU::Unmap() {
     if (m_MapSize) {
         uint64_t writeOffset = m_MapOffset & ~3ull;
         uint64_t writeEnd = Align(m_MapOffset + m_MapSize, 4);
-
-        if (writeEnd > m_MapOffset + m_MapSize)
-            memset(m_CpuMemory.data() + m_MapOffset + m_MapSize, 0, (size_t)(writeEnd - (m_MapOffset + m_MapSize)));
 
         m_Device.WriteBuffer(m_Buffer, writeOffset, m_CpuMemory.data() + writeOffset, (size_t)(writeEnd - writeOffset));
     }

@@ -887,16 +887,25 @@ void CommandBufferMetal::BindArguments(BindPoint point) {
 }
 
 NRI_INLINE void CommandBufferMetal::CmdClearAttachments(const ClearAttachmentDesc* clears, uint32_t clearNum, const Rect* rects, uint32_t rectNum) {
+    if (!clearNum)
+        return;
+
+    // Resuming visibility counting needs a new encoder, which cannot reload memoryless attachments
+    bool isQueryPaused = m_VisibilityMode != MTL::VisibilityResultModeDisabled;
+
+    if (isQueryPaused && m_HasMemorylessAttachment) {
+        NRI_REPORT_WARNING(&m_Device, "cannot clear memoryless attachments during an active occlusion query");
+        RecordFailure(Result::UNSUPPORTED);
+
+        return;
+    }
+
     MTL4::RenderCommandEncoder* encoder = GetRenderEncoder();
 
     if (!m_IsRenderTableBound) {
         encoder->setArgumentTable(m_Arguments, MTL::RenderStageVertex | MTL::RenderStageObject | MTL::RenderStageMesh | MTL::RenderStageFragment);
         m_IsRenderTableBound = true;
     }
-
-    // Clears must not count toward an active occlusion query. A visibility offset can't be enabled twice in one encoder, i.e. the query
-    // continues in the next render encoder (impossible with memoryless attachments)
-    bool isQueryPaused = m_VisibilityMode != MTL::VisibilityResultModeDisabled && !m_HasMemorylessAttachment;
 
     if (isQueryPaused)
         encoder->setVisibilityResultMode(MTL::VisibilityResultModeDisabled, 0);

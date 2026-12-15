@@ -833,6 +833,7 @@ Result CommandBufferWGPU::Begin(const DescriptorPool* descriptorPool) {
 
     WGPUCommandEncoderDescriptor desc = WGPU_COMMAND_ENCODER_DESCRIPTOR_INIT;
     m_CommandEncoder = wgpuDeviceCreateCommandEncoder(m_Device, &desc);
+    m_Result = Result::SUCCESS;
     m_PipelineLayout = nullptr;
     m_GraphicsPipelineWGPU = nullptr;
     m_RenderPipeline = nullptr;
@@ -881,10 +882,16 @@ Result CommandBufferWGPU::Begin(const DescriptorPool* descriptorPool) {
 Result CommandBufferWGPU::End() {
     EndPass();
 
-    WGPUCommandBufferDescriptor desc = WGPU_COMMAND_BUFFER_DESCRIPTOR_INIT;
-    m_CommandBuffer = wgpuCommandEncoderFinish(m_CommandEncoder, &desc);
+    if (m_Result == Result::SUCCESS) {
+        WGPUCommandBufferDescriptor desc = WGPU_COMMAND_BUFFER_DESCRIPTOR_INIT;
+        m_CommandBuffer = wgpuCommandEncoderFinish(m_CommandEncoder, &desc);
+    }
+
     wgpuCommandEncoderRelease(m_CommandEncoder);
     m_CommandEncoder = nullptr;
+
+    if (m_Result != Result::SUCCESS)
+        return m_Result;
 
     return m_CommandBuffer ? Result::SUCCESS : Result::FAILURE;
 }
@@ -1061,10 +1068,12 @@ void CommandBufferWGPU::MarkDescriptorSetsDirty(BindPoint bindPoint) {
     dirtyMax = (uint32_t)descriptorSets.size();
 }
 
-void CommandBufferWGPU::BindDescriptorSets(BindPoint bindPoint) {
+bool CommandBufferWGPU::BindDescriptorSets(BindPoint bindPoint) {
+    bool ready = true;
+
     if (bindPoint == BindPoint::COMPUTE) {
         if (!m_ComputePass)
-            return;
+            return false;
 
         uint32_t dirtyMin = uint32_t(-1);
         uint32_t dirtyMax = 0;
@@ -1084,6 +1093,7 @@ void CommandBufferWGPU::BindDescriptorSets(BindPoint bindPoint) {
                 wgpuComputePassEncoderSetBindGroup(m_ComputePass, i, bindGroup, 0, nullptr);
                 m_ComputeDescriptorSetDirty[i] = 0;
             } else {
+                ready = ready && !descriptorSet;
                 dirtyMin = std::min(dirtyMin, i);
                 dirtyMax = std::max(dirtyMax, i + 1);
             }
@@ -1092,11 +1102,11 @@ void CommandBufferWGPU::BindDescriptorSets(BindPoint bindPoint) {
         m_ComputeDirtyDescriptorSetMin = dirtyMin;
         m_ComputeDirtyDescriptorSetMax = dirtyMax;
 
-        return;
+        return ready;
     }
 
     if (!m_RenderPass)
-        return;
+        return false;
 
     uint32_t dirtyMin = uint32_t(-1);
     uint32_t dirtyMax = 0;
@@ -1116,6 +1126,7 @@ void CommandBufferWGPU::BindDescriptorSets(BindPoint bindPoint) {
             wgpuRenderPassEncoderSetBindGroup(m_RenderPass, i, bindGroup, 0, nullptr);
             m_GraphicsDescriptorSetDirty[i] = 0;
         } else {
+            ready = ready && !descriptorSet;
             dirtyMin = std::min(dirtyMin, i);
             dirtyMax = std::max(dirtyMax, i + 1);
         }
@@ -1123,6 +1134,8 @@ void CommandBufferWGPU::BindDescriptorSets(BindPoint bindPoint) {
 
     m_GraphicsDirtyDescriptorSetMin = dirtyMin;
     m_GraphicsDirtyDescriptorSetMax = dirtyMax;
+
+    return ready;
 }
 
 WGPUBindGroup CommandBufferWGPU::CreateRootBindGroup(BindPoint bindPoint) {
@@ -1555,7 +1568,12 @@ void CommandBufferWGPU::Draw(const DrawDesc& drawDesc) {
     if (m_RenderPass) {
         BindVertexBuffers();
         BindRootGroup(BindPoint::GRAPHICS);
-        BindDescriptorSets(BindPoint::GRAPHICS);
+        if (!BindDescriptorSets(BindPoint::GRAPHICS)) {
+            m_Result = Result::UNSUPPORTED;
+
+            return;
+        }
+
         wgpuRenderPassEncoderDraw(m_RenderPass, drawDesc.vertexNum, drawDesc.instanceNum, drawDesc.baseVertex, drawDesc.baseInstance);
     }
 }
@@ -1564,7 +1582,12 @@ void CommandBufferWGPU::DrawIndexed(const DrawIndexedDesc& drawIndexedDesc) {
     if (m_RenderPass) {
         BindVertexBuffers();
         BindRootGroup(BindPoint::GRAPHICS);
-        BindDescriptorSets(BindPoint::GRAPHICS);
+        if (!BindDescriptorSets(BindPoint::GRAPHICS)) {
+            m_Result = Result::UNSUPPORTED;
+
+            return;
+        }
+
         wgpuRenderPassEncoderDrawIndexed(m_RenderPass, drawIndexedDesc.indexNum, drawIndexedDesc.instanceNum, drawIndexedDesc.baseIndex, drawIndexedDesc.baseVertex, drawIndexedDesc.baseInstance);
     }
 }
@@ -1578,7 +1601,11 @@ void CommandBufferWGPU::DrawIndirect(const Buffer& buffer, uint64_t offset, uint
 
     BindVertexBuffers();
     BindRootGroup(BindPoint::GRAPHICS);
-    BindDescriptorSets(BindPoint::GRAPHICS);
+    if (!BindDescriptorSets(BindPoint::GRAPHICS)) {
+        m_Result = Result::UNSUPPORTED;
+
+        return;
+    }
 
     const BufferWGPU& bufferWGPU = (BufferWGPU&)buffer;
     for (uint32_t i = 0; i < drawNum; i++)
@@ -1594,7 +1621,11 @@ void CommandBufferWGPU::DrawIndexedIndirect(const Buffer& buffer, uint64_t offse
 
     BindVertexBuffers();
     BindRootGroup(BindPoint::GRAPHICS);
-    BindDescriptorSets(BindPoint::GRAPHICS);
+    if (!BindDescriptorSets(BindPoint::GRAPHICS)) {
+        m_Result = Result::UNSUPPORTED;
+
+        return;
+    }
 
     const BufferWGPU& bufferWGPU = (BufferWGPU&)buffer;
     for (uint32_t i = 0; i < drawNum; i++)
@@ -1616,7 +1647,12 @@ void CommandBufferWGPU::Dispatch(const DispatchDesc& dispatchDesc) {
     }
 
     BindRootGroup(BindPoint::COMPUTE);
-    BindDescriptorSets(BindPoint::COMPUTE);
+    if (!BindDescriptorSets(BindPoint::COMPUTE)) {
+        m_Result = Result::UNSUPPORTED;
+
+        return;
+    }
+
     wgpuComputePassEncoderDispatchWorkgroups(m_ComputePass, dispatchDesc.workGroupNumX, dispatchDesc.workGroupNumY, dispatchDesc.workGroupNumZ);
 }
 
@@ -1635,17 +1671,42 @@ void CommandBufferWGPU::DispatchIndirect(const Buffer& buffer, uint64_t offset) 
     }
 
     BindRootGroup(BindPoint::COMPUTE);
-    BindDescriptorSets(BindPoint::COMPUTE);
+    if (!BindDescriptorSets(BindPoint::COMPUTE)) {
+        m_Result = Result::UNSUPPORTED;
+
+        return;
+    }
+
     wgpuComputePassEncoderDispatchWorkgroupsIndirect(m_ComputePass, (BufferWGPU&)buffer, offset);
 }
 
 void CommandBufferWGPU::CopyBuffer(Buffer& dstBuffer, uint64_t dstOffset, const Buffer& srcBuffer, uint64_t srcOffset, uint64_t size) {
-    EndPass();
-
     const BufferWGPU& srcBufferWGPU = (const BufferWGPU&)srcBuffer;
-    uint64_t copySize = size == WHOLE_SIZE ? srcBufferWGPU.GetSize() : size;
+    BufferWGPU& dstBufferWGPU = (BufferWGPU&)dstBuffer;
+    uint64_t srcSize = srcBufferWGPU.GetSize();
+    uint64_t dstSize = dstBufferWGPU.GetSize();
+    uint64_t copySize = size == WHOLE_SIZE ? srcSize : size;
+    if (srcOffset > srcSize || dstOffset > dstSize || copySize > srcSize - srcOffset || copySize > dstSize - dstOffset
+        || (size == WHOLE_SIZE && (srcOffset != 0 || dstOffset != 0 || srcSize != dstSize))) {
+        NRI_REPORT_WARNING(&m_Device, "invalid buffer copy range");
+        m_Result = Result::INVALID_ARGUMENT;
 
-    wgpuCommandEncoderCopyBufferToBuffer(m_CommandEncoder, srcBufferWGPU, srcOffset, (BufferWGPU&)dstBuffer, dstOffset, copySize);
+        return;
+    }
+
+    // Copy padding only when both ranges end at the logical buffer size
+    if (copySize == srcSize - srcOffset && copySize == dstSize - dstOffset)
+        copySize = Align(copySize, 4ull);
+
+    if ((srcOffset | dstOffset | copySize) & 3) {
+        NRI_REPORT_WARNING(&m_Device, "buffer copy offsets and size must be multiples of 4");
+        m_Result = Result::UNSUPPORTED;
+
+        return;
+    }
+
+    EndPass();
+    wgpuCommandEncoderCopyBufferToBuffer(m_CommandEncoder, srcBufferWGPU, srcOffset, dstBufferWGPU, dstOffset, copySize);
 }
 
 void CommandBufferWGPU::CopyTexture(Texture& dstTexture, const TextureRegionDesc* dstRegion, const Texture& srcTexture, const TextureRegionDesc* srcRegion) {

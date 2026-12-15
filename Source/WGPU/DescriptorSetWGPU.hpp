@@ -164,13 +164,24 @@ bool DescriptorSetWGPU::RecreateBindGroup(const DescriptorSetMappingWGPU& mappin
                     break;
                 default: {
                     const DescriptorWGPU& descriptor = *m_Descriptors[range.descriptorOffset];
-                    // wgpu-native applies one offset and size to all buffers in a binding array
+                    // wgpu-native applies one offset and size to all buffers in a binding array.
+                    // TODO: pass per-element offsets and sizes once wgpu-native supports them
                     entry.offset = descriptor.GetOffset();
                     entry.size = descriptor.GetSize();
                     extras.buffers = buffers + resourceOffset;
                     extras.bufferCount = range.descriptorNum;
-                    for (uint32_t i = 0; i < range.descriptorNum; i++)
-                        buffers[resourceOffset + i] = m_Descriptors[range.descriptorOffset + i]->GetBuffer();
+                    for (uint32_t i = 0; i < range.descriptorNum; i++) {
+                        const DescriptorWGPU& element = *m_Descriptors[range.descriptorOffset + i];
+                        if (element.GetOffset() != entry.offset || element.GetSize() != entry.size) {
+                            NRI_REPORT_WARNING(&m_Device, "buffer bindings in an array must have the same offset and size");
+                            resetBindGroup();
+                            cache.updateVersion = m_UpdateVersion;
+
+                            return false;
+                        }
+
+                        buffers[resourceOffset + i] = element.GetBuffer();
+                    }
                     break;
                 }
             }

@@ -607,8 +607,7 @@ NRI_INLINE Result CommandBufferVal::End() {
         NRI_REPORT_ERROR(&m_Device, "'CmdEndAnnotation' is called more times than 'CmdBeginAnnotation'");
 
     Result result = GetCoreInterfaceImpl().EndCommandBuffer(*GetImpl());
-    if (result == Result::SUCCESS)
-        m_IsRecordingStarted = m_IsWrapped;
+    m_IsRecordingStarted = m_IsWrapped;
 
     return result;
 }
