@@ -36,6 +36,7 @@ struct SwapChainD3D11;
 struct TextureD3D11;
 
 constexpr Dim_t NULL_TEXTURE_REGION_DESC = Dim_t(-1);
+constexpr MemoryType SPARSE_MEMORY_TYPE = 0x100;
 
 enum class DescriptorTypeDX11 : uint8_t {
     // don't change order

@@ -11,6 +11,9 @@ Result BufferD3D11::Allocate(MemoryLocation memoryLocation, float priority) {
     D3D11_BUFFER_DESC desc = {};
     desc.ByteWidth = (uint32_t)m_Desc.size;
 
+    if (m_Desc.usage & BufferUsageBits::SPARSE)
+        desc.MiscFlags |= D3D11_RESOURCE_MISC_TILED;
+
     if (m_Desc.byteAddress) // higher priority to allow "STRUCTURED" hacks
         desc.MiscFlags |= D3D11_RESOURCE_MISC_BUFFER_ALLOW_RAW_VIEWS;
     else if (m_Desc.structureStride) {
@@ -66,6 +69,9 @@ Result BufferD3D11::Allocate(MemoryLocation memoryLocation, float priority) {
 Result BufferD3D11::Create(const BufferDesc& bufferDesc) {
     m_Desc = bufferDesc;
 
+    if (m_Desc.usage & BufferUsageBits::SPARSE)
+        return Allocate(MemoryLocation::DEVICE, 0.0f);
+
     return Result::SUCCESS;
 }
 
@@ -76,6 +82,12 @@ Result BufferD3D11::Create(const BufferD3D11Desc& bufferD3D11Desc) {
         return Result::INVALID_ARGUMENT;
 
     m_Buffer = (ID3D11Buffer*)bufferD3D11Desc.d3d11Resource;
+
+    D3D11_BUFFER_DESC desc = {};
+    m_Buffer->GetDesc(&desc);
+
+    if (desc.MiscFlags & D3D11_RESOURCE_MISC_TILED)
+        m_Desc.usage |= BufferUsageBits::SPARSE;
 
     return Result::SUCCESS;
 }

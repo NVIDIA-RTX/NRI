@@ -118,6 +118,7 @@ static uint8_t QueryLatestInterface(ComPtr<ID3D11DeviceBest>& in, ComPtr<ID3D11D
 
 DeviceD3D11::DeviceD3D11(const CallbackInterface& callbacks, const AllocationCallbacks& allocationCallbacks)
     : DeviceBase(callbacks, allocationCallbacks)
+    , m_FreeSparseRanges(GetStdAllocator())
     , m_HostCopyTextures(GetStdAllocator())
     , m_QueueFamilies{
           Vector<QueueD3D11*>(GetStdAllocator()),
@@ -590,6 +591,12 @@ void DeviceD3D11::FillDesc() {
 
     m_Desc.tiers.conservativeRaster = (uint8_t)options2.ConservativeRasterizationTier;
 
+    if (m_Version >= 2 && m_ImmediateContextVersion >= 2) {
+        m_Desc.tiers.sparseResources = (uint8_t)std::max(options1.TiledResourcesTier, options2.TiledResourcesTier);
+        m_Desc.features.sparseBindingOnCompute = m_Desc.tiers.sparseResources != 0;
+        m_Desc.features.sparseBindingOnCopy = m_Desc.tiers.sparseResources != 0;
+    }
+
     bool isShaderAtomicsF16Supported = false;
     bool isShaderAtomicsF32Supported = false;
     bool isGetSpecialSupported = false;
@@ -739,6 +746,12 @@ void DeviceD3D11::InitializeAmdExt(AGSContext* agsContext, bool isImported) {
 }
 
 void DeviceD3D11::GetMemoryDesc(const BufferDesc& bufferDesc, MemoryLocation memoryLocation, MemoryDesc& memoryDesc) const {
+    if (bufferDesc.usage & BufferUsageBits::SPARSE) {
+        memoryDesc = {Align(bufferDesc.size, (uint64_t)SPARSE_TILE_SIZE), SPARSE_TILE_SIZE, (MemoryType)memoryLocation | SPARSE_MEMORY_TYPE, false};
+
+        return;
+    }
+
     const bool isConstantBuffer = (bufferDesc.usage & BufferUsageBits::CONSTANT) == (uint32_t)BufferUsageBits::CONSTANT;
 
     uint32_t alignment = 65536;
@@ -754,6 +767,16 @@ void DeviceD3D11::GetMemoryDesc(const BufferDesc& bufferDesc, MemoryLocation mem
 }
 
 void DeviceD3D11::GetMemoryDesc(const TextureDesc& textureDesc, MemoryLocation memoryLocation, MemoryDesc& memoryDesc) const {
+    if (textureDesc.usage & TextureUsageBits::SPARSE) {
+        TextureD3D11 texture((DeviceD3D11&)*this);
+        memoryDesc = {};
+
+        if (texture.Create(textureDesc) == Result::SUCCESS)
+            memoryDesc = {(uint64_t)texture.GetSparseTileNum() * SPARSE_TILE_SIZE, SPARSE_TILE_SIZE, (MemoryType)memoryLocation | SPARSE_MEMORY_TYPE, false};
+
+        return;
+    }
+
     bool isMultisampled = textureDesc.sampleNum > 1;
     uint64_t size = GetMipmappedSize(textureDesc);
 
@@ -769,6 +792,72 @@ void DeviceD3D11::GetMemoryDesc(const TextureDesc& textureDesc, MemoryLocation m
     memoryDesc.type = (MemoryType)memoryLocation;
     memoryDesc.size = size;
     memoryDesc.alignment = alignment;
+}
+
+Result DeviceD3D11::AllocateSparseMemory(uint64_t size, uint64_t& offset) {
+    MultiThreadProtection multiThreadProtection(*this);
+
+    // All sparse allocations share a pool because D3D11 permits only one pool per resource
+    for (size_t i = 0; i < m_FreeSparseRanges.size(); i++) {
+        SparseMemoryRangeD3D11& range = m_FreeSparseRanges[i];
+
+        if (range.size < size)
+            continue;
+
+        offset = range.offset;
+        range.offset += size;
+        range.size -= size;
+
+        if (!range.size)
+            m_FreeSparseRanges.erase(m_FreeSparseRanges.begin() + i);
+
+        return Result::SUCCESS;
+    }
+
+    const uint64_t maxSize = (uint64_t)UINT32_MAX * SPARSE_TILE_SIZE;
+    NRI_RETURN_ON_FAILURE(this, size <= (maxSize - m_SparseTilePoolSize), Result::OUT_OF_MEMORY, "The D3D11 tile pool has no address space left");
+
+    if (!m_SparseTilePool) {
+        D3D11_BUFFER_DESC desc = {};
+        desc.ByteWidth = SPARSE_TILE_SIZE; // some drivers reject an initially empty pool
+        desc.MiscFlags = D3D11_RESOURCE_MISC_TILE_POOL;
+        HRESULT hr = m_Device->CreateBuffer(&desc, nullptr, &m_SparseTilePool);
+        NRI_RETURN_ON_BAD_HRESULT(this, hr, "ID3D11Device::CreateBuffer(tile pool)");
+    }
+
+    uint64_t newSize = m_SparseTilePoolSize + size;
+    HRESULT hr = m_ImmediateContext->ResizeTilePool(m_SparseTilePool, newSize);
+    NRI_RETURN_ON_BAD_HRESULT(this, hr, "ID3D11DeviceContext2::ResizeTilePool");
+
+    offset = m_SparseTilePoolSize;
+    m_SparseTilePoolSize = newSize;
+
+    return Result::SUCCESS;
+}
+
+void DeviceD3D11::FreeSparseMemory(uint64_t offset, uint64_t size) {
+    MultiThreadProtection multiThreadProtection(*this);
+    m_FreeSparseRanges.push_back({offset, size});
+    std::sort(m_FreeSparseRanges.begin(), m_FreeSparseRanges.end(), [](const SparseMemoryRangeD3D11& a, const SparseMemoryRangeD3D11& b) { return a.offset < b.offset; });
+
+    size_t mergedNum = 0;
+
+    for (const SparseMemoryRangeD3D11& range : m_FreeSparseRanges) {
+        if (mergedNum && ((m_FreeSparseRanges[mergedNum - 1].offset + m_FreeSparseRanges[mergedNum - 1].size) == range.offset))
+            m_FreeSparseRanges[mergedNum - 1].size += range.size;
+        else
+            m_FreeSparseRanges[mergedNum++] = range;
+    }
+
+    m_FreeSparseRanges.resize(mergedNum);
+    const SparseMemoryRangeD3D11& tail = m_FreeSparseRanges.back();
+
+    if ((tail.offset + tail.size) == m_SparseTilePoolSize) {
+        HRESULT hr = m_ImmediateContext->ResizeTilePool(m_SparseTilePool, tail.offset);
+        NRI_RETURN_VOID_ON_BAD_HRESULT(this, hr, "ID3D11DeviceContext2::ResizeTilePool");
+        m_SparseTilePoolSize = tail.offset;
+        m_FreeSparseRanges.pop_back();
+    }
 }
 
 void DeviceD3D11::Destruct() {
@@ -1208,6 +1297,15 @@ NRI_INLINE FormatSupportBits DeviceD3D11::GetFormatSupport(Format format) const 
 
         if (supportBits & FormatSupportBits::STORAGE_BUFFER)
             UPDATE_SUPPORT2_BITS(anyAtomics, FormatSupportBits::STORAGE_BUFFER_ATOMICS);
+
+        const FormatProps& formatProps = GetFormatProps(format);
+        const bool isSparse = m_Desc.tiers.sparseResources && !formatProps.isDepth && !formatProps.isStencil && (formatSupport2.OutFormatSupport2 & D3D11_FORMAT_SUPPORT2_TILED);
+
+        if (isSparse && (formatSupport.OutFormatSupport & D3D11_FORMAT_SUPPORT_TEXTURE2D))
+            supportBits |= FormatSupportBits::SPARSE;
+
+        if (isSparse && m_Desc.tiers.sparseResources >= 3 && (formatSupport.OutFormatSupport & D3D11_FORMAT_SUPPORT_TEXTURE3D))
+            supportBits |= FormatSupportBits::SPARSE_3D;
     }
 
     for (uint32_t i = 0; i < 3; i++) {

@@ -37,6 +37,7 @@ using namespace nri;
 #include "DescriptorSetD3D11.hpp"
 #include "DeviceD3D11.hpp"
 #include "FenceD3D11.hpp"
+#include "MemoryD3D11.hpp"
 #include "PipelineCacheD3D11.hpp"
 #include "PipelineD3D11.hpp"
 #include "PipelineLayoutD3D11.hpp"
@@ -204,6 +205,13 @@ static void NRI_CALL GetBufferMemoryDesc(const Buffer& buffer, MemoryLocation me
 
 static void NRI_CALL GetTextureMemoryDesc(const Texture& texture, MemoryLocation memoryLocation, MemoryDesc& memoryDesc) {
     const TextureD3D11& textureD3D11 = (TextureD3D11&)texture;
+
+    if (textureD3D11.GetDesc().usage & TextureUsageBits::SPARSE) {
+        memoryDesc = {(uint64_t)textureD3D11.GetSparseTileNum() * SPARSE_TILE_SIZE, SPARSE_TILE_SIZE, (MemoryType)memoryLocation | SPARSE_MEMORY_TYPE, false};
+
+        return;
+    }
+
     textureD3D11.GetDevice().GetMemoryDesc(textureD3D11.GetDesc(), memoryLocation, memoryDesc);
 }
 
@@ -963,6 +971,29 @@ Result DeviceD3D11::FillFunctionTable(HelperInterface& table) const {
     table.AllocateAndBindMemory = ::AllocateAndBindMemory;
     table.UploadData = ::UploadData;
     table.QueryVideoMemoryInfo = ::QueryVideoMemoryInfo;
+
+    return Result::SUCCESS;
+}
+
+#pragma endregion
+
+//============================================================================================================================================================================================
+#pragma region[  Sparse  ]
+
+static void NRI_CALL GetTextureSparseDesc(const Texture& texture, TextureSparseDesc& textureSparseDesc) {
+    textureSparseDesc = ((TextureD3D11&)texture).GetSparseDesc();
+}
+
+static Result NRI_CALL QueueBindSparseMemory(Queue& queue, const BindSparseMemoryDesc& bindSparseMemoryDesc) {
+    return ((QueueD3D11&)queue).BindSparseMemory(bindSparseMemoryDesc);
+}
+
+Result DeviceD3D11::FillFunctionTable(SparseInterface& table) const {
+    if (!m_Desc.tiers.sparseResources)
+        return Result::UNSUPPORTED;
+
+    table.GetTextureSparseDesc = ::GetTextureSparseDesc;
+    table.QueueBindSparseMemory = ::QueueBindSparseMemory;
 
     return Result::SUCCESS;
 }

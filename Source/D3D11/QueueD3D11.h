@@ -21,6 +21,7 @@ struct QueueD3D11 final : public DebugNameBase {
     //================================================================================================================
 
     Result Submit(const QueueSubmitDesc& queueSubmitDesc);
+    Result BindSparseMemory(const BindSparseMemoryDesc& bindSparseMemoryDesc);
     Result WaitIdle();
 
 private:

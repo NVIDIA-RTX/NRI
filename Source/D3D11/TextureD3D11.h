@@ -45,6 +45,14 @@ struct TextureD3D11 final : public DebugNameBase {
         return GetDimension(GraphicsAPI::D3D11, m_Desc, dimensionIndex, mip);
     }
 
+    inline const TextureSparseDesc& GetSparseDesc() const {
+        return m_SparseDesc;
+    }
+
+    inline uint32_t GetSparseTileNum() const {
+        return m_SparseTileNum;
+    }
+
     Result Create(const TextureDesc& textureDesc);
     Result Create(const TextureD3D11Desc& textureD3D11Desc);
     Result Allocate(MemoryLocation memoryLocation, float priority);
@@ -58,9 +66,13 @@ struct TextureD3D11 final : public DebugNameBase {
     }
 
 private:
+    void InitializeSparse();
+
     DeviceD3D11& m_Device;
     ComPtr<ID3D11Resource> m_Texture;
     TextureDesc m_Desc = {};
+    TextureSparseDesc m_SparseDesc = {};
+    uint32_t m_SparseTileNum = 0;
 };
 
 } // namespace nri

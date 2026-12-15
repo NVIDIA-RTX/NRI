@@ -399,6 +399,7 @@ NRI_INLINE Result DeviceVal::CreateBuffer(const BufferDesc& bufferDesc, Buffer*&
 
     const bool isSparse = bufferDesc.usage & BufferUsageBits::SPARSE;
     NRI_RETURN_ON_FAILURE(this, !isSparse || GetDesc().tiers.sparseResources, Result::UNSUPPORTED, "'tiers.sparseResources' is 0");
+    NRI_RETURN_ON_FAILURE(this, !isSparse || (GetDesc().graphicsAPI != GraphicsAPI::D3D11) || !(bufferDesc.usage & (BufferUsageBits::VERTEX | BufferUsageBits::INDEX | BufferUsageBits::CONSTANT)), Result::UNSUPPORTED, "D3D11: 'SPARSE' buffers cannot have vertex, index or constant buffer usage");
     NRI_RETURN_ON_FAILURE(this, !isSparse || !(bufferDesc.usage & (BufferUsageBits::VIDEO_DECODE | BufferUsageBits::VIDEO_ENCODE)), Result::INVALID_ARGUMENT, "'SPARSE' buffers can't have video usage");
     NRI_RETURN_ON_FAILURE(this, !isSparse || !(bufferDesc.usage & (BufferUsageBits::ACCELERATION_STRUCTURE_STORAGE | BufferUsageBits::MICROMAP_STORAGE)), Result::INVALID_ARGUMENT, "'SPARSE' buffers can't be acceleration structure or micromap storage");
 
@@ -1844,6 +1845,9 @@ NRI_INLINE Result DeviceVal::CreateBuffer(const BufferD3D11Desc& bufferD3D11Desc
     buffer = nullptr;
     if (result == Result::SUCCESS)
         result = WrapImplementation<BufferVal>(buffer, bufferImpl, m_iCoreImpl.DestroyBuffer, true);
+
+    if (result == Result::SUCCESS && (((BufferVal*)buffer)->GetDesc().usage & BufferUsageBits::SPARSE))
+        ((BufferVal*)buffer)->SetMemoryLocation(MemoryLocation::DEVICE);
 
     return result;
 }

@@ -13,6 +13,7 @@ Usage:
 - bind their tiles with "QueueBindSparseMemory"; never bind the whole resource with "BindBufferMemory" / "BindTextureMemory"
 - tile memory must use "MemoryLocation::DEVICE"; memory queries return the size of the whole resource
 - one "Memory" can back tiles of many resources. If "tiers.memory = 0", those resources must belong to one category: buffers, attachments or other textures
+- D3D11: sparse buffers cannot have vertex, index or constant buffer usage
 - when "vma.enable = true", "vma.alignment" must be a multiple of "SPARSE_TILE_SIZE"
 - newly bound tiles have undefined contents, as with placed resources. Initialize them with a copy or a clear of the bound region
 - for attachments, use "CmdClearAttachments" with rects. A barrier from "Layout::UNDEFINED" discards the whole subresource; use it only if all its tiles are new
@@ -21,6 +22,7 @@ Usage:
 To use an externally created resource as sparse in NRI:
 - D3D12: create it with "CreateReservedResource*" and set "reserved = true" in the wrapper descriptor (see "NRIWrapperD3D12.h")
 - VK: enable sparse binding, residency and aliasing when creating it, and pass the creation flags in "vkBufferCreateFlags" / "vkImageCreateFlags" of the wrapper descriptor (see "NRIWrapperVK.h")
+- D3D11: create it with "D3D11_RESOURCE_MISC_TILED"; unbind mappings from external tile pools before binding NRI memory (see "NRIWrapperD3D11.h")
 
 Sparse textures require a color format and "sampleNum = 1":
 - "TEXTURE_2D" requires "FormatSupportBits::SPARSE"; arrays with packed mips also require "tiers.sparseResources >= 4"

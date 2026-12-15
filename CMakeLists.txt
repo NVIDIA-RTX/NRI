@@ -610,6 +610,7 @@ if(NRI_ENABLE_D3D11_SUPPORT)
         "Source/D3D11/FenceD3D11.hpp"
         "Source/D3D11/ImplD3D11.cpp"
         "Source/D3D11/MemoryD3D11.h"
+        "Source/D3D11/MemoryD3D11.hpp"
         "Source/D3D11/PipelineCacheD3D11.h"
         "Source/D3D11/PipelineCacheD3D11.hpp"
         "Source/D3D11/PipelineD3D11.h"

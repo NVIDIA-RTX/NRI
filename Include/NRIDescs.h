@@ -1877,10 +1877,11 @@ NriStruct(TextureRegionDesc) {
     Nri(PlaneBits) planes;
 };
 
+// D3D12: if "memoryAlignment.uploadBufferTextureRow = 1", "offset" and "rowPitch" must still be aligned to the copied format's texel block size
 NriStruct(TextureDataLayoutDesc) {
     uint64_t offset;        // multiple of "memoryAlignment.uploadBufferTextureSlice" (WGPU: also align to the texel block size, or 4 bytes for depth/stencil)
-    uint32_t rowPitch;      // must be a multiple of "uploadBufferTextureRowAlignment"
-    uint32_t slicePitch;    // must be a multiple of "uploadBufferTextureSliceAlignment"
+    uint32_t rowPitch;      // must be a multiple of "memoryAlignment.uploadBufferTextureRow"
+    uint32_t slicePitch;    // must be a multiple of "memoryAlignment.uploadBufferTextureSlice"
 };
 
 NriStruct(UploadHostMemoryToTextureDesc) {
@@ -2378,7 +2379,7 @@ NriStruct(DeviceDesc) {
         bool mutableDescriptorType;                               // see "DescriptorType::MUTABLE"
         bool extendedDynamicState;                                // VK: allows to use "VertexBufferDesc::stride" (dynamic) instead of "VertexStreamDesc::stride" (static). Widely supported
         bool unifiedTextureLayouts;                               // VK: allows to use "GENERAL" everywhere: https://docs.vulkan.org/refpages/latest/refpages/source/VK_KHR_unified_image_layouts.html
-        bool resourceAliasing;                                    // binding multiple distinct texture or buffer objects to overlap the same underlying memory allocation (D3D11: unsupported)
+        bool resourceAliasing;                                    // placing textures or buffers in overlapping memory ranges (D3D11: unsupported); sparse tile aliasing is independent
         bool waveLaneNumControl;                                  // see "ComputePipelineDesc::waveLaneNum"
         bool instanceStepRate;                                    // see "VertexStreamDesc::instanceStepRate"
     } features;

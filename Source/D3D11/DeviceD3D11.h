@@ -31,6 +31,11 @@ struct HostCopyReadbackD3D11 {
     bool useBox;
 };
 
+struct SparseMemoryRangeD3D11 {
+    uint64_t offset;
+    uint64_t size;
+};
+
 struct DeviceD3D11 final : public DeviceBase {
     DeviceD3D11(const CallbackInterface& callbacks, const AllocationCallbacks& allocationCallbacks);
     ~DeviceD3D11();
@@ -57,6 +62,10 @@ struct DeviceD3D11 final : public DeviceBase {
 
     inline ID3D11Buffer* GetZeroBuffer() const {
         return m_ZeroBuffer;
+    }
+
+    inline ID3D11Buffer* GetSparseTilePool() const {
+        return m_SparseTilePool;
     }
 
     inline uint8_t GetImmediateContextVersion() {
@@ -137,6 +146,7 @@ struct DeviceD3D11 final : public DeviceBase {
     Result FillFunctionTable(CoreInterface& table) const override;
     Result FillFunctionTable(HelperInterface& table) const override;
     Result FillFunctionTable(LowLatencyInterface& table) const override;
+    Result FillFunctionTable(SparseInterface& table) const override;
     Result FillFunctionTable(StreamerInterface& table) const override;
     Result FillFunctionTable(SwapChainInterface& table) const override;
     Result FillFunctionTable(UpscalerInterface& table) const override;
@@ -159,6 +169,8 @@ struct DeviceD3D11 final : public DeviceBase {
     Result UploadHostMemoryToTexture(QueueD3D11& queue, const UploadHostMemoryToTextureDesc* copyDescs, uint32_t copyDescNum);
     Result ReadbackTextureToHostMemory(QueueD3D11& queue, const ReadbackTextureToHostMemoryDesc* copyDescs, uint32_t copyDescNum);
     FormatSupportBits GetFormatSupport(Format format) const;
+    Result AllocateSparseMemory(uint64_t size, uint64_t& offset);
+    void FreeSparseMemory(uint64_t offset, uint64_t size);
 
 private:
     Result AcquireHostCopyTexture(const TextureD3D11& texture, uint32_t width, uint32_t height, uint32_t depth, TextureD3D11*& hostCopyTexture, uint32_t& hostCopySubresource);
@@ -182,6 +194,9 @@ private:
     ComPtr<ID3D11DeviceContextBest> m_ImmediateContext;
     ComPtr<ID3D11Multithread> m_Multithread;
     ComPtr<ID3D11Buffer> m_ZeroBuffer;
+    ComPtr<ID3D11Buffer> m_SparseTilePool;
+    Vector<SparseMemoryRangeD3D11> m_FreeSparseRanges;
+    uint64_t m_SparseTilePoolSize = 0;
     Vector<HostCopyTextureD3D11> m_HostCopyTextures;
     uint64_t m_HostCopyTextureCacheSize = 0;
     std::array<Vector<QueueD3D11*>, (size_t)QueueType::MAX_NUM> m_QueueFamilies;
