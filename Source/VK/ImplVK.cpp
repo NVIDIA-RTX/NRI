@@ -925,22 +925,22 @@ Result DeviceVK::FillFunctionTable(MeshShaderInterface& table) const {
 #pragma endregion
 
 //============================================================================================================================================================================================
-#pragma region[  Tiling  ]
+#pragma region[  Sparse  ]
 
-static void NRI_CALL GetTextureTiling(const Texture& texture, TextureTilingDesc& textureTilingDesc) {
-    ((TextureVK&)texture).GetTiling(textureTilingDesc);
+static void NRI_CALL GetTextureSparseDesc(const Texture& texture, TextureSparseDesc& textureSparseDesc) {
+    ((TextureVK&)texture).GetSparseDesc(textureSparseDesc);
 }
 
-static Result NRI_CALL QueueBindTiles(Queue& queue, const BindTilesDesc& bindTilesDesc) {
-    return ((QueueVK&)queue).BindTiles(bindTilesDesc);
+static Result NRI_CALL QueueBindSparseMemory(Queue& queue, const BindSparseMemoryDesc& bindSparseMemoryDesc) {
+    return ((QueueVK&)queue).BindSparseMemory(bindSparseMemoryDesc);
 }
 
-Result DeviceVK::FillFunctionTable(TilingInterface& table) const {
-    if (!m_Desc.tiers.tiledResources)
+Result DeviceVK::FillFunctionTable(SparseInterface& table) const {
+    if (!m_Desc.tiers.sparseResources)
         return Result::UNSUPPORTED;
 
-    table.GetTextureTiling = ::GetTextureTiling;
-    table.QueueBindTiles = ::QueueBindTiles;
+    table.GetTextureSparseDesc = ::GetTextureSparseDesc;
+    table.QueueBindSparseMemory = ::QueueBindSparseMemory;
 
     return Result::SUCCESS;
 }

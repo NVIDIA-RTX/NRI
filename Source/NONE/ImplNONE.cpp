@@ -214,7 +214,7 @@ struct DeviceNONE final : public DeviceBase {
     Result FillFunctionTable(HelperInterface& table) const override;
     Result FillFunctionTable(LowLatencyInterface& table) const override;
     Result FillFunctionTable(MeshShaderInterface& table) const override;
-    Result FillFunctionTable(TilingInterface& table) const override;
+    Result FillFunctionTable(SparseInterface& table) const override;
     Result FillFunctionTable(RayTracingInterface& table) const override;
     Result FillFunctionTable(VideoInterface& table) const override;
     Result FillFunctionTable(StreamerInterface& table) const override;
@@ -978,22 +978,22 @@ Result DeviceNONE::FillFunctionTable(MeshShaderInterface& table) const {
 #pragma endregion
 
 //============================================================================================================================================================================================
-#pragma region[  Tiling  ]
+#pragma region[  Sparse  ]
 
-static void NRI_CALL GetTextureTiling(const Texture&, TextureTilingDesc& textureTilingDesc) {
-    textureTilingDesc = {};
-    textureTilingDesc.tileWidth = 1;
-    textureTilingDesc.tileHeight = 1;
-    textureTilingDesc.tileDepth = 1;
+static void NRI_CALL GetTextureSparseDesc(const Texture&, TextureSparseDesc& textureSparseDesc) {
+    textureSparseDesc = {};
+    textureSparseDesc.tileWidth = 1;
+    textureSparseDesc.tileHeight = 1;
+    textureSparseDesc.tileDepth = 1;
 }
 
-static Result NRI_CALL QueueBindTiles(Queue&, const BindTilesDesc&) {
+static Result NRI_CALL QueueBindSparseMemory(Queue&, const BindSparseMemoryDesc&) {
     return Result::SUCCESS;
 }
 
-Result DeviceNONE::FillFunctionTable(TilingInterface& table) const {
-    table.GetTextureTiling = ::GetTextureTiling;
-    table.QueueBindTiles = ::QueueBindTiles;
+Result DeviceNONE::FillFunctionTable(SparseInterface& table) const {
+    table.GetTextureSparseDesc = ::GetTextureSparseDesc;
+    table.QueueBindSparseMemory = ::QueueBindSparseMemory;
 
     return Result::SUCCESS;
 }

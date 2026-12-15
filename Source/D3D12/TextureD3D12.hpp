@@ -3,18 +3,18 @@
 Result TextureD3D12::Create(const TextureDesc& textureDesc) {
     m_Desc = FixTextureDesc(textureDesc);
 
-    if (!(m_Desc.usage & TextureUsageBits::TILED))
+    if (!(m_Desc.usage & TextureUsageBits::SPARSE))
         return Result::SUCCESS;
 
     D3D12_RESOURCE_DESC1 desc1 = {};
     m_Device.GetResourceDesc(m_Desc, desc1);
 
-    // Tiled textures have a color format
+    Color32f color = GetRenderTargetClearColorD3D(m_Desc.format, m_Desc.optimizedClearValue.color);
     D3D12_CLEAR_VALUE clearValue = {GetDxgiFormat(m_Desc.format).typed};
-    clearValue.Color[0] = m_Desc.optimizedClearValue.color.f.x;
-    clearValue.Color[1] = m_Desc.optimizedClearValue.color.f.y;
-    clearValue.Color[2] = m_Desc.optimizedClearValue.color.f.z;
-    clearValue.Color[3] = m_Desc.optimizedClearValue.color.f.w;
+    clearValue.Color[0] = color.x;
+    clearValue.Color[1] = color.y;
+    clearValue.Color[2] = color.z;
+    clearValue.Color[3] = color.w;
 
     bool isRenderableSurface = desc1.Flags & (D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET | D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL);
 
@@ -29,7 +29,7 @@ Result TextureD3D12::Create(const TextureDesc& textureDesc) {
         NRI_RETURN_ON_BAD_HRESULT(&m_Device, hr, "ID3D12Device::CreateReservedResource");
     }
 
-    InitializeTiling();
+    InitializeSparse();
 
     return Result::SUCCESS;
 }
@@ -41,25 +41,25 @@ Result TextureD3D12::Create(const TextureD3D12Desc& textureD3D12Desc) {
     m_Texture = (ID3D12ResourceBest*)textureD3D12Desc.d3d12Resource;
 
     if (textureD3D12Desc.reserved) {
-        m_Desc.usage |= TextureUsageBits::TILED;
-        InitializeTiling();
+        m_Desc.usage |= TextureUsageBits::SPARSE;
+        InitializeSparse();
     }
 
     return Result::SUCCESS;
 }
 
-void TextureD3D12::InitializeTiling() {
+void TextureD3D12::InitializeSparse() {
     D3D12_PACKED_MIP_INFO packedMipInfo = {};
     D3D12_TILE_SHAPE tileShape = {};
     m_Device->GetResourceTiling(m_Texture, nullptr, &packedMipInfo, &tileShape, nullptr, 0, nullptr);
 
     // The tile shape may be 0 if all mips are packed
-    m_TilingDesc.tileWidth = (Dim_t)tileShape.WidthInTexels;
-    m_TilingDesc.tileHeight = (Dim_t)tileShape.HeightInTexels;
-    m_TilingDesc.tileDepth = (Dim_t)tileShape.DepthInTexels;
-    m_TilingDesc.standardMipNum = packedMipInfo.NumStandardMips;
-    m_TilingDesc.packedMipNum = packedMipInfo.NumPackedMips;
-    m_TilingDesc.packedTileNum = packedMipInfo.NumTilesForPackedMips;
+    m_SparseDesc.tileWidth = (Dim_t)tileShape.WidthInTexels;
+    m_SparseDesc.tileHeight = (Dim_t)tileShape.HeightInTexels;
+    m_SparseDesc.tileDepth = (Dim_t)tileShape.DepthInTexels;
+    m_SparseDesc.standardMipNum = packedMipInfo.NumStandardMips;
+    m_SparseDesc.packedMipNum = packedMipInfo.NumPackedMips;
+    m_SparseDesc.packedTileNum = packedMipInfo.NumTilesForPackedMips;
 }
 
 Result TextureD3D12::Allocate(MemoryLocation memoryLocation, float priority, bool committed) {

@@ -103,7 +103,7 @@ struct DeviceBase : public DebugNameBaseVal {
         return Result::UNSUPPORTED;
     }
 
-    virtual Result FillFunctionTable(TilingInterface&) const {
+    virtual Result FillFunctionTable(SparseInterface&) const {
         return Result::UNSUPPORTED;
     }
 

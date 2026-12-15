@@ -64,9 +64,8 @@ Result TextureVK::Create(const TextureDesc& textureDesc) {
         info.pNext = &externalInfo;
     }
 
-    // A sparse image with these parameters must be supported
-    const bool isTiledSupported = !(m_Desc.usage & TextureUsageBits::TILED) || m_Device.IsTiledTextureSupported(m_Desc);
-    NRI_RETURN_ON_FAILURE(&m_Device, isTiledSupported, Result::UNSUPPORTED, "The tiled texture is not supported by the image or sparse image format queries");
+    const bool isSparseSupported = !(m_Desc.usage & TextureUsageBits::SPARSE) || m_Device.IsSparseTextureSupported(m_Desc);
+    NRI_RETURN_ON_FAILURE(&m_Device, isSparseSupported, Result::UNSUPPORTED, "The sparse texture is not supported by the image or sparse image format queries");
 
     VkImage handle = VK_NULL_HANDLE;
     VkResult vkResult = vk.CreateImage(m_Device, &info, m_Device.GetVkAllocationCallbacks(), &handle);
@@ -74,13 +73,13 @@ Result TextureVK::Create(const TextureDesc& textureDesc) {
 
     m_Handle = handle;
 
-    if (m_Desc.usage & TextureUsageBits::TILED)
-        return InitializeTiling();
+    if (m_Desc.usage & TextureUsageBits::SPARSE)
+        return InitializeSparse();
 
     return Result::SUCCESS;
 }
 
-Result TextureVK::InitializeTiling() {
+Result TextureVK::InitializeSparse() {
     VkImageSparseMemoryRequirementsInfo2 sparseInfo = {VK_STRUCTURE_TYPE_IMAGE_SPARSE_MEMORY_REQUIREMENTS_INFO_2};
     sparseInfo.image = m_Handle;
 
@@ -96,14 +95,14 @@ Result TextureVK::InitializeTiling() {
 
     vk.GetImageSparseMemoryRequirements2(m_Device, &sparseInfo, &requirementNum, requirements);
 
-    // The sparse layout never changes. Expected: one color aspect with standard blocks, no metadata (binding it is not exposed)
+    // NRI exposes color tiles and per-layer mip tails, but no sparse metadata
     bool isColorFound = false;
 
     for (uint32_t i = 0; i < requirementNum; i++) {
         const VkSparseImageMemoryRequirements& sparseMemoryRequirements = requirements[i].memoryRequirements;
         const VkImageAspectFlags aspects = sparseMemoryRequirements.formatProperties.aspectMask;
 
-        NRI_RETURN_ON_FAILURE(&m_Device, !(aspects & VK_IMAGE_ASPECT_METADATA_BIT), Result::UNSUPPORTED, "The tiled texture needs sparse metadata, which is not supported");
+        NRI_RETURN_ON_FAILURE(&m_Device, !(aspects & VK_IMAGE_ASPECT_METADATA_BIT), Result::UNSUPPORTED, "The sparse texture needs sparse metadata, which is not supported");
 
         if (aspects & VK_IMAGE_ASPECT_COLOR_BIT) {
             m_SparseMemoryRequirements = sparseMemoryRequirements;
@@ -112,11 +111,11 @@ Result TextureVK::InitializeTiling() {
     }
 
     const VkSparseImageFormatFlags flags = m_SparseMemoryRequirements.formatProperties.flags;
-    NRI_RETURN_ON_FAILURE(&m_Device, isColorFound && !(flags & VK_SPARSE_IMAGE_FORMAT_NONSTANDARD_BLOCK_SIZE_BIT), Result::UNSUPPORTED, "The tiled texture has no color aspect in standard sparse blocks");
+    NRI_RETURN_ON_FAILURE(&m_Device, isColorFound && !(flags & VK_SPARSE_IMAGE_FORMAT_NONSTANDARD_BLOCK_SIZE_BIT), Result::UNSUPPORTED, "The sparse texture has no color aspect in standard sparse blocks");
 
-    // Packed mips are bound per layer
+    // Each layer must have its own mip tail
     const bool hasPackedMips = m_SparseMemoryRequirements.imageMipTailFirstLod < m_Desc.mipNum;
-    NRI_RETURN_ON_FAILURE(&m_Device, !hasPackedMips || (m_Desc.layerNum == 1) || !(flags & VK_SPARSE_IMAGE_FORMAT_SINGLE_MIPTAIL_BIT), Result::UNSUPPORTED, "The tiled texture array shares one mip tail between layers, which is not supported");
+    NRI_RETURN_ON_FAILURE(&m_Device, !hasPackedMips || (m_Desc.layerNum == 1) || !(flags & VK_SPARSE_IMAGE_FORMAT_SINGLE_MIPTAIL_BIT), Result::UNSUPPORTED, "The sparse texture array shares one mip tail between layers, which is not supported");
 
     return Result::SUCCESS;
 }
@@ -175,9 +174,9 @@ Result TextureVK::Create(const TextureVKDesc& textureVKDesc) {
     m_Handle = (VkImage)textureVKDesc.vkImage;
 
     if (textureVKDesc.vkImageCreateFlags & VK_IMAGE_CREATE_SPARSE_RESIDENCY_BIT) {
-        m_Desc.usage |= TextureUsageBits::TILED;
+        m_Desc.usage |= TextureUsageBits::SPARSE;
 
-        return InitializeTiling();
+        return InitializeSparse();
     }
 
     return Result::SUCCESS;
@@ -270,18 +269,18 @@ void TextureVK::GetMemoryDesc(MemoryLocation memoryLocation, MemoryDesc& memoryD
     m_Device.GetMemoryDesc(memoryLocation, requirements.memoryRequirements, dedicatedRequirements, memoryDesc);
 }
 
-void TextureVK::GetTiling(TextureTilingDesc& textureTilingDesc) const {
+void TextureVK::GetSparseDesc(TextureSparseDesc& textureSparseDesc) const {
     const VkSparseImageMemoryRequirements& sparseMemoryRequirements = m_SparseMemoryRequirements;
     const VkExtent3D& granularity = sparseMemoryRequirements.formatProperties.imageGranularity;
-    Dim_t standardMipNum = (Dim_t)std::min(sparseMemoryRequirements.imageMipTailFirstLod, (uint32_t)m_Desc.mipNum);
+    const Dim_t standardMipNum = (Dim_t)std::min(sparseMemoryRequirements.imageMipTailFirstLod, (uint32_t)m_Desc.mipNum);
 
-    textureTilingDesc = {};
-    textureTilingDesc.tileWidth = (Dim_t)granularity.width;
-    textureTilingDesc.tileHeight = (Dim_t)granularity.height;
-    textureTilingDesc.tileDepth = (Dim_t)granularity.depth;
-    textureTilingDesc.standardMipNum = standardMipNum;
-    textureTilingDesc.packedMipNum = m_Desc.mipNum - standardMipNum;
-    textureTilingDesc.packedTileNum = textureTilingDesc.packedMipNum ? (uint32_t)(sparseMemoryRequirements.imageMipTailSize / TILE_SIZE) : 0;
+    textureSparseDesc = {};
+    textureSparseDesc.tileWidth = (Dim_t)granularity.width;
+    textureSparseDesc.tileHeight = (Dim_t)granularity.height;
+    textureSparseDesc.tileDepth = (Dim_t)granularity.depth;
+    textureSparseDesc.standardMipNum = standardMipNum;
+    textureSparseDesc.packedMipNum = m_Desc.mipNum - standardMipNum;
+    textureSparseDesc.packedTileNum = textureSparseDesc.packedMipNum ? (uint32_t)(sparseMemoryRequirements.imageMipTailSize / SPARSE_TILE_SIZE) : 0;
 }
 
 NRI_INLINE void TextureVK::SetDebugName(const char* name) {

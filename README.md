@@ -56,9 +56,9 @@ Available interfaces:
 - `NRILowLatency.h` - low latency support (aka *NVIDIA REFLEX*)
 - `NRIMeshShader.h` - mesh shaders
 - `NRIRayTracing.h` - ray tracing
+- `NRISparse.h` - sparse resources
 - `NRIStreamer.h` - a convenient way to stream data into resources
 - `NRISwapChain.h` - swap chain and related functionality
-- `NRITiling.h` - tiled resources (aka reserved or sparse)
 - `NRIUpscaler.h` - a configurable collection of common upscalers (*NIS*, *FSR*, *XeSS*, *DLSS-SR*, *DLSS-RR*, *MetalFX*)
 - `NRIVideo.h` - hardware video encoding and decoding
 - `NRIWrapperD3D11.h`, `NRIWrapperD3D12.h`, `NRIWrapperVK.h`, `NRIWrapperMetal.h` - interoperability with native GAPI devices and resources

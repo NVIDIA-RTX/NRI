@@ -70,8 +70,8 @@ private:
     Vector<MicromapVal*> m_Micromaps;
     uint64_t m_Size = 0;
     MemoryType m_Type = 0;
-    uint32_t m_VmaAlignment = 0; // 0 if not a "vma" sub-allocation
-    uint64_t m_BaseOffset = 0;   // in a wrapped native allocation
+    uint32_t m_VmaAlignment = 0;                               // 0 without "vma" suballocation
+    uint64_t m_BaseOffset = 0;                                 // offset in wrapped native memory
     MemoryLocation m_MemoryLocation = MemoryLocation::MAX_NUM; // wrapped object
     Lock m_Lock;
 };

@@ -3,7 +3,7 @@
 Result BufferD3D12::Create(const BufferDesc& bufferDesc) {
     m_Desc = bufferDesc;
 
-    if (m_Desc.usage & BufferUsageBits::TILED) {
+    if (m_Desc.usage & BufferUsageBits::SPARSE) {
         D3D12_RESOURCE_DESC1 desc1 = {};
         m_Device.GetResourceDesc(m_Desc, desc1);
 
@@ -32,7 +32,7 @@ Result BufferD3D12::Create(const BufferD3D12Desc& bufferD3D12Desc) {
     m_Buffer = (ID3D12ResourceBest*)bufferD3D12Desc.d3d12Resource;
 
     if (bufferD3D12Desc.reserved)
-        m_Desc.usage |= BufferUsageBits::TILED;
+        m_Desc.usage |= BufferUsageBits::SPARSE;
 
     return Result::SUCCESS;
 }

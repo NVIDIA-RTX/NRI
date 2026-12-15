@@ -69,9 +69,10 @@ Result AccelerationStructureVK::BindMemory(const MemoryVK* memory, uint64_t offs
         BindBufferMemoryDesc desc = {};
         desc.buffer = (Buffer*)m_Buffer;
         desc.memory = (Memory*)memory;
-        desc.offset = offset;
+        desc.memoryOffset = offset;
 
         Result result = m_Device.BindBufferMemory(&desc, 1);
+
         if (result != Result::SUCCESS)
             return result;
     }

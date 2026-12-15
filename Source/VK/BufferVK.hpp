@@ -53,12 +53,12 @@ Result BufferVK::Create(const BufferDesc& bufferDesc) {
 
     m_Handle = handle;
 
-    // Tiled buffers are never bound to memory as a whole, but have an address
-    if (m_Desc.usage & BufferUsageBits::TILED) {
+    // Sparse buffers have an address before any tiles are bound
+    if (m_Desc.usage & BufferUsageBits::SPARSE) {
         UpdateDeviceAddress();
-        InitializeTiling();
+        InitializeSparse();
 
-        NRI_RETURN_ON_FAILURE(&m_Device, m_SparseAlignment && (TILE_SIZE % m_SparseAlignment) == 0, Result::UNSUPPORTED, "Sparse buffer blocks (%u bytes) don't divide 'TILE_SIZE'", m_SparseAlignment);
+        NRI_RETURN_ON_FAILURE(&m_Device, m_SparseAlignment && (SPARSE_TILE_SIZE % m_SparseAlignment) == 0, Result::UNSUPPORTED, "Sparse buffer blocks (%u bytes) don't divide 'SPARSE_TILE_SIZE'", m_SparseAlignment);
     }
 
     return Result::SUCCESS;
@@ -75,8 +75,8 @@ Result BufferVK::Create(const BufferVKDesc& bufferVKDesc) {
     m_Desc.structureStride = bufferVKDesc.structureStride;
 
     if (bufferVKDesc.vkBufferCreateFlags & VK_BUFFER_CREATE_SPARSE_RESIDENCY_BIT) {
-        m_Desc.usage |= BufferUsageBits::TILED;
-        InitializeTiling();
+        m_Desc.usage |= BufferUsageBits::SPARSE;
+        InitializeSparse();
     }
 
     return Result::SUCCESS;
@@ -247,8 +247,8 @@ Result BufferVK::GetSharedHandle(SharedHandle& sharedHandle) const {
     return m_Device.GetSharedMemoryHandle(m_SharedMemory, m_SharedSize, m_SharedHandle, sharedHandle);
 }
 
-void BufferVK::InitializeTiling() {
-    // Sparse blocks ("alignment") divide "TILE_SIZE", see "tiers.tiledResources"
+void BufferVK::InitializeSparse() {
+    // Native sparse blocks must divide an NRI tile
     MemoryDesc memoryDesc = {};
     GetMemoryDesc(MemoryLocation::DEVICE, memoryDesc);
 

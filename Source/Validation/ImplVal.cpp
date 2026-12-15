@@ -1326,12 +1326,12 @@ static uint32_t NRI_CALL CalculateAllocationNumber(const Device& device, const R
 
     for (uint32_t i = 0; i < resourceGroupDesc.bufferNum; i++) {
         NRI_RETURN_ON_FAILURE(&deviceVal, resourceGroupDesc.buffers[i] != nullptr, 0, "'buffers[%u]' is NULL", i);
-        NRI_RETURN_ON_FAILURE(&deviceVal, !(((BufferVal*)resourceGroupDesc.buffers[i])->GetDesc().usage & BufferUsageBits::TILED), 0, "'buffers[%u]' is tiled (see 'QueueBindTiles')", i);
+        NRI_RETURN_ON_FAILURE(&deviceVal, !(((BufferVal*)resourceGroupDesc.buffers[i])->GetDesc().usage & BufferUsageBits::SPARSE), 0, "'buffers[%u]' is sparse (see 'QueueBindSparseMemory')", i);
     }
 
     for (uint32_t i = 0; i < resourceGroupDesc.textureNum; i++) {
         NRI_RETURN_ON_FAILURE(&deviceVal, resourceGroupDesc.textures[i] != nullptr, 0, "'textures[%u]' is NULL", i);
-        NRI_RETURN_ON_FAILURE(&deviceVal, !(((TextureVal*)resourceGroupDesc.textures[i])->GetDesc().usage & TextureUsageBits::TILED), 0, "'textures[%u]' is tiled (see 'QueueBindTiles')", i);
+        NRI_RETURN_ON_FAILURE(&deviceVal, !(((TextureVal*)resourceGroupDesc.textures[i])->GetDesc().usage & TextureUsageBits::SPARSE), 0, "'textures[%u]' is sparse (see 'QueueBindSparseMemory')", i);
     }
 
     HelperDeviceMemoryAllocator allocator(deviceVal.GetCoreInterface(), (Device&)device);
@@ -1349,12 +1349,12 @@ static Result NRI_CALL AllocateAndBindMemory(Device& device, const ResourceGroup
 
     for (uint32_t i = 0; i < resourceGroupDesc.bufferNum; i++) {
         NRI_RETURN_ON_FAILURE(&deviceVal, resourceGroupDesc.buffers[i] != nullptr, Result::INVALID_ARGUMENT, "'buffers[%u]' is NULL", i);
-        NRI_RETURN_ON_FAILURE(&deviceVal, !(((BufferVal*)resourceGroupDesc.buffers[i])->GetDesc().usage & BufferUsageBits::TILED), Result::INVALID_ARGUMENT, "'buffers[%u]' is tiled (see 'QueueBindTiles')", i);
+        NRI_RETURN_ON_FAILURE(&deviceVal, !(((BufferVal*)resourceGroupDesc.buffers[i])->GetDesc().usage & BufferUsageBits::SPARSE), Result::INVALID_ARGUMENT, "'buffers[%u]' is sparse (see 'QueueBindSparseMemory')", i);
     }
 
     for (uint32_t i = 0; i < resourceGroupDesc.textureNum; i++) {
         NRI_RETURN_ON_FAILURE(&deviceVal, resourceGroupDesc.textures[i] != nullptr, Result::INVALID_ARGUMENT, "'textures[%u]' is NULL", i);
-        NRI_RETURN_ON_FAILURE(&deviceVal, !(((TextureVal*)resourceGroupDesc.textures[i])->GetDesc().usage & TextureUsageBits::TILED), Result::INVALID_ARGUMENT, "'textures[%u]' is tiled (see 'QueueBindTiles')", i);
+        NRI_RETURN_ON_FAILURE(&deviceVal, !(((TextureVal*)resourceGroupDesc.textures[i])->GetDesc().usage & TextureUsageBits::SPARSE), Result::INVALID_ARGUMENT, "'textures[%u]' is sparse (see 'QueueBindSparseMemory')", i);
     }
 
     HelperDeviceMemoryAllocator allocator(deviceVal.GetCoreInterface(), device);
@@ -1548,27 +1548,27 @@ Result DeviceVal::FillFunctionTable(MeshShaderInterface& table) const {
 #pragma endregion
 
 //============================================================================================================================================================================================
-#pragma region[  Tiling  ]
+#pragma region[  Sparse  ]
 
-static void NRI_CALL GetTextureTiling(const Texture& texture, TextureTilingDesc& textureTilingDesc) {
+static void NRI_CALL GetTextureSparseDesc(const Texture& texture, TextureSparseDesc& textureSparseDesc) {
     const TextureVal& textureVal = (TextureVal&)texture;
 
-    textureTilingDesc = {};
-    NRI_RETURN_ON_FAILURE(&textureVal.GetDevice(), textureVal.GetDesc().usage & TextureUsageBits::TILED, ReturnVoid(), "'texture' is not 'TILED'");
+    textureSparseDesc = {};
+    NRI_RETURN_ON_FAILURE(&textureVal.GetDevice(), textureVal.GetDesc().usage & TextureUsageBits::SPARSE, ReturnVoid(), "'texture' is not 'SPARSE'");
 
-    textureVal.GetTilingInterfaceImpl().GetTextureTiling(*textureVal.GetImpl(), textureTilingDesc);
+    textureVal.GetSparseInterfaceImpl().GetTextureSparseDesc(*textureVal.GetImpl(), textureSparseDesc);
 }
 
-static Result NRI_CALL QueueBindTiles(Queue& queue, const BindTilesDesc& bindTilesDesc) {
-    return ((QueueVal&)queue).BindTiles(bindTilesDesc);
+static Result NRI_CALL QueueBindSparseMemory(Queue& queue, const BindSparseMemoryDesc& bindSparseMemoryDesc) {
+    return ((QueueVal&)queue).BindSparseMemory(bindSparseMemoryDesc);
 }
 
-Result DeviceVal::FillFunctionTable(TilingInterface& table) const {
-    if (!m_IsExtSupported.tiling)
+Result DeviceVal::FillFunctionTable(SparseInterface& table) const {
+    if (!m_IsExtSupported.sparse)
         return Result::UNSUPPORTED;
 
-    table.GetTextureTiling = ::GetTextureTiling;
-    table.QueueBindTiles = ::QueueBindTiles;
+    table.GetTextureSparseDesc = ::GetTextureSparseDesc;
+    table.QueueBindSparseMemory = ::QueueBindSparseMemory;
 
     return Result::SUCCESS;
 }

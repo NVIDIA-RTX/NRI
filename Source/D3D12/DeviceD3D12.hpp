@@ -1189,9 +1189,9 @@ void DeviceD3D12::FillDesc(bool disableD3D12EnhancedBarrier) {
     m_Desc.tiers.rayTracing = (uint8_t)std::max(options5.RaytracingTier - D3D12_RAYTRACING_TIER_1_0 + 1, 0);
     m_Desc.tiers.shadingRate = (uint8_t)options6.VariableShadingRateTier;
     m_Desc.tiers.memory = options.ResourceHeapTier == D3D12_RESOURCE_HEAP_TIER_2 ? 1 : 0;
-    m_Desc.tiers.tiledResources = (uint8_t)options.TiledResourcesTier;
-    m_Desc.features.bindTilesOnCompute = m_Desc.tiers.tiledResources != 0;
-    m_Desc.features.bindTilesOnCopy = m_Desc.tiers.tiledResources != 0;
+    m_Desc.tiers.sparseResources = (uint8_t)options.TiledResourcesTier;
+    m_Desc.features.sparseBindingOnCompute = m_Desc.tiers.sparseResources != 0;
+    m_Desc.features.sparseBindingOnCopy = m_Desc.tiers.sparseResources != 0;
 
     if (m_Desc.tiers.rayTracing && m_Desc.shaderModel >= NriShaderModel(6, 9)) {
         m_Desc.tiers.shaderExecutionReordering = 1;
@@ -1525,7 +1525,7 @@ void DeviceD3D12::GetResourceDesc(const BufferDesc& bufferDesc, D3D12_RESOURCE_D
     desc.Flags = GetBufferFlags(bufferDesc.usage);
 
 #if NRI_ENABLE_AGILITY_SDK_SUPPORT
-    if (m_TightAlignmentTier != 0 && !(bufferDesc.usage & BufferUsageBits::TILED)) {
+    if (m_TightAlignmentTier != 0 && !(bufferDesc.usage & BufferUsageBits::SPARSE)) {
         desc.Flags |= D3D12_RESOURCE_FLAG_USE_TIGHT_ALIGNMENT;
 
         // Tight buffer alignment may be smaller than AS and micromap address requirements
@@ -1557,7 +1557,7 @@ void DeviceD3D12::GetResourceDesc(const TextureDesc& textureDesc, D3D12_RESOURCE
         desc.Flags |= D3D12_RESOURCE_FLAG_ALLOW_SIMULTANEOUS_ACCESS;
 
     // https://learn.microsoft.com/en-us/windows/win32/api/d3d12/ne-d3d12-d3d12_texture_layout
-    if (textureDesc.usage & TextureUsageBits::TILED) {
+    if (textureDesc.usage & TextureUsageBits::SPARSE) {
         desc.Layout = D3D12_TEXTURE_LAYOUT_64KB_UNDEFINED_SWIZZLE;
 
         return;
@@ -1586,7 +1586,7 @@ void DeviceD3D12::GetMemoryDesc(MemoryLocation memoryLocation, const D3D12_RESOU
             heapFlags = D3D12_HEAP_FLAG_ALLOW_ONLY_BUFFERS;
         else if (isRTorDS) {
             heapFlags = D3D12_HEAP_FLAG_ALLOW_ONLY_RT_DS_TEXTURES;
-            mustBeDedicated = resourceDesc.Layout != D3D12_TEXTURE_LAYOUT_64KB_UNDEFINED_SWIZZLE; // tiles of tiled textures share memory
+            mustBeDedicated = resourceDesc.Layout != D3D12_TEXTURE_LAYOUT_64KB_UNDEFINED_SWIZZLE; // sparse textures share heap tiles
         } else
             heapFlags = D3D12_HEAP_FLAG_ALLOW_ONLY_NON_RT_DS_TEXTURES;
     }
@@ -2292,7 +2292,8 @@ void DeviceD3D12::ReleaseTransferContext(TransferContextD3D12& context) {
 NRI_INLINE Result BindBufferMemoryD3D12(const BindBufferMemoryDesc* descs, uint32_t descNum) {
     for (uint32_t i = 0; i < descNum; i++) {
         const BindBufferMemoryDesc& desc = descs[i];
-        Result result = ((BufferD3D12*)desc.buffer)->BindMemory(*(MemoryD3D12*)desc.memory, desc.offset);
+        Result result = ((BufferD3D12*)desc.buffer)->BindMemory(*(MemoryD3D12*)desc.memory, desc.memoryOffset);
+
         if (result != Result::SUCCESS)
             return result;
     }
@@ -2303,7 +2304,8 @@ NRI_INLINE Result BindBufferMemoryD3D12(const BindBufferMemoryDesc* descs, uint3
 NRI_INLINE Result BindTextureMemoryD3D12(const BindTextureMemoryDesc* descs, uint32_t descNum) {
     for (uint32_t i = 0; i < descNum; i++) {
         const BindTextureMemoryDesc& desc = descs[i];
-        Result result = ((TextureD3D12*)desc.texture)->BindMemory(*(MemoryD3D12*)desc.memory, desc.offset);
+        Result result = ((TextureD3D12*)desc.texture)->BindMemory(*(MemoryD3D12*)desc.memory, desc.memoryOffset);
+
         if (result != Result::SUCCESS)
             return result;
     }
@@ -2314,7 +2316,8 @@ NRI_INLINE Result BindTextureMemoryD3D12(const BindTextureMemoryDesc* descs, uin
 NRI_INLINE Result BindAccelerationStructureMemoryD3D12(const BindAccelerationStructureMemoryDesc* descs, uint32_t descNum) {
     for (uint32_t i = 0; i < descNum; i++) {
         const BindAccelerationStructureMemoryDesc& desc = descs[i];
-        Result result = ((AccelerationStructureD3D12*)desc.accelerationStructure)->BindMemory(*(MemoryD3D12*)desc.memory, desc.offset);
+        Result result = ((AccelerationStructureD3D12*)desc.accelerationStructure)->BindMemory(*(MemoryD3D12*)desc.memory, desc.memoryOffset);
+
         if (result != Result::SUCCESS)
             return result;
     }
@@ -2325,7 +2328,8 @@ NRI_INLINE Result BindAccelerationStructureMemoryD3D12(const BindAccelerationStr
 NRI_INLINE Result BindMicromapMemoryD3D12(const BindMicromapMemoryDesc* descs, uint32_t descNum) {
     for (uint32_t i = 0; i < descNum; i++) {
         const BindMicromapMemoryDesc& desc = descs[i];
-        Result result = ((MicromapD3D12*)desc.micromap)->BindMemory(*(MemoryD3D12*)desc.memory, desc.offset);
+        Result result = ((MicromapD3D12*)desc.micromap)->BindMemory(*(MemoryD3D12*)desc.memory, desc.memoryOffset);
+
         if (result != Result::SUCCESS)
             return result;
     }
@@ -2381,16 +2385,17 @@ NRI_INLINE FormatSupportBits DeviceD3D12::GetFormatSupport(Format format) const 
         if (supportBits & FormatSupportBits::STORAGE_BUFFER)
             UPDATE_SUPPORT2_BITS(anyAtomics, FormatSupportBits::STORAGE_BUFFER_ATOMICS);
 
-        // Tiled textures have a color format
-        const bool isTiled = m_Desc.tiers.tiledResources && !formatProps.isDepth && !formatProps.isStencil && (formatSupport.Support2 & D3D12_FORMAT_SUPPORT2_TILED);
+        // Sparse depth-stencil textures are not exposed
+        const bool isSparse = m_Desc.tiers.sparseResources && !formatProps.isDepth && !formatProps.isStencil && (formatSupport.Support2 & D3D12_FORMAT_SUPPORT2_TILED);
 
-        if (isTiled && (formatSupport.Support1 & D3D12_FORMAT_SUPPORT1_TEXTURE2D))
-            supportBits |= FormatSupportBits::TILED;
+        if (isSparse && (formatSupport.Support1 & D3D12_FORMAT_SUPPORT1_TEXTURE2D))
+            supportBits |= FormatSupportBits::SPARSE;
 
-        if (isTiled && m_Desc.tiers.tiledResources >= 3 && (formatSupport.Support1 & D3D12_FORMAT_SUPPORT1_TEXTURE3D))
-            supportBits |= FormatSupportBits::TILED_3D;
+        if (isSparse && m_Desc.tiers.sparseResources >= 3 && (formatSupport.Support1 & D3D12_FORMAT_SUPPORT1_TEXTURE3D))
+            supportBits |= FormatSupportBits::SPARSE_3D;
 
         D3D12_FEATURE_DATA_MULTISAMPLE_QUALITY_LEVELS qualityLevels = {dxgiFormat};
+
         for (uint32_t i = 0; i < 3; i++) {
             qualityLevels.SampleCount = 2 << i;
             if (SUCCEEDED(CheckFeatureSupport(D3D12_FEATURE_MULTISAMPLE_QUALITY_LEVELS, &qualityLevels, sizeof(qualityLevels))) && qualityLevels.NumQualityLevels > 0)

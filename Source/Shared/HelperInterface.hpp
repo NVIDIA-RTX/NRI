@@ -626,7 +626,7 @@ void HelperDeviceMemoryAllocator::FillMemoryBindingDescs(Buffer* const* buffers,
         BindBufferMemoryDesc& desc = m_BufferBindingDescs.emplace_back();
         desc.memory = &memory;
         desc.buffer = buffers[i];
-        desc.offset = bufferOffsets[i];
+        desc.memoryOffset = bufferOffsets[i];
     }
 }
 
@@ -637,6 +637,6 @@ void HelperDeviceMemoryAllocator::FillMemoryBindingDescs(Texture* const* texture
         BindTextureMemoryDesc& desc = m_TextureBindingDescs.emplace_back();
         desc.memory = &memory;
         desc.texture = textures[i];
-        desc.offset = textureOffsets[i];
+        desc.memoryOffset = textureOffsets[i];
     }
 }

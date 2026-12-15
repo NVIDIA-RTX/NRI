@@ -28,8 +28,8 @@ struct TextureD3D12 final : public DebugNameBase {
         return GetDimension(GraphicsAPI::D3D12, m_Desc, dimensionIndex, mip);
     }
 
-    inline const TextureTilingDesc& GetTilingDesc() const {
-        return m_TilingDesc;
+    inline const TextureSparseDesc& GetSparseDesc() const {
+        return m_SparseDesc;
     }
 
     Result Create(const TextureDesc& textureDesc);
@@ -47,13 +47,13 @@ struct TextureD3D12 final : public DebugNameBase {
     }
 
 private:
-    void InitializeTiling();
+    void InitializeSparse();
 
     DeviceD3D12& m_Device;
     ComPtr<ID3D12ResourceBest> m_Texture;
     ComPtr<D3D12MA::Allocation> m_VmaAllocation = nullptr;
     TextureDesc m_Desc = {};
-    TextureTilingDesc m_TilingDesc = {}; // tiled textures
+    TextureSparseDesc m_SparseDesc = {}; // sparse textures
 };
 
 } // namespace nri
