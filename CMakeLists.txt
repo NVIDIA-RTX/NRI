@@ -243,7 +243,7 @@ if(NRI_ENABLE_VK_SUPPORT)
         DOWNLOAD_EXTRACT_TIMESTAMP 1
         DOWNLOAD_NO_PROGRESS 1
         SOURCE_SUBDIR "ignore CMakeLists.txt"
-        URL "https://github.com/KhronosGroup/Vulkan-Headers/archive/refs/tags/v1.4.369.zip" # 370+ removes "VK_KHR_portability_subset", which MoltenVK needs
+        URL "https://github.com/KhronosGroup/Vulkan-Headers/archive/refs/tags/v1.4.371.zip"
     )
     list(APPEND DEPS vulkan_headers)
 
@@ -310,7 +310,7 @@ if(NRI_ENABLE_D3D12_SUPPORT)
         DOWNLOAD_EXTRACT_TIMESTAMP 1
         DOWNLOAD_NO_PROGRESS 1
         SOURCE_SUBDIR "ignore CMakeLists.txt"
-        URL "https://github.com/GPUOpen-LibrariesAndSDKs/D3D12MemoryAllocator/archive/600949266be004553f74c9ef809384380a9d44cf.zip"
+        URL "https://github.com/GPUOpen-LibrariesAndSDKs/D3D12MemoryAllocator/archive/effc7adce42a12b4fec956826baaff19d7e26b19.zip"
     )
     list(APPEND DEPS d3d12ma)
 endif()
