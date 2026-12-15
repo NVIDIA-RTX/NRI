@@ -1680,6 +1680,20 @@ void CommandBufferWGPU::DispatchIndirect(const Buffer& buffer, uint64_t offset) 
     wgpuComputePassEncoderDispatchWorkgroupsIndirect(m_ComputePass, (BufferWGPU&)buffer, offset);
 }
 
+WGPUBuffer CommandBufferWGPU::CreateTemporaryBuffer(uint64_t size, WGPUBufferUsage usage) {
+    WGPUBufferDescriptor desc = WGPU_BUFFER_DESCRIPTOR_INIT;
+    desc.size = size;
+    desc.usage = usage;
+
+    WGPUBuffer buffer = wgpuDeviceCreateBuffer(m_Device, &desc);
+    if (buffer)
+        m_TemporaryBuffers.push_back(buffer);
+    else
+        m_Result = Result::OUT_OF_MEMORY;
+
+    return buffer;
+}
+
 void CommandBufferWGPU::CopyBuffer(Buffer& dstBuffer, uint64_t dstOffset, const Buffer& srcBuffer, uint64_t srcOffset, uint64_t size) {
     const BufferWGPU& srcBufferWGPU = (const BufferWGPU&)srcBuffer;
     BufferWGPU& dstBufferWGPU = (BufferWGPU&)dstBuffer;
@@ -1706,7 +1720,20 @@ void CommandBufferWGPU::CopyBuffer(Buffer& dstBuffer, uint64_t dstOffset, const 
     }
 
     EndPass();
-    wgpuCommandEncoderCopyBufferToBuffer(m_CommandEncoder, srcBufferWGPU, srcOffset, dstBufferWGPU, dstOffset, copySize);
+
+    // WebGPU requires distinct source and destination buffers
+    if ((WGPUBuffer)srcBufferWGPU == (WGPUBuffer)dstBufferWGPU) {
+        if (srcOffset == dstOffset)
+            return;
+
+        WGPUBuffer temporary = CreateTemporaryBuffer(copySize, WGPUBufferUsage_CopySrc | WGPUBufferUsage_CopyDst);
+        if (!temporary)
+            return;
+
+        wgpuCommandEncoderCopyBufferToBuffer(m_CommandEncoder, srcBufferWGPU, srcOffset, temporary, 0, copySize);
+        wgpuCommandEncoderCopyBufferToBuffer(m_CommandEncoder, temporary, 0, dstBufferWGPU, dstOffset, copySize);
+    } else
+        wgpuCommandEncoderCopyBufferToBuffer(m_CommandEncoder, srcBufferWGPU, srcOffset, dstBufferWGPU, dstOffset, copySize);
 }
 
 void CommandBufferWGPU::CopyTexture(Texture& dstTexture, const TextureRegionDesc* dstRegion, const Texture& srcTexture, const TextureRegionDesc* srcRegion) {
@@ -1739,11 +1766,34 @@ void CommandBufferWGPU::CopyTexture(Texture& dstTexture, const TextureRegionDesc
     }
 }
 
-void CommandBufferWGPU::UploadBufferToTexture(Texture& dstTexture, const TextureRegionDesc& dstRegion, const Buffer& srcBuffer, const TextureDataLayoutDesc& srcDataLayout) {
-    EndPass();
+bool CommandBufferWGPU::CheckTextureCopyLayout(Format format, const TextureDataLayoutDesc& layout) {
+    const FormatProps& props = GetFormatProps(format);
+    uint32_t alignment = (props.isDepth || props.isStencil) ? 4 : props.stride;
+    if (!alignment || layout.offset % alignment) {
+        NRI_REPORT_WARNING(&m_Device, "texture copy buffer offset must be aligned to %u bytes", alignment);
+        m_Result = Result::INVALID_ARGUMENT;
 
+        return false;
+    }
+
+    uint32_t rowAlignment = m_Device.GetDesc().memoryAlignment.uploadBufferTextureRow;
+    if (layout.rowPitch % rowAlignment || (layout.slicePitch && (!layout.rowPitch || layout.slicePitch % layout.rowPitch))) {
+        NRI_REPORT_WARNING(&m_Device, "texture copy row pitch must be aligned to %u bytes and slice pitch must contain whole rows", rowAlignment);
+        m_Result = Result::INVALID_ARGUMENT;
+
+        return false;
+    }
+
+    return true;
+}
+
+void CommandBufferWGPU::UploadBufferToTexture(Texture& dstTexture, const TextureRegionDesc& dstRegion, const Buffer& srcBuffer, const TextureDataLayoutDesc& srcDataLayout) {
     TextureWGPU& textureWGPU = (TextureWGPU&)dstTexture;
     const TextureDesc& textureDesc = textureWGPU.GetDesc();
+    if (!CheckTextureCopyLayout(textureDesc.format, srcDataLayout))
+        return;
+
+    EndPass();
 
     WGPUTexelCopyBufferInfo src = WGPU_TEXEL_COPY_BUFFER_INFO_INIT;
     src.buffer = (BufferWGPU&)srcBuffer;
@@ -1760,10 +1810,12 @@ void CommandBufferWGPU::UploadBufferToTexture(Texture& dstTexture, const Texture
 }
 
 void CommandBufferWGPU::ReadbackTextureToBuffer(Buffer& dstBuffer, const TextureDataLayoutDesc& dstDataLayout, const Texture& srcTexture, const TextureRegionDesc& srcRegion) {
-    EndPass();
-
     const TextureWGPU& textureWGPU = (const TextureWGPU&)srcTexture;
     const TextureDesc& textureDesc = textureWGPU.GetDesc();
+    if (!CheckTextureCopyLayout(textureDesc.format, dstDataLayout))
+        return;
+
+    EndPass();
 
     WGPUTexelCopyTextureInfo src = {};
     FillTexelCopyTexture(src, textureWGPU, srcRegion);
@@ -2010,22 +2062,24 @@ void CommandBufferWGPU::CopyQueries(const QueryPool& queryPool, uint32_t offset,
     if (!queryDataSize)
         return;
 
-    if (dstBufferWGPU.IsHostReadback()) {
-        WGPUBufferDescriptor desc = WGPU_BUFFER_DESCRIPTOR_INIT;
-        desc.size = Align(std::max<uint64_t>(queryDataSize, 4), 4);
-        desc.usage = WGPUBufferUsage_QueryResolve | WGPUBufferUsage_CopySrc;
+    uint64_t dstSize = dstBufferWGPU.GetSize();
+    if (dstOffset > dstSize || queryDataSize > dstSize - dstOffset || (dstOffset & 3)) {
+        NRI_REPORT_WARNING(&m_Device, "query copy must fit in the destination buffer at a 4-byte aligned offset");
+        m_Result = Result::INVALID_ARGUMENT;
 
-        WGPUBuffer resolveBuffer = wgpuDeviceCreateBuffer(m_Device, &desc);
-        if (!resolveBuffer)
-            return;
-
-        m_TemporaryBuffers.push_back(resolveBuffer);
-        wgpuCommandEncoderResolveQuerySet(m_CommandEncoder, queryPoolWGPU, offset, num, resolveBuffer, 0);
-        wgpuCommandEncoderCopyBufferToBuffer(m_CommandEncoder, resolveBuffer, 0, dstBufferWGPU, dstOffset, queryDataSize);
         return;
     }
 
-    wgpuCommandEncoderResolveQuerySet(m_CommandEncoder, queryPoolWGPU, offset, num, dstBufferWGPU, dstOffset);
+    // Native query resolves require 256-byte offsets and cannot target a mapped-read buffer
+    if (dstBufferWGPU.IsHostReadback() || (dstOffset & 255)) {
+        WGPUBuffer resolveBuffer = CreateTemporaryBuffer(queryDataSize, WGPUBufferUsage_QueryResolve | WGPUBufferUsage_CopySrc);
+        if (!resolveBuffer)
+            return;
+
+        wgpuCommandEncoderResolveQuerySet(m_CommandEncoder, queryPoolWGPU, offset, num, resolveBuffer, 0);
+        wgpuCommandEncoderCopyBufferToBuffer(m_CommandEncoder, resolveBuffer, 0, dstBufferWGPU, dstOffset, queryDataSize);
+    } else
+        wgpuCommandEncoderResolveQuerySet(m_CommandEncoder, queryPoolWGPU, offset, num, dstBufferWGPU, dstOffset);
 }
 
 void CommandBufferWGPU::BeginAnnotation(const char* name, uint32_t bgra) {

@@ -1,6 +1,7 @@
 // © 2026 NVIDIA Corporation
 
 #include <algorithm>
+#include <atomic>
 #include <condition_variable>
 #include <cstdio>
 #include <mutex>

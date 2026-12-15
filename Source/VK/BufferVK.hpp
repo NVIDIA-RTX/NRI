@@ -314,7 +314,7 @@ NRI_INLINE void* BufferVK::Map(uint64_t offset, uint64_t size) {
     NRI_CHECK(m_MappedMemory, "No CPU access");
 
     if (size == WHOLE_SIZE)
-        size = m_Desc.size;
+        size = m_Desc.size - offset;
 
     m_MappedMemoryRangeSize = size;
     m_MappedMemoryRangeOffset = offset;

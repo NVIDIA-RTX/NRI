@@ -1870,7 +1870,7 @@ NriStruct(TextureRegionDesc) {
 };
 
 NriStruct(TextureDataLayoutDesc) {
-    uint64_t offset;        // a buffer offset must be a multiple of "uploadBufferTextureSliceAlignment" (data placement alignment)
+    uint64_t offset;        // multiple of "memoryAlignment.uploadBufferTextureSlice" (WGPU: also align to the texel block size, or 4 bytes for depth/stencil)
     uint32_t rowPitch;      // must be a multiple of "uploadBufferTextureRowAlignment"
     uint32_t slicePitch;    // must be a multiple of "uploadBufferTextureSliceAlignment"
 };

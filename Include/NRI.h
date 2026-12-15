@@ -215,7 +215,7 @@ NriStruct(CoreInterface) {
         void                (NRI_CALL *CmdResetQueries)             (NriRef(CommandBuffer) commandBuffer, NriRef(QueryPool) queryPool, uint32_t offset, uint32_t num); // can't be used with a COPY queue
         void                (NRI_CALL *CmdBeginQuery)               (NriRef(CommandBuffer) commandBuffer, NriRef(QueryPool) queryPool, uint32_t offset);
         void                (NRI_CALL *CmdEndQuery)                 (NriRef(CommandBuffer) commandBuffer, NriRef(QueryPool) queryPool, uint32_t offset); // writes a timestamp for timestamp query pools
-        void                (NRI_CALL *CmdCopyQueries)              (NriRef(CommandBuffer) commandBuffer, const NriRef(QueryPool) queryPool, uint32_t offset, uint32_t num, NriRef(Buffer) dstBuffer, uint64_t dstOffset);
+        void                (NRI_CALL *CmdCopyQueries)              (NriRef(CommandBuffer) commandBuffer, const NriRef(QueryPool) queryPool, uint32_t offset, uint32_t num, NriRef(Buffer) dstBuffer, uint64_t dstOffset); // WGPU: "dstOffset" must be 4-byte aligned
 
         // Annotations for profiling tools: command buffer
         void                (NRI_CALL *CmdBeginAnnotation)          (NriRef(CommandBuffer) commandBuffer, const char* name, uint32_t bgra);
@@ -249,7 +249,7 @@ NriStruct(CoreInterface) {
     // D3D12/VK: map persistently, D3D11: maps on demand
     // VK: "Unmap" may flush non-coherent memory.
     // WGPU: an unaligned upload may wait for GPU readback to preserve adjacent bytes
-    void*               (NRI_CALL *MapBuffer)                       (NriRef(Buffer) buffer, uint64_t offset, uint64_t size);
+    void*               (NRI_CALL *MapBuffer)                       (NriRef(Buffer) buffer, uint64_t offset, uint64_t size); // "WHOLE_SIZE" maps from "offset" to the end of the buffer
     void                (NRI_CALL *UnmapBuffer)                     (NriRef(Buffer) buffer);
 
     // Synchronous host copies

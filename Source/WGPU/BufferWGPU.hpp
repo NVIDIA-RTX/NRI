@@ -59,7 +59,7 @@ Result BufferWGPU::SetHostVisible(MemoryLocation memoryLocation) {
 }
 
 void* BufferWGPU::Map(uint64_t offset, uint64_t size) {
-    if (offset > m_Desc.size || (size != WHOLE_SIZE && size > m_Desc.size - offset)) {
+    if (offset >= m_Desc.size || (size != WHOLE_SIZE && size > m_Desc.size - offset)) {
         NRI_REPORT_WARNING(&m_Device, "invalid buffer map range");
 
         return nullptr;
@@ -70,7 +70,7 @@ void* BufferWGPU::Map(uint64_t offset, uint64_t size) {
 
     if (m_MemoryLocation == MemoryLocation::HOST_READBACK) {
         struct MapContext {
-            bool completed;
+            std::atomic<bool> completed = false;
             WGPUMapAsyncStatus status;
         } context = {};
 
@@ -79,8 +79,8 @@ void* BufferWGPU::Map(uint64_t offset, uint64_t size) {
         callbackInfo.userdata1 = &context;
         callbackInfo.callback = [](WGPUMapAsyncStatus status, WGPUStringView, void* userdata1, void*) {
             MapContext& context = *(MapContext*)userdata1;
-            context.completed = true;
             context.status = status;
+            context.completed.store(true, std::memory_order_release);
         };
 
         size_t mapOffset = (size_t)(m_MapOffset & ~7ull);
@@ -88,7 +88,7 @@ void* BufferWGPU::Map(uint64_t offset, uint64_t size) {
         wgpuBufferMapAsync(m_Buffer, WGPUMapMode_Read, mapOffset, mapSize, callbackInfo);
 
         // Poll the device so the readback callback can complete before we return
-        while (!context.completed) {
+        while (!context.completed.load(std::memory_order_acquire)) {
             wgpuDevicePoll(m_Device, WGPU_TRUE, nullptr);
             wgpuInstanceProcessEvents(m_Device.GetInstance());
         }

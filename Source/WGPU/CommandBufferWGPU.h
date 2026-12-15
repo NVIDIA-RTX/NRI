@@ -142,6 +142,8 @@ private:
     bool SetScissorRect(const Rect& rect);
     bool BindDescriptorSets(BindPoint bindPoint);
     void ReleaseTransientObjects();
+    WGPUBuffer CreateTemporaryBuffer(uint64_t size, WGPUBufferUsage usage);
+    bool CheckTextureCopyLayout(Format format, const TextureDataLayoutDesc& layout);
     void ReleaseRootBindGroups();
     void MarkDescriptorSetDirty(BindPoint bindPoint, uint32_t bindGroupIndex);
     void MarkDescriptorSetsDirty(BindPoint bindPoint);
