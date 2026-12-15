@@ -11,12 +11,25 @@ Apply these rules to changes under `Include`, `Source`, CMake, and build scripts
 
 - Preserve CRLF and C++17 compatibility.
 - Use the repository `.clang-format`: 4 spaces, no tabs, attached braces, left pointer/reference alignment, unlimited columns, preserved include blocks, and case-sensitive include sorting.
-- Leave an empty line before `return`, `if`, `for`, `while`, and `switch` in touched code.
+- Use `const` selectively for locals when it communicates a meaningful invariant. Ordinary temporaries do not need it just because they are assigned once.
+- Leave an empty line before `return`, `if`, `for`, `while`, and `switch` in touched code. Keep a local predicate directly above the `if` when it serves only that block, with no blank line between them. If several logical blocks use it, declare it before the first use and keep a blank line between the declaration and the first block.
 - Parenthesize compound conditions used by the conditional (`?:`) operator, for example: `(isEnabled && value != 0) ? enabled : disabled`.
 - Parenthesize arithmetic subexpressions used as comparison operands in compound conditions, for example: `offsetA < (offsetB + numB) && offsetB < (offsetA + numA)`.
 - Use existing NRI macros and patterns.
 - Preserve the public C/C++ facade: `NriStruct`, `NriEnum`, `NriBits`, `NriRef`, `NriPtr`, `NriNamespaceBegin/End`, `NriOptional`, `NriOut`, and `NRI_CALL`.
 - Avoid unrelated churn and preserve user changes. Mark an unavoidable unrelated fix with `FIXED BY AI`.
+
+## Comments
+
+Prefer fewer comments. Keep them short and easy to read. Explain why the code is written that way when the intent, constraint, or invariant is hard to infer. Short labels that name and separate logical blocks are welcome when they help readers scan a function. Remove comments that restate what the code already makes clear.
+
+Start the text after `// TODO:` with a lowercase letter unless the first word has fixed capitalization, such as an acronym or a code identifier. In comment prose, put macro names, function names, and filenames in double quotes. Keep code examples valid as written.
+
+Treat consecutive `//` comment lines as one comment block. For a block containing multiple sentences, use normal sentence punctuation, including periods at the ends of intermediate sentences, but omit the final period of the entire block. For a single-sentence comment, omit its final period.
+
+### Public API comments
+
+Start backend-specific notes with `GAPI: note`, using the NRI backend name. Group backends with the same behavior using a slash. When comparing backends, put D3D11 and WGPU after the others, for example `D3D12/VK: map persistently, D3D11: maps on demand`.
 
 ## Source Organization
 

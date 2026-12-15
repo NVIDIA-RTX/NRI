@@ -25,7 +25,7 @@ struct SamplerDescriptorWriteDataVK {
 };
 
 static inline Result FlushDescriptorWrites(BufferVK& heap, VkHostAddressRangeEXT* writes, uint32_t writeNum) {
-    // Non-coherent memory requires explicit flushing. Writes can target arbitrary descriptor indices, so sort them by address before merging ranges that share a non-coherent atom.
+    // Sort writes by address so each non-coherent atom is flushed only once
     std::sort(writes, writes + writeNum, [](const VkHostAddressRangeEXT& a, const VkHostAddressRangeEXT& b) { return (uintptr_t)a.address < (uintptr_t)b.address; });
 
     const uint64_t atomSize = heap.GetDevice().GetNonCoherentAtomSize();

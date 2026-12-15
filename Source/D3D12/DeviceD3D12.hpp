@@ -312,10 +312,8 @@ static bool IsVideoDecodeCodecSupported(ID3D12VideoDevice* videoDevice, VideoCod
 
 static bool CanUseSmallAlignment(const D3D12_RESOURCE_DESC1& desc, const FormatProps& formatProps) {
     // https://learn.microsoft.com/en-us/windows/win32/api/d3d12/ns-d3d12-d3d12_resource_desc#alignment
-    // WTF, MS? You never explained the hidden logic behind "small alignment" assuming "GetResourceAllocationInfo" usage, which just
-    // throws a debug error, if a user wants to check the support. And the error is what we want to avoid! Thanks for the "chicken-egg" problem!
+    // Check eligibility locally because probing unsupported small alignment with "GetResourceAllocationInfo" triggers a debug error
 
-    // Global restrictions
     if (desc.Flags & (D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET | D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL))
         return false;
 
@@ -612,7 +610,7 @@ Result DeviceD3D12::Create(const DeviceCreationDesc& desc, const DeviceCreationD
                 D3D12_MESSAGE_ID_CREATEPIPELINELIBRARY_INVALIDLIBRARYBLOB,
 #if NRI_ENABLE_AGILITY_SDK_SUPPORT
                 // Barrier-only command lists are needed for layout transitions around synchronous host copies.
-                // Replacing their synchronization scopes with NONE / NO_ACCESS triggers invalid barrier access validation after a copy.
+                // Replacing their synchronization scopes with NONE / NO_ACCESS triggers invalid barrier access validation after a copy
                 D3D12_MESSAGE_ID_NON_OPTIMAL_BARRIER_ONLY_EXECUTE_COMMAND_LISTS,
 #else
                 // Descriptor validation doesn't understand acceleration structures used outside of RAYGEN shaders
@@ -725,17 +723,14 @@ Result DeviceD3D12::Create(const DeviceCreationDesc& desc, const DeviceCreationD
         NRI_RETURN_ON_BAD_HRESULT(this, hr, "ID3D12Device::CreateCommittedResource");
     }
 
-    // Fill desc
     m_IsMemoryZeroInitializationEnabled = desc.enableMemoryZeroInitialization;
 
     FillDesc(desc.disableD3D12EnhancedBarriers);
 
-    // Create indirect command signatures
     m_DispatchCommandSignature = CreateCommandSignature(D3D12_INDIRECT_ARGUMENT_TYPE_DISPATCH, sizeof(DispatchDesc), nullptr, ROOT_CONSTANT_UNUSED, ROOT_CONSTANT_UNUSED);
     if (m_Desc.tiers.rayTracing >= 2)
         m_DispatchRaysCommandSignature = CreateCommandSignature(D3D12_INDIRECT_ARGUMENT_TYPE_DISPATCH_RAYS, sizeof(DispatchRaysIndirectDesc), nullptr, ROOT_CONSTANT_UNUSED, ROOT_CONSTANT_UNUSED);
 
-    // Create VMA
     HRESULT hr = CreateVma();
     NRI_RETURN_ON_BAD_HRESULT(this, hr, "D3D12MA::CreateAllocator");
 
@@ -766,7 +761,7 @@ HRESULT DeviceD3D12::CreateVma() {
     allocatorDesc.pDevice = m_Device;
     allocatorDesc.pAdapter = m_Adapter;
     allocatorDesc.Flags = (D3D12MA::ALLOCATOR_FLAGS)flags;
-    allocatorDesc.PreferredBlockSize = 0; // = D3D12MA_DEFAULT_BLOCK_SIZE
+    allocatorDesc.PreferredBlockSize = 0; // = "D3D12MA_DEFAULT_BLOCK_SIZE"
 
     if (!GetAllocationCallbacks().disable3rdPartyAllocationCallbacks)
         allocatorDesc.pAllocationCallbacks = &allocationCallbacks;
@@ -946,7 +941,7 @@ void DeviceD3D12::FillDesc(bool disableD3D12EnhancedBarrier) {
     hr = CheckFeatureSupport(D3D12_FEATURE_ASYNC_COMMANDS, &asyncCommands, sizeof(asyncCommands));
     m_HasNativeAsyncCommands = SUCCEEDED(hr) && asyncCommands.Impl == D3D12_ASYNC_COMMANDS_IMPL_NATIVE;
     // TODO: evaluate native "ID3D12GraphicsCommandList12" batched copies and "ClearTextureSubresources", "ClearBoundRenderTargetViews", "ClearBoundDepthStencilView" and "FillBuffers".
-    // Preserve enhanced-barrier synchronization and legacy fallbacks when adopting these commands.
+    // Preserve enhanced-barrier synchronization and legacy fallbacks when adopting these commands
 
 #else
     m_Desc.memoryAlignment.uploadBufferTextureRow = D3D12_TEXTURE_DATA_PITCH_ALIGNMENT;
@@ -1361,7 +1356,6 @@ void DeviceD3D12::InitializeAmdExt(AGSContext* agsContext, bool isImported) {
         return;
     }
 
-    // Get functions
     m_AmdExt.Initialize = (AGS_INITIALIZE)GetSharedLibraryFunction(*agsLibrary, "agsInitialize");
     m_AmdExt.Deinitialize = (AGS_DEINITIALIZE)GetSharedLibraryFunction(*agsLibrary, "agsDeInitialize");
     m_AmdExt.CreateDeviceD3D12 = (AGS_DRIVEREXTENSIONSDX12_CREATEDEVICE)GetSharedLibraryFunction(*agsLibrary, "agsDriverExtensionsDX12_CreateDevice");
@@ -1381,7 +1375,6 @@ void DeviceD3D12::InitializeAmdExt(AGSContext* agsContext, bool isImported) {
         return;
     }
 
-    // Initialize
     AGSGPUInfo gpuInfo = {};
     AGSConfiguration config = {};
     if (!agsContext) {
@@ -1406,7 +1399,6 @@ void DeviceD3D12::InitializePixExt() {
     if (!pixLibrary)
         return;
 
-    // Get functions
     m_Pix.BeginEventOnCommandList = (PIX_BEGINEVENTONCOMMANDLIST)GetSharedLibraryFunction(*pixLibrary, "PIXBeginEventOnCommandList");
     m_Pix.EndEventOnCommandList = (PIX_ENDEVENTONCOMMANDLIST)GetSharedLibraryFunction(*pixLibrary, "PIXEndEventOnCommandList");
     m_Pix.SetMarkerOnCommandList = (PIX_SETMARKERONCOMMANDLIST)GetSharedLibraryFunction(*pixLibrary, "PIXSetMarkerOnCommandList");
@@ -1502,7 +1494,7 @@ DescriptorHandleCPU DeviceD3D12::GetDescriptorHandleCPU(const DescriptorHandle& 
 constexpr std::array<D3D12_HEAP_TYPE, (size_t)MemoryLocation::MAX_NUM> g_HeapTypes = {
     D3D12_HEAP_TYPE_DEFAULT, // DEVICE
 #if NRI_ENABLE_AGILITY_SDK_SUPPORT
-    D3D12_HEAP_TYPE_GPU_UPLOAD, // DEVICE_UPLOAD (Prerequisite: D3D12_FEATURE_D3D12_OPTIONS16)
+    D3D12_HEAP_TYPE_GPU_UPLOAD, // DEVICE_UPLOAD (Prerequisite: "D3D12_FEATURE_D3D12_OPTIONS16")
 #else
     D3D12_HEAP_TYPE_UPLOAD, // DEVICE_UPLOAD (silent fallback to HOST_UPLOAD)
 #endif
@@ -1626,12 +1618,11 @@ void DeviceD3D12::GetAccelerationStructurePrebuildInfo(const AccelerationStructu
     Scratch<D3D12_RAYTRACING_GEOMETRY_TRIANGLES_DESC> trianglesDescs = NRI_ALLOCATE_SCRATCH(*this, D3D12_RAYTRACING_GEOMETRY_TRIANGLES_DESC, micromapNum);
     Scratch<D3D12_RAYTRACING_GEOMETRY_OMM_LINKAGE_DESC> ommDescs = NRI_ALLOCATE_SCRATCH(*this, D3D12_RAYTRACING_GEOMETRY_OMM_LINKAGE_DESC, micromapNum);
 
-    // Get prebuild info
     D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_INPUTS accelerationStructureInputs = {};
     accelerationStructureInputs.Type = GetAccelerationStructureType(accelerationStructureDesc.type);
     accelerationStructureInputs.Flags = GetAccelerationStructureFlags(accelerationStructureDesc.flags);
     accelerationStructureInputs.NumDescs = accelerationStructureDesc.geometryOrInstanceNum;
-    accelerationStructureInputs.DescsLayout = D3D12_ELEMENTS_LAYOUT_ARRAY; // TODO: D3D12_ELEMENTS_LAYOUT_ARRAY_OF_POINTERS support?
+    accelerationStructureInputs.DescsLayout = D3D12_ELEMENTS_LAYOUT_ARRAY; // TODO: "D3D12_ELEMENTS_LAYOUT_ARRAY_OF_POINTERS" support?
 
     if (accelerationStructureDesc.type == AccelerationStructureType::BOTTOM_LEVEL) {
         accelerationStructureInputs.pGeometryDescs = geometryDescs;
@@ -1667,7 +1658,7 @@ void DeviceD3D12::GetMicromapPrebuildInfo(const MicromapDesc& micromapDesc, D3D1
     accelerationStructureInputs.Type = D3D12_RAYTRACING_ACCELERATION_STRUCTURE_TYPE_OPACITY_MICROMAP_ARRAY;
     accelerationStructureInputs.Flags = GetMicromapFlags(micromapDesc.flags);
     accelerationStructureInputs.NumDescs = 1;
-    accelerationStructureInputs.DescsLayout = D3D12_ELEMENTS_LAYOUT_ARRAY; // TODO: D3D12_ELEMENTS_LAYOUT_ARRAY_OF_POINTERS support?
+    accelerationStructureInputs.DescsLayout = D3D12_ELEMENTS_LAYOUT_ARRAY; // TODO: "D3D12_ELEMENTS_LAYOUT_ARRAY_OF_POINTERS" support?
     accelerationStructureInputs.pOpacityMicromapArrayDesc = &opacityMicromapArrayDesc;
 
     m_Device->GetRaytracingAccelerationStructurePrebuildInfo(&accelerationStructureInputs, &prebuildInfo);
@@ -1718,7 +1709,7 @@ ComPtr<ID3D12CommandSignature> DeviceD3D12::CreateCommandSignature(D3D12_INDIREC
     commandSignatureDesc.ByteStride = stride;
 
     ComPtr<ID3D12CommandSignature> commandSignature = nullptr;
-    HRESULT hr = m_Device->CreateCommandSignature(&commandSignatureDesc, enableDrawParametersEmulation || enableDrawIndexEmulation ? rootSignature : nullptr, IID_PPV_ARGS(&commandSignature));
+    HRESULT hr = m_Device->CreateCommandSignature(&commandSignatureDesc, (enableDrawParametersEmulation || enableDrawIndexEmulation) ? rootSignature : nullptr, IID_PPV_ARGS(&commandSignature));
     if (FAILED(hr))
         NRI_REPORT_ERROR(this, "ID3D12Device::CreateCommandSignature() failed, result = 0x%08X!", hr);
 
@@ -2142,7 +2133,6 @@ Result DeviceD3D12::UploadHostMemoryToTexture(QueueD3D12& queue, const UploadHos
                 const TextureD3D12& texture = *(TextureD3D12*)copyDesc.dstTexture;
                 uint32_t subresource = GetSubresourceIndex(copyDesc.dstRegion.layerOffset, texture.GetDesc().layerNum, copyDesc.dstRegion.mipOffset, texture.GetDesc().mipNum, copyDesc.dstRegion.planes);
                 bool isRepeatedSubresource = !copiedSubresources.emplace(std::pair<uintptr_t, uint32_t>{(uintptr_t)&texture, subresource}, true).second;
-
                 if (isRepeatedSubresource) {
                     TextureBarrierDesc textureBarrier = {};
                     textureBarrier.texture = copyDesc.dstTexture;
@@ -2231,7 +2221,7 @@ Result DeviceD3D12::ReadbackTextureToHostMemory(QueueD3D12& queue, const Readbac
         result = context->GetCommandBuffer().Begin(nullptr);
 
     if (result == Result::SUCCESS) {
-        // COPY queues can access COPY_SOURCE / COPY_DESTINATION directly from GENERAL / COMMON and decay back to COMMON on submission completion.
+        // COPY queues can access COPY_SOURCE / COPY_DESTINATION directly from GENERAL / COMMON and decay back to COMMON on submission completion
         for (uint32_t i = 0; i < copyDescNum; i++) {
             const ReadbackTextureToHostMemoryDesc& copyDesc = copyDescs[i];
             context->GetCommandBuffer().ReadbackTextureToBuffer((Buffer&)context->GetReadbackBuffer(), layouts[i].dataLayout, *copyDesc.srcTexture, copyDesc.srcRegion);

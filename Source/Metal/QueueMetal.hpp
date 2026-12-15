@@ -182,8 +182,8 @@ void QueueMetal::SignalDrawable(CA::MetalDrawable* drawable, FenceMetal& release
 }
 
 NRI_INLINE void QueueMetal::GetCalibratedTimestamps(uint64_t& timestampGPU, uint64_t& timestampCPU) {
-    // "sampleTimestamps" returns nanoseconds for both. GPU: converted to counter heap timestamp ticks ("timestampFrequencyHz").
-    // CPU: nanoseconds in the "CLOCK_UPTIME_RAW" domain ("mach_absolute_time" converted to nanoseconds)
+    // Convert the GPU sample from nanoseconds to counter heap ticks ("timestampFrequencyHz").
+    // The CPU sample is already in the "CLOCK_UPTIME_RAW" nanosecond domain
     MTL::Timestamp cpu = 0;
     MTL::Timestamp gpu = 0;
     m_Device.GetNativeObject()->sampleTimestamps(&cpu, &gpu);

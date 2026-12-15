@@ -89,7 +89,6 @@ Result CommandBufferD3D11::Create(ID3D11DeviceContext* precreatedContext) {
     m_DeferredContext = nullptr;
     m_Annotation = nullptr;
 
-    // Create deferred context
     ComPtr<ID3D11DeviceContextBest> context = (ID3D11DeviceContextBest*)precreatedContext; // can be immediate
     if (!precreatedContext) {
         HRESULT hr = m_Device->CreateDeferredContext(0, (ID3D11DeviceContext**)&context);
@@ -301,10 +300,8 @@ NRI_INLINE void CommandBufferD3D11::BeginRendering(const RenderingDesc& renderin
     if (renderingDesc.stencil.descriptor) // it's safe to do it this way, since there are no "stencil-only" formats
         m_DepthStencil = *(DescriptorD3D11*)renderingDesc.stencil.descriptor;
 
-    // Bind
     m_DeferredContext->OMSetRenderTargets(renderingDesc.colorNum, renderTargets.data(), m_DepthStencil);
 
-    // Clear
     for (uint32_t i = 0; i < renderingDesc.colorNum; i++) {
         if (renderingDesc.colors[i].loadOp == LoadOp::CLEAR)
             m_DeferredContext->ClearRenderTargetView(renderTargets[i], &renderingDesc.colors[i].clearValue.color.f.x);
@@ -638,6 +635,7 @@ NRI_INLINE void CommandBufferD3D11::ReadbackTextureToBuffer(Buffer& dstBuffer, c
     PendingTextureReadbackD3D11 localPendingTextureReadback = {};
     PendingTextureReadbackD3D11* pendingTextureReadback = &localPendingTextureReadback;
     bool isDeferred = m_DeferredContext->GetType() == D3D11_DEVICE_CONTEXT_DEFERRED;
+
     if (isDeferred) {
         m_PendingTextureReadbacks.push_back({});
         pendingTextureReadback = &m_PendingTextureReadbacks.back();

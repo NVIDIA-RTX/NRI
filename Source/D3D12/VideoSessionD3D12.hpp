@@ -339,7 +339,7 @@ D3D12_VIDEO_ENCODER_SEQUENCE_CONTROL_FLAGS VideoSessionD3D12::UpdateEncodeGop(co
     } else
         return D3D12_VIDEO_ENCODER_SEQUENCE_CONTROL_FLAG_NONE; // AV1 uses a fixed sequence structure
 
-    // Reset may discard recorded changes that never reached the encoder. Reassert the GOP if native reconfiguration is supported.
+    // Reset may discard recorded changes that never reached the encoder. Reassert the GOP if native reconfiguration is supported
     const bool forceUpdate = m_EncodeGopChangePending && (GetEncodeSupportFlags(rateControlMode) & D3D12_VIDEO_ENCODER_SUPPORT_FLAG_SEQUENCE_GOP_RECONFIGURATION_AVAILABLE);
     const bool changed = forceUpdate || (m_EncodeGopInitialized && state != m_EncodeGop);
     m_EncodeGop = state;
@@ -377,8 +377,10 @@ Result VideoSessionD3D12::Create(const VideoSessionDesc& videoSessionDesc) {
             NRI_REPORT_WARNING(&m_Device, "D3D12 video decode support rejected: supportFlags=0x%X configurationFlags=0x%X decodeTier=0x%X", decodeSupport.SupportFlags, decodeSupport.ConfigurationFlags, decodeSupport.DecodeTier);
             return Result::UNSUPPORTED;
         }
-        if ((decodeSupport.ConfigurationFlags & D3D12_VIDEO_DECODE_CONFIGURATION_FLAG_REFERENCE_ONLY_ALLOCATIONS_REQUIRED) && !IsVideoDecodeConversionSupported(videoDevice.GetInterface(), configuration, videoSessionDesc.width, videoSessionDesc.height, videoSessionDesc.format)) {
-            NRI_REPORT_WARNING(&m_Device, "D3D12 video decode requires reference-only allocations, but distinct decode output is not supported");
+
+        bool isReferenceOnlyRequired = (decodeSupport.ConfigurationFlags & D3D12_VIDEO_DECODE_CONFIGURATION_FLAG_REFERENCE_ONLY_ALLOCATIONS_REQUIRED) != 0;
+        if ((isReferenceOnlyRequired || videoSessionDesc.av1FilmGrain) && !IsVideoDecodeConversionSupported(videoDevice.GetInterface(), configuration, videoSessionDesc.width, videoSessionDesc.height, videoSessionDesc.format)) {
+            NRI_REPORT_WARNING(&m_Device, "D3D12 video decode requires distinct output for reference-only allocations or AV1 film grain");
             return Result::UNSUPPORTED;
         }
 

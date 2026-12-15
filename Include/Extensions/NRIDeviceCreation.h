@@ -97,7 +97,7 @@ NriStruct(DeviceCreationDesc) {
     bool enableD3D11CommandBufferEmulation;     // enable? but why? (auto-enabled if deferred contexts are not supported)
     bool enableD3D12RayTracingValidation;       // slow but useful, can only be enabled if envvar "NV_ALLOW_RAYTRACING_VALIDATION" is set to "1"
     bool enableD3D12GpuBasedValidation;         // D3D12: "ID3D12Debug1::SetEnableGPUBasedValidation" (slow, process-global, requires "enableGraphicsAPIValidation")
-    bool enableMemoryZeroInitialization;        // page-clears are fast, but memory is not cleared by default in VK
+    bool enableMemoryZeroInitialization;        // VK: memory is not cleared by default; page clears are fast
 
     // Switches (enabled by default)
     bool disableVKRayTracing;                   // to save CPU memory in some implementations
@@ -105,10 +105,8 @@ NriStruct(DeviceCreationDesc) {
     bool disableD3D12BreakOnError;              // D3D12: don't "SetBreakOnSeverity" for "ERROR" and "CORRUPTION" (messages still go through "CallbackInterface", if supported)
 };
 
-// if "adapterDescs == NULL", then "adapterDescNum" is set to the number of adapters
-// else "adapterDescNum" must be set to number of elements in "adapterDescs"
-// "desiredGraphicsAPIs" selects backends to probe, not adapters to return; "ALL" probes every enabled backend
-// Adapter properties can differ depending on the probed backends
+// Pass "adapterDescs = NULL" to query the adapter count. With an array, set "adapterDescNum" to its capacity.
+// "desiredGraphicsAPIs" controls which backends contribute adapter properties. "ALL" probes every enabled backend
 NRI_API Nri(Result) NRI_CALL nriEnumerateAdapters(NriPtr(AdapterDesc) adapterDescs, NonNriRef(uint32_t) adapterDescNum, Nri(GraphicsAPI) desiredGraphicsAPIs NriDefault(GraphicsAPI::ALL));
 
 // Sets Agility process-wide before D3D12 use (including adapter enumeration) and returns setup errors. NULL keeps the current selection
@@ -117,10 +115,10 @@ NRI_API Nri(Result) NRI_CALL nriSetD3D12AgilitySdkPath(const char* d3d12AgilityS
 NRI_API Nri(Result) NRI_CALL nriCreateDevice(const NriRef(DeviceCreationDesc) deviceCreationDesc, NriOut NriRef(Device*) device);
 NRI_API void NRI_CALL nriDestroyDevice(NriPtr(Device) device);
 
-// It's global state for D3D, not needed for VK because validation is tied to the logical device
+// VK: validation belongs to the logical device, D3D12/D3D11: validation is configured process-wide
 NRI_API void NRI_CALL nriReportLiveObjects();
 
-// Reports backend-specific device lost diagnostics and returns a binary dump (if available), "device" must be in a lost state (see "DEVICE_LOST")
+// Call after "DEVICE_LOST" to report backend diagnostics and retrieve a binary dump, if available
 NRI_API Nri(Result) NRI_CALL nriReportDeviceLostInfo(NriRef(Device) device, NriOut NriRef(DeviceLostDump) deviceLostDump);
 
 NriNamespaceEnd

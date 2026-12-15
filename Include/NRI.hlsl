@@ -49,7 +49,7 @@ Push constants:
 
 Input attachments (reading on-chip memory):
     NRI_INPUT_ATTACHMENT(gGbuffer, 1, 1, 0); // use "NRI_INPUT_ATTACHMENT_LOAD" for loading data
-    // Metal (DXIL): define "NRI_METAL_DXIL", register space "NRI_METAL_FRAMEBUFFER_FETCH_SPACE" is reserved
+    // METAL: for DXIL, define "NRI_METAL_DXIL", register space "NRI_METAL_FRAMEBUFFER_FETCH_SPACE" is reserved
 
 Draw parameters:
   - macros:
@@ -142,7 +142,7 @@ Draw parameters:
 //    #include "../External/amdags/ags_lib/hlsl/ags_shader_intrinsics_dx11.hlsl"
 //#endif
 
-// Indirect commands filling // TODO: change to StructuredBuffers?
+// Indirect draw argument layout. TODO: consider using structured buffers
 #ifdef NRI_USE_BYTE_ADDRESS_BUFFER
     #define NRI_BUFFER_WRITE(buffer, offset, index, value) buffer.Store(offset * 4 + index * 4, value)
 #else

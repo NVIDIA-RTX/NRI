@@ -49,7 +49,7 @@ NriStruct(TextureD3D11Desc) {
     NriOptional DXGIFormat format;             // must be provided "as a compatible typed format" if the resource is typeless
 };
 
-// Retains native objects; release NRI views and wrapper before resizing
+// The wrapper retains native objects. Release NRI views and the wrapper before resizing.
 // WAITABLE: do not also wait on handles acquired by the application
 NriStruct(SwapChainD3D11Desc) {
     IDXGISwapChain* dxgiSwapChain;

@@ -1,6 +1,6 @@
 // © 2026 NVIDIA Corporation
 
-// Goal: true bindless resource access through directly indexed descriptor heaps
+// Bindless access through directly indexed descriptor heaps
 // https://microsoft.github.io/DirectX-Specs/d3d/HLSL_SM_6_6_DynamicResources.html
 // https://docs.vulkan.org/refpages/latest/refpages/source/VK_EXT_descriptor_heap.html
 

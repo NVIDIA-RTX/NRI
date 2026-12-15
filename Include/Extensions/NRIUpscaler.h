@@ -1,6 +1,6 @@
 // © 2025 NVIDIA Corporation
 
-// Goal: providing easy-to-use access to modern upscalers: DLSS-SR, DLSS-RR, FSR, XeSS, NIS, MetalFX
+// Upscaling with DLSS-SR, DLSS-RR, FSR, XeSS, NIS or MetalFX
 
 #pragma once
 
@@ -153,7 +153,7 @@ NriStruct(UpscalerInterface) {
 
     // Command buffer
     // {
-        // Dispatch (changes descriptor pool, pipeline layout and pipeline, barriers are externally controlled)
+        // Dispatch changes the descriptor pool, pipeline layout and pipeline. The caller handles barriers.
         // MetalFX:
         // - Native creation occurs on the first dispatch and may cause a hitch
         // - Resource dimensions and formats must remain unchanged after the first dispatch

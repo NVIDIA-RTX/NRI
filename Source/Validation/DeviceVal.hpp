@@ -706,7 +706,7 @@ static inline bool IsThreadGroupSizeValid(const DeviceDesc& deviceDesc, const Sh
         invocationMaxNum = deviceDesc.shaderStage.mesh.workGroupInvocationMaxNum;
     }
 
-    const bool isMetallib = deviceDesc.features.shaderBytecodeMETALLIB && shaderDesc.size >= 4 && memcmp(shaderDesc.bytecode, "MTLB", 4) == 0;
+    bool isMetallib = deviceDesc.features.shaderBytecodeMETALLIB && shaderDesc.size >= 4 && memcmp(shaderDesc.bytecode, "MTLB", 4) == 0;
     if (!maxDim || !isMetallib)
         return true;
 

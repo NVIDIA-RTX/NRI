@@ -46,7 +46,7 @@ struct MemoryD3D12 final : public DebugNameBase {
 
     void SetDebugName(const char* name) NRI_DEBUG_NAME_OVERRIDE {
         NRI_SET_D3D_DEBUG_OBJECT_NAME(m_Heap, name);
-        // TODO: m_VmaAllocation->SetName()?
+        // TODO: "m_VmaAllocation->SetName()"?
     }
 
 private:

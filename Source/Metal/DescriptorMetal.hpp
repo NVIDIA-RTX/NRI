@@ -178,8 +178,7 @@ Result DescriptorMetal::Create(const SamplerDesc& desc) {
     d->setNormalizedCoordinates(!desc.unnormalizedCoordinates);
     d->setSupportArgumentBuffers(true);
 
-    const bool usesBorder = desc.addressModes.u == AddressMode::CLAMP_TO_BORDER || desc.addressModes.v == AddressMode::CLAMP_TO_BORDER || desc.addressModes.w == AddressMode::CLAMP_TO_BORDER;
-
+    bool usesBorder = desc.addressModes.u == AddressMode::CLAMP_TO_BORDER || desc.addressModes.v == AddressMode::CLAMP_TO_BORDER || desc.addressModes.w == AddressMode::CLAMP_TO_BORDER;
     if (usesBorder) {
         if (IsBorderColor(desc, 1.0f, 1.0f, 1.0f, 1.0f))
             d->setBorderColor(MTL::SamplerBorderColorOpaqueWhite);

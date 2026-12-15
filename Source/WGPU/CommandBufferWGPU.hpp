@@ -471,7 +471,7 @@ WGPURenderPipeline CommandBufferWGPU::GetClearPipeline(uint32_t colorAttachmentI
         }
     }
 
-    Format immediateFormat = (planes & PlaneBits::COLOR) && colorAttachmentIndex < m_RenderColorNum ? m_RenderColorFormats[colorAttachmentIndex] : Format::RGBA32_SFLOAT;
+    Format immediateFormat = ((planes & PlaneBits::COLOR) && colorAttachmentIndex < m_RenderColorNum) ? m_RenderColorFormats[colorAttachmentIndex] : Format::RGBA32_SFLOAT;
     std::string clearShaderSource = "struct ClearConstants { color: vec4<";
     clearShaderSource += GetFormatScalarType(immediateFormat);
     clearShaderSource += ">, }\n";
@@ -1280,6 +1280,7 @@ void CommandBufferWGPU::SetRootDescriptor(const SetRootDescriptorDesc& setRootDe
     DescriptorWGPU* descriptor = (DescriptorWGPU*)setRootDescriptorDesc.descriptor;
     bool recreateBindGroup = rootBinding.descriptor != descriptor || (rootDescriptor.dynamicOffsetIndex == uint32_t(-1) && rootBinding.offset != setRootDescriptorDesc.offset);
     bool dynamicOffsetChanged = rootDescriptor.dynamicOffsetIndex != uint32_t(-1) && m_RootDynamicOffsets[rootDescriptor.dynamicOffsetIndex] != (uint32_t)setRootDescriptorDesc.offset;
+
     if (!recreateBindGroup && !dynamicOffsetChanged)
         return;
 
@@ -1398,7 +1399,7 @@ void CommandBufferWGPU::BeginRendering(const RenderingDesc& renderingDesc) {
         const Layout layout = GetTextureViewLayout(descriptor.GetTextureViewDesc());
         bool hasReadOnlyDepthStencilPlane = formatProps.isDepth && formatProps.isStencil && (descriptor.GetTextureViewDesc().planes != PlaneBits::ALL || IsDepthReadOnly(layout) || IsStencilReadOnly(layout));
         if (hasSeparateDepthStencilDescriptors || hasReadOnlyDepthStencilPlane) {
-            // WGPU expresses read-only planes in the render pass, which requires an all-aspect view for a combined format.
+            // Combined formats need a view of both planes even when one is read-only
             m_RenderDepthStencilView = CreateDepthStencilView(descriptor);
             depthStencilAttachment.view = m_RenderDepthStencilView;
         } else
@@ -1463,7 +1464,7 @@ void CommandBufferWGPU::ClearAttachments(const ClearAttachmentDesc* clearAttachm
     if (!m_RenderPass)
         return;
 
-    // TODO: WebGPU has no mid-pass attachment clear command. This is draw-emulated and must keep restoring caller-visible graphics state.
+    // WebGPU has no mid-pass clear, so draw the clear and restore graphics state
     WGPURenderPipeline renderPipeline = m_RenderPipeline;
     Viewport viewport = m_Viewport;
     Rect scissor = m_Scissor;
@@ -1569,7 +1570,7 @@ void CommandBufferWGPU::DrawIndexed(const DrawIndexedDesc& drawIndexedDesc) {
 }
 
 void CommandBufferWGPU::DrawIndirect(const Buffer& buffer, uint64_t offset, uint32_t drawNum, uint32_t stride, const Buffer* countBuffer, uint64_t countBufferOffset) {
-    // TODO: WGPU indirect-count draws are not advertised because native count APIs do not support NRI's stride.
+    // Native indirect-count draws require tightly packed arguments
     MaybeUnused(countBuffer, countBufferOffset);
 
     if (!m_RenderPass)
@@ -1585,7 +1586,7 @@ void CommandBufferWGPU::DrawIndirect(const Buffer& buffer, uint64_t offset, uint
 }
 
 void CommandBufferWGPU::DrawIndexedIndirect(const Buffer& buffer, uint64_t offset, uint32_t drawNum, uint32_t stride, const Buffer* countBuffer, uint64_t countBufferOffset) {
-    // TODO: WGPU indirect-count draws are not advertised because native count APIs do not support NRI's stride.
+    // Native indirect-count draws require tightly packed arguments
     MaybeUnused(countBuffer, countBufferOffset);
 
     if (!m_RenderPass)
@@ -1728,7 +1729,6 @@ void CommandBufferWGPU::ZeroBuffer(Buffer& buffer, uint64_t offset, uint64_t siz
 }
 
 void CommandBufferWGPU::ResolveTexture(Texture& dstTexture, const TextureRegionDesc* dstRegion, const Texture& srcTexture, const TextureRegionDesc* srcRegion, ResolveOp resolveOp) {
-    // WebGPU exposes only the default render-pass resolve behavior ("AVERAGE", see "DeviceDesc::resolve")
     MaybeUnused(resolveOp);
     EndPass();
 
@@ -1906,7 +1906,7 @@ void CommandBufferWGPU::ClearStorage(const ClearStorageDesc& clearStorageDesc) {
 }
 
 void CommandBufferWGPU::Barrier(const BarrierDesc& barrierDesc) {
-    // TODO: WebGPU owns resource-state tracking. This no-op is usually correct, but pass boundaries/copy ordering still matter.
+    // WebGPU tracks resource states across passes and copies
     MaybeUnused(barrierDesc);
 }
 
@@ -1918,7 +1918,7 @@ void CommandBufferWGPU::ResetQueries(QueryPool& queryPool, uint32_t offset, uint
 void CommandBufferWGPU::BeginQuery(QueryPool& queryPool, uint32_t offset) {
     QueryPoolWGPU& queryPoolWGPU = (QueryPoolWGPU&)queryPool;
 
-    // TODO: Occlusion queries also require wiring the query set into WGPURenderPassDescriptor::occlusionQuerySet.
+    // TODO: attach the occlusion query set to the render pass
     if (queryPoolWGPU.GetType() == QueryType::OCCLUSION && m_RenderPass)
         wgpuRenderPassEncoderBeginOcclusionQuery(m_RenderPass, offset);
 }

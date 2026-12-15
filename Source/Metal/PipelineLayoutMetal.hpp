@@ -128,7 +128,7 @@ Result PipelineLayoutMetal::Create(const PipelineLayoutDesc& pipelineLayoutDesc)
 
     // Draw emulation constants precede application root constants in both native and converted layouts.
     // They exist only if the corresponding "PipelineLayoutBits" are requested, regardless of the build configuration
-    const bool vertexStage = (desc.shaderStages & StageBits::VERTEX_SHADER) != 0;
+    bool vertexStage = (desc.shaderStages & StageBits::VERTEX_SHADER) != 0;
 
     if ((desc.flags & PipelineLayoutBits::ENABLE_DRAW_PARAMETERS_EMULATION) && vertexStage) {
         m_DrawParametersOffset = offset;

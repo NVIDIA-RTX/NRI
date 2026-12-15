@@ -40,7 +40,7 @@ NriStruct(DeviceCreationVKDesc) {
 
     // Switches (disabled by default)
     bool enableNRIValidation;
-    bool enableMemoryZeroInitialization;                // page-clears are fast, but memory is not cleared by default in VK
+    bool enableMemoryZeroInitialization;                // VK: memory is not cleared by default; page clears are fast
 
     // Treat optional Vulkan 1.1+ features as disabled; Vulkan 1.3 commands require entries in "vkExtensions"
     // Fences and "ResetQueries" still require "timelineSemaphore" and "hostQueryReset" enabled on "vkDevice"
@@ -84,9 +84,10 @@ NriStruct(TextureVKDesc) {
     Nri(Sample_t) sampleNum;
 };
 
-// Borrows native objects; release NRI views and wrapper before replacing them
-// WAITABLE requires enabled presentId2/presentWait2 features, surface support, and VK_SWAPCHAIN_CREATE_PRESENT_ID_2_BIT_KHR | VK_SWAPCHAIN_CREATE_PRESENT_WAIT_2_BIT_KHR
-// ALLOW_LOW_LATENCY requires enabled presentId2, surface support, VK_SWAPCHAIN_CREATE_PRESENT_ID_2_BIT_KHR, and latencyModeEnable at native creation
+// The wrapper borrows native objects. Release NRI views and the wrapper before replacing those objects.
+// WAITABLE requires presentId2, presentWait2, surface support, "VK_SWAPCHAIN_CREATE_PRESENT_ID_2_BIT_KHR" and
+// "VK_SWAPCHAIN_CREATE_PRESENT_WAIT_2_BIT_KHR".
+// ALLOW_LOW_LATENCY requires presentId2, surface support, "VK_SWAPCHAIN_CREATE_PRESENT_ID_2_BIT_KHR" and latencyModeEnable at creation.
 // PRESENT_TIMING is unsupported for wrapped swap chains
 NriStruct(SwapChainVKDesc) {
     VKNonDispatchableHandle vkSwapChain;
@@ -97,7 +98,7 @@ NriStruct(SwapChainVKDesc) {
     Nri(Dim_t) height;
     Nri(Dim_t) layerNum;
     Nri(SwapChainBits) flags;                   // must match native creation; does not reconfigure the swap chain
-    NriOptional Nri(WindowsWindow) window;      // used by GetDisplayDesc and GetDisplayRefreshInfo
+    NriOptional Nri(WindowsWindow) window;      // used by "GetDisplayDesc" and "GetDisplayRefreshInfo"
 };
 
 NriStruct(MemoryVKDesc) {
@@ -143,7 +144,7 @@ NriStruct(WrapperVKInterface) {
     Nri(Result) (NRI_CALL *CreateQueryPoolVK)               (NriRef(Device) device, const NriRef(QueryPoolVKDesc) queryPoolVKDesc, NriOut NriRef(QueryPool*) queryPool);
     Nri(Result) (NRI_CALL *CreateFenceVK)                   (NriRef(Device) device, const NriRef(FenceVKDesc) fenceVKDesc, NriOut NriRef(Fence*) fence);
     Nri(Result) (NRI_CALL *CreateAccelerationStructureVK)   (NriRef(Device) device, const NriRef(AccelerationStructureVKDesc) accelerationStructureVKDesc, NriOut NriRef(AccelerationStructure*) accelerationStructure);
-    // TODO-VIDEO: add CreateVideoSession
+    // TODO-VIDEO: add "CreateVideoSession"
 
     uint32_t    (NRI_CALL *GetQueueFamilyIndexVK)           (const NriRef(Queue) queue);
     VKHandle    (NRI_CALL *GetPhysicalDeviceVK)             (const NriRef(Device) device);

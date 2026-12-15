@@ -44,10 +44,9 @@ NriStruct(LatencyReport) {          // The time stamp written:
     uint64_t presentId;                 // frame identifier, 0 - no report
 };
 
-// Multi-swapchain is supported only by VK
-// "QueueSubmitDesc::swapChain" must be used to associate work submissions with a low latency swap chain
-// "presentId" must be non-zero and match the value passed to "QueueSubmit" and "QueuePresent" for the frame
-// Threadsafe: yes
+// VK: supports multiple low latency swap chains.
+// Set "QueueSubmitDesc::swapChain" to associate submissions with the right swap chain. Use the same nonzero "presentId" for the frame's latency calls, "QueueSubmit" and "QueuePresent".
+// Thread-safe
 NriStruct(LowLatencyInterface) {
     Nri(Result)     (NRI_CALL   *SetLatencySleepMode)   (NriRef(SwapChain) swapChain, const NriRef(LatencySleepMode) latencySleepMode);
     Nri(Result)     (NRI_CALL   *SetLatencyMarker)      (NriRef(SwapChain) swapChain, uint64_t presentId, Nri(LatencyMarker) latencyMarker);

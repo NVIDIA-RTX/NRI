@@ -1,6 +1,6 @@
 ﻿// © 2021 NVIDIA Corporation
 
-// Per-field absorb - "T" must be a primitive/enum (no padding); structs are decomposed below.
+// Per-field absorb - "T" must be a primitive/enum (no padding); structs are decomposed below
 template <typename T>
 static inline uint64_t HashField(uint64_t h, const T& field) {
     return Fnv1a64(h, &field, sizeof(T));
@@ -433,7 +433,6 @@ Result PipelineD3D12::CreateFromStream(const GraphicsPipelineDesc& graphicsPipel
         stateStream.viewInstancing.desc.Flags = graphicsPipelineDesc.outputMerger.multiview == Multiview::FLEXIBLE ? D3D12_VIEW_INSTANCING_FLAG_ENABLE_VIEW_INSTANCE_MASKING : D3D12_VIEW_INSTANCING_FLAG_NONE;
     }
 
-    // Create
     D3D12_PIPELINE_STATE_STREAM_DESC pipelineStateStreamDesc = {};
     pipelineStateStreamDesc.pPipelineStateSubobjectStream = &stateStream;
     pipelineStateStreamDesc.SizeInBytes = sizeof(stateStream);

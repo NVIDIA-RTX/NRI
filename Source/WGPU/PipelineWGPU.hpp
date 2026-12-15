@@ -10,7 +10,7 @@ static bool IsSpirvBytecode(const ShaderDesc& shaderDesc) {
 }
 
 static uint32_t AddNonReadableDecorationsForWriteOnlyStorageImages(DeviceWGPU& device, const ShaderDesc& shaderDesc, uint32_t* patchedSpirv, uint32_t patchedSpirvMaxWordNum) {
-    // TODO: This patches SPIR-V to satisfy WGPU write-only storage texture rules. Prefer generating correct decorations in shaders.
+    // TODO: generate write-only storage texture decorations in the shader toolchain
     constexpr uint16_t OP_TYPE_IMAGE = 25;
     constexpr uint16_t OP_TYPE_POINTER = 32;
     constexpr uint16_t OP_VARIABLE = 59;
@@ -117,7 +117,7 @@ static uint32_t AddNonReadableDecorationsForWriteOnlyStorageImages(DeviceWGPU& d
 }
 
 static uint64_t GetVertexStreamStride(const VertexInputDesc& vertexInput, uint32_t streamIndex) {
-    // TODO: Compatibility fallback for older samples. Prefer explicit "VertexStreamDesc::stride" in sample code.
+    // Older samples omit the vertex stride
     uint64_t stride = 0;
 
     for (uint32_t i = 0; i < vertexInput.attributeNum; i++) {
@@ -168,7 +168,6 @@ const DescriptorSetMappingWGPU* PipelineWGPU::GetDescriptorSetMapping(uint32_t b
 WGPUShaderModule PipelineWGPU::CreateShaderModule(const ShaderDesc& shaderDesc) {
     WGPUShaderModuleDescriptor desc = WGPU_SHADER_MODULE_DESCRIPTOR_INIT;
 
-    // TODO: Shader bytecode type is inferred from the SPIR-V magic header; everything else is treated as WGSL text.
     if (!IsSpirvBytecode(shaderDesc)) {
         WGPUShaderSourceWGSL wgsl = WGPU_SHADER_SOURCE_WGSL_INIT;
         wgsl.code = {(const char*)shaderDesc.bytecode, (size_t)shaderDesc.size};

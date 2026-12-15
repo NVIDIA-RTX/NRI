@@ -73,7 +73,7 @@ NriStruct(HelperInterface) {
     uint32_t    (NRI_CALL *CalculateAllocationNumber)   (const NriRef(Device) device, const NriRef(ResourceGroupDesc) resourceGroupDesc);
     Nri(Result) (NRI_CALL *AllocateAndBindMemory)       (NriRef(Device) device, const NriRef(ResourceGroupDesc) resourceGroupDesc, NriOut NriPtr(Memory)* allocations); // "allocations" must have entries >= returned by "CalculateAllocationNumber"
 
-    // Populate resources with data (not for streaming!)
+    // One-off uploads. Use "NRIStreamer" for streaming
     Nri(Result) (NRI_CALL *UploadData)                  (NriRef(Queue) queue, const NriPtr(TextureUploadDesc) textureUploadDescs, uint32_t textureUploadDescNum, const NriPtr(BufferUploadDesc) bufferUploadDescs, uint32_t bufferUploadDescNum);
 
     // Information about video memory
@@ -90,7 +90,7 @@ NRI_API const NriPtr(FormatProps) NRI_CALL nriGetFormatProps(Nri(Format) format)
 // Strings
 NRI_API const char* NRI_CALL nriGetGraphicsAPIString(Nri(GraphicsAPI) graphicsAPI);
 
-// A friendly way to get a supported depth format
+// Choose a supported depth format for the requested precision and stencil usage
 static inline Nri(Format) NriFunc(GetSupportedDepthFormat)(const NriRef(CoreInterface) coreInterface, const NriRef(Device) device, uint32_t minBits, bool stencil) {
     if (minBits <= 16 && !stencil) {
         if (NriDeref(coreInterface)->GetFormatSupport(device, NriScopedMember(Format, D16_UNORM)) & NriScopedMember(FormatSupportBits, DEPTH_STENCIL_ATTACHMENT))
@@ -114,7 +114,7 @@ static inline Nri(Format) NriFunc(GetSupportedDepthFormat)(const NriRef(CoreInte
     return NriScopedMember(Format, UNKNOWN);
 }
 
-// A convenient way to fit pipeline layout settings into the device limits, respecting various restrictions
+// Fit a pipeline layout to the device limits
 NriStruct(PipelineLayoutSettingsDesc) {
     uint32_t descriptorSetNum;
     uint32_t descriptorRangeNum;
@@ -124,7 +124,7 @@ NriStruct(PipelineLayoutSettingsDesc) {
     bool preferRootDescriptorsOverConstants;
     bool useDescriptorHeap; // uses "DeviceDesc::descriptorHeap" limits and fits descriptor sets and ranges to 0
 
-    // D3D12 only (see "NRI.hlsl" for more details)
+    // D3D12: see "NRI.hlsl"
     bool enableD3D12DrawParametersEmulation;
     bool enableD3D12DrawIndexEmulation;
 };

@@ -376,7 +376,7 @@ bool HelperDataUpload::CopyBufferContent(const BufferUploadDesc& bufferUploadDes
     return true;
 }
 
-// HelperDeviceMemoryAllocator
+// "HelperDeviceMemoryAllocator"
 HelperDeviceMemoryAllocator::MemoryHeap::MemoryHeap(MemoryType memoryType, const StdAllocator<uint8_t>& stdAllocator)
     : buffers(stdAllocator)
     , bufferOffsets(stdAllocator)

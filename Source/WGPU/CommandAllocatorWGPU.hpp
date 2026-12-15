@@ -1,7 +1,7 @@
 // © 2026 NVIDIA Corporation
 
 Result CommandAllocatorWGPU::Create(const Queue& queue) {
-    // TODO: WebGPU command encoders own allocation internally, so the NRI allocator is only a bookkeeping object.
+    // WebGPU command encoders manage their own storage
     MaybeUnused(queue);
 
     return Result::SUCCESS;
@@ -12,5 +12,5 @@ Result CommandAllocatorWGPU::CreateCommandBuffer(CommandBuffer*& commandBuffer) 
 }
 
 void CommandAllocatorWGPU::Reset() {
-    // TODO: No native allocator reset exists in WebGPU; command resources are released by command-buffer lifetime/reset paths.
+    // Command buffers release their own resources
 }

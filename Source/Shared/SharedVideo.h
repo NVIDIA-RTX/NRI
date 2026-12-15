@@ -192,15 +192,13 @@ static inline bool IsFrameCroppingValid(const VideoH264SequenceParameterSetDesc&
 }
 
 static inline Result WriteAnnexBParameterSets(const VideoAnnexBParameterSetsDesc& desc, bitstream::ByteWriter& bytes) {
-    const bool hasParameterSets = desc.h264Sps && desc.h264Pps;
-
+    bool hasParameterSets = desc.h264Sps && desc.h264Pps;
     if (!hasParameterSets)
         return Result::INVALID_ARGUMENT;
 
     const VideoH264SequenceParameterSetDesc& sps = *desc.h264Sps;
     const VideoH264PictureParameterSetDesc& pps = *desc.h264Pps;
-    const bool highProfileSps = sps.profileIdc == 100 || sps.profileIdc == 110 || sps.profileIdc == 122 || sps.profileIdc == 244 || sps.profileIdc == 44 || sps.profileIdc == 83 || sps.profileIdc == 86 || sps.profileIdc == 118 || sps.profileIdc == 128 || sps.profileIdc == 138 || sps.profileIdc == 139 || sps.profileIdc == 134 || sps.profileIdc == 135;
-
+    bool highProfileSps = sps.profileIdc == 100 || sps.profileIdc == 110 || sps.profileIdc == 122 || sps.profileIdc == 244 || sps.profileIdc == 44 || sps.profileIdc == 83 || sps.profileIdc == 86 || sps.profileIdc == 118 || sps.profileIdc == 128 || sps.profileIdc == 138 || sps.profileIdc == 139 || sps.profileIdc == 134 || sps.profileIdc == 135;
     if (!highProfileSps || sps.chromaFormatIdc > 3 || sps.pictureOrderCountType > 2 || (pps.flags & VideoH264PictureParameterSetBits::TRANSFORM_8X8_MODE) != 0)
         return Result::UNSUPPORTED;
 
@@ -522,8 +520,7 @@ static inline void WriteSubLayerOrdering(bitstream::RbspBitWriter& writer, const
 }
 
 static inline Result WriteAnnexBParameterSets(const VideoAnnexBParameterSetsDesc& desc, bitstream::ByteWriter& bytes) {
-    const bool hasParameterSets = desc.h265Vps && desc.h265Sps && desc.h265Pps;
-
+    bool hasParameterSets = desc.h265Vps && desc.h265Sps && desc.h265Pps;
     if (!hasParameterSets)
         return Result::INVALID_ARGUMENT;
 
@@ -2531,8 +2528,7 @@ static inline bool ParseGeneratedFrameHeader(const VideoAV1EncodeDecodeInfoDesc&
 }
 
 static inline Result GetEncodeDecodeInfoFromHeader(const VideoAV1EncodeDecodeInfoDesc& desc, VideoAV1EncodeDecodeInfo& info) {
-    const bool hasRequiredInput = desc.feedback && desc.sequence && desc.encodedPayloadHeader && desc.encodedPayloadHeaderSize && desc.feedback->encodedBitstreamWrittenBytes;
-
+    bool hasRequiredInput = desc.feedback && desc.sequence && desc.encodedPayloadHeader && desc.encodedPayloadHeaderSize && desc.feedback->encodedBitstreamWrittenBytes;
     if (!hasRequiredInput)
         return Result::INVALID_ARGUMENT;
 

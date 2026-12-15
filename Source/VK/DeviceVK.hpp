@@ -99,7 +99,7 @@ static inline uint8_t GetMemoryTypeScore(MemoryLocation memoryLocation, VkMemory
         case MemoryLocation::HOST_UPLOAD:
             return !isDeviceLocal * 4 + isHostCoherent * 2 + !isHostCached;
         case MemoryLocation::HOST_READBACK:
-            // TODO: Cached noncoherent memory can perform better; benchmark the coherence preference
+            // TODO: benchmark cached noncoherent memory before preferring coherent memory
             return !isDeviceLocal * 4 + isHostCached * 2 + isHostCoherent;
         default:
             return 0;
@@ -500,7 +500,7 @@ VkResult DeviceVK::CreateVma() {
     allocatorCreateInfo.instance = m_Instance;
     allocatorCreateInfo.pVulkanFunctions = &vulkanFunctions;
     allocatorCreateInfo.pAllocationCallbacks = m_AllocationCallbackPtr;
-    allocatorCreateInfo.preferredLargeHeapBlockSize = 0; // = VMA_DEFAULT_LARGE_HEAP_BLOCK_SIZE
+    allocatorCreateInfo.preferredLargeHeapBlockSize = 0; // = "VMA_DEFAULT_LARGE_HEAP_BLOCK_SIZE"
 
     allocatorCreateInfo.flags = 0;
     if (m_IsSupported.memoryBudget)
@@ -1042,7 +1042,8 @@ Result DeviceVK::Create(const DeviceCreationDesc& desc, const DeviceCreationVKDe
     if (desc.deviceLostInfoLevel != DeviceLostInfoLevel::NONE && IsExtensionSupported(VK_EXT_DEVICE_FAULT_EXTENSION_NAME, desiredDeviceExts))
         PNEXTCHAIN_APPEND_STRUCT(DeviceFaultFeatures);
 
-    const bool unknownFeatures = isWrapper && descVK.unknownFeatures;
+    bool unknownFeatures = isWrapper && descVK.unknownFeatures;
+
     if (unknownFeatures) {
         VkPhysicalDeviceFeatures2 coreFeatures = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2};
         m_VK.GetPhysicalDeviceFeatures2(m_PhysicalDevice, &coreFeatures);
@@ -1787,10 +1788,10 @@ Result DeviceVK::Create(const DeviceCreationDesc& desc, const DeviceCreationVKDe
         m_Desc.shaderFeatures.nativeF16 = features12.shaderFloat16;
         m_Desc.shaderFeatures.nativeI64 = features.features.shaderInt64;
         m_Desc.shaderFeatures.nativeF64 = features.features.shaderFloat64;
-        m_Desc.shaderFeatures.atomicsF16 = (ShaderAtomicFloat2Features.shaderBufferFloat16Atomics || ShaderAtomicFloat2Features.shaderSharedFloat16Atomics) ? true : false;
-        m_Desc.shaderFeatures.atomicsF32 = (ShaderAtomicFloatFeatures.shaderBufferFloat32Atomics || ShaderAtomicFloatFeatures.shaderSharedFloat32Atomics) ? true : false;
-        m_Desc.shaderFeatures.atomicsI64 = (features12.shaderBufferInt64Atomics || features12.shaderSharedInt64Atomics) ? true : false;
-        m_Desc.shaderFeatures.atomicsF64 = (ShaderAtomicFloatFeatures.shaderBufferFloat64Atomics || ShaderAtomicFloatFeatures.shaderSharedFloat64Atomics) ? true : false;
+        m_Desc.shaderFeatures.atomicsF16 = ShaderAtomicFloat2Features.shaderBufferFloat16Atomics || ShaderAtomicFloat2Features.shaderSharedFloat16Atomics;
+        m_Desc.shaderFeatures.atomicsF32 = ShaderAtomicFloatFeatures.shaderBufferFloat32Atomics || ShaderAtomicFloatFeatures.shaderSharedFloat32Atomics;
+        m_Desc.shaderFeatures.atomicsI64 = features12.shaderBufferInt64Atomics || features12.shaderSharedInt64Atomics;
+        m_Desc.shaderFeatures.atomicsF64 = ShaderAtomicFloatFeatures.shaderBufferFloat64Atomics || ShaderAtomicFloatFeatures.shaderSharedFloat64Atomics;
 
         m_Desc.shaderFeatures.storageReadWithoutFormat = features.features.shaderStorageImageReadWithoutFormat;
         m_Desc.shaderFeatures.storageWriteWithoutFormat = features.features.shaderStorageImageWriteWithoutFormat;
@@ -1805,7 +1806,7 @@ Result DeviceVK::Create(const DeviceCreationDesc& desc, const DeviceCreationVKDe
         m_Desc.shaderFeatures.viewportIndex = features12.shaderOutputViewportIndex;
         m_Desc.shaderFeatures.layerIndex = features12.shaderOutputLayer;
         m_Desc.shaderFeatures.unnormalizedCoordinates = true;
-        m_Desc.shaderFeatures.clock = (ShaderClockFeatures.shaderDeviceClock || ShaderClockFeatures.shaderSubgroupClock) ? true : false;
+        m_Desc.shaderFeatures.clock = ShaderClockFeatures.shaderDeviceClock || ShaderClockFeatures.shaderSubgroupClock;
         m_Desc.shaderFeatures.rasterizedOrderedView = FragmentShaderInterlockFeatures.fragmentShaderPixelInterlock != 0 && FragmentShaderInterlockFeatures.fragmentShaderSampleInterlock != 0;
         m_Desc.shaderFeatures.barycentric = FragmentShaderBarycentricFeatures.fragmentShaderBarycentric;
         m_Desc.shaderFeatures.rayTracingPositionFetch = RayTracingPositionFetchFeatures.rayTracingPositionFetch;
@@ -1848,7 +1849,7 @@ Result DeviceVK::Create(const DeviceCreationDesc& desc, const DeviceCreationVKDe
 }
 
 void DeviceVK::FillCreateInfo(const BufferDesc& bufferDesc, VkBufferCreateInfo& info) const {
-    info = {VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO}; // should be already set
+    info = {VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
     info.size = bufferDesc.size;
     info.usage = GetBufferUsageFlags(bufferDesc, m_IsSupported.deviceAddress);
     info.sharingMode = m_NumActiveFamilyIndices <= 1 ? VK_SHARING_MODE_EXCLUSIVE : VK_SHARING_MODE_CONCURRENT;
@@ -1877,11 +1878,11 @@ void DeviceVK::FillCreateInfo(const TextureDesc& textureDesc, VkImageCreateInfo&
         flags |= VK_IMAGE_CREATE_SAMPLE_LOCATIONS_COMPATIBLE_DEPTH_BIT_EXT;
 
     const VkImageUsageFlags usage = GetImageUsageFlags(textureDesc.usage);
-    const bool hasVideoDpbUsage = (usage & (VK_IMAGE_USAGE_VIDEO_DECODE_DPB_BIT_KHR | VK_IMAGE_USAGE_VIDEO_ENCODE_DPB_BIT_KHR)) != 0;
+    bool hasVideoDpbUsage = (usage & (VK_IMAGE_USAGE_VIDEO_DECODE_DPB_BIT_KHR | VK_IMAGE_USAGE_VIDEO_ENCODE_DPB_BIT_KHR)) != 0;
     if (hasVideoUsage && !hasVideoDpbUsage)
         flags |= VK_IMAGE_CREATE_VIDEO_PROFILE_INDEPENDENT_BIT_KHR;
 
-    info = {VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO}; // should be already set
+    info = {VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
     info.flags = flags;
     info.imageType = ::GetImageType(textureDesc.type);
     info.format = ::GetVkFormat(textureDesc.format, true);
@@ -1902,8 +1903,8 @@ void DeviceVK::FillCreateInfo(const TextureDesc& textureDesc, VkImageCreateInfo&
 }
 
 void DeviceVK::AppendVideoProfileList(const TextureDesc& textureDesc, VkImageCreateInfo& info, VideoResourceProfileListVK& videoProfiles) const {
-    const bool isVideoDecode = (textureDesc.usage & TextureUsageBits::VIDEO_DECODE) != 0;
-    const bool isVideoEncode = (textureDesc.usage & TextureUsageBits::VIDEO_ENCODE) != 0;
+    bool isVideoDecode = (textureDesc.usage & TextureUsageBits::VIDEO_DECODE) != 0;
+    bool isVideoEncode = (textureDesc.usage & TextureUsageBits::VIDEO_ENCODE) != 0;
 
     if (!isVideoDecode && !isVideoEncode)
         return;
@@ -1917,7 +1918,7 @@ void DeviceVK::AppendVideoProfileList(const TextureDesc& textureDesc, VkImageCre
 }
 
 void DeviceVK::FillCreateInfo(const SamplerDesc& samplerDesc, VkSamplerCreateInfo& info, VkSamplerReductionModeCreateInfo& reductionModeInfo, VkSamplerCustomBorderColorCreateInfoEXT& borderColorInfo) const {
-    info = {VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO}; // should be already set
+    info = {VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO};
     info.magFilter = GetFilter(samplerDesc.filters.mag);
     info.minFilter = GetFilter(samplerDesc.filters.min);
     info.mipmapMode = GetSamplerMipmapMode(samplerDesc.filters.mip);
@@ -1934,14 +1935,14 @@ void DeviceVK::FillCreateInfo(const SamplerDesc& samplerDesc, VkSamplerCreateInf
     info.unnormalizedCoordinates = samplerDesc.unnormalizedCoordinates ? VK_TRUE : VK_FALSE;
     PNEXTCHAIN_DECLARE(info.pNext);
 
-    reductionModeInfo = {VK_STRUCTURE_TYPE_SAMPLER_REDUCTION_MODE_CREATE_INFO}; // should be already set
+    reductionModeInfo = {VK_STRUCTURE_TYPE_SAMPLER_REDUCTION_MODE_CREATE_INFO};
     if (m_Desc.features.filterOpMinMax) {
         reductionModeInfo.reductionMode = GetFilterExt(samplerDesc.filters.op);
 
         PNEXTCHAIN_APPEND_STRUCT(reductionModeInfo);
     }
 
-    borderColorInfo = {VK_STRUCTURE_TYPE_SAMPLER_CUSTOM_BORDER_COLOR_CREATE_INFO_EXT}; // should be already set
+    borderColorInfo = {VK_STRUCTURE_TYPE_SAMPLER_CUSTOM_BORDER_COLOR_CREATE_INFO_EXT};
     const Color& borderColor = samplerDesc.borderColor;
     if (borderColor.ui.x == 0 && borderColor.ui.y == 0 && borderColor.ui.z == 0 && borderColor.ui.w == 0)
         info.borderColor = samplerDesc.isInteger ? VK_BORDER_COLOR_INT_TRANSPARENT_BLACK : VK_BORDER_COLOR_FLOAT_TRANSPARENT_BLACK;
@@ -2040,7 +2041,7 @@ bool DeviceVK::GetMemoryDesc(MemoryLocation memoryLocation, const VkMemoryRequir
         if ((flags & requiredFlags) != requiredFlags)
             continue;
 
-        // TODO: Exclude DEVICE_COHERENT_BIT_AMD types when deviceCoherentMemory is disabled; scoring can override Vulkan's ordering that places AMD device-coherent/uncached types last
+        // TODO: exclude "DEVICE_COHERENT_BIT_AMD" types when deviceCoherentMemory is disabled; scoring can override Vulkan's ordering that places AMD device-coherent/uncached types last
         const uint8_t score = GetMemoryTypeScore(memoryLocation, flags);
         if (memoryTypeIndex == UINT32_MAX || score > bestScore) {
             memoryTypeIndex = i;
@@ -2183,7 +2184,7 @@ Result DeviceVK::CreateInstance(bool enableGraphicsAPIValidation, const Vector<c
     m_InstanceVersion = appInfo.apiVersion;
 
     const VkValidationFeatureEnableEXT enabledValidationFeatures[] = {
-        VK_VALIDATION_FEATURE_ENABLE_DEBUG_PRINTF_EXT, // TODO: add VK_VALIDATION_FEATURE_ENABLE_SYNCHRONIZATION_VALIDATION_EXT?
+        VK_VALIDATION_FEATURE_ENABLE_DEBUG_PRINTF_EXT, // TODO: add "VK_VALIDATION_FEATURE_ENABLE_SYNCHRONIZATION_VALIDATION_EXT"?
     };
 
     VkInstanceCreateInfo instanceCreateInfo = {VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO};
@@ -4079,7 +4080,7 @@ NRI_INLINE FormatSupportBits DeviceVK::GetFormatSupport(Format format) const {
 
     // Integer color formats can be resolved only with "SAMPLE_ZERO", which "vkCmdResolveImage" guarantees only with "maintenance10" and
     // legacy render passes can't express (no resolve modes for color)
-    const bool isSampleZeroColorResolveSupported = m_IsSupported.maintenance10 && m_IsSupported.dynamicRendering;
+    bool isSampleZeroColorResolveSupported = m_IsSupported.maintenance10 && m_IsSupported.dynamicRendering;
     if ((supportBits & FormatSupportBits::COLOR_ATTACHMENT) && (!formatProps.isInteger || isSampleZeroColorResolveSupported))
         supportBits |= FormatSupportBits::MULTISAMPLE_RESOLVE;
     if ((supportBits & FormatSupportBits::DEPTH_STENCIL_ATTACHMENT) && m_IsSupported.maintenance10)
@@ -4140,7 +4141,6 @@ NRI_INLINE Result DeviceVK::QueryVideoMemoryInfo(MemoryLocation memoryLocation, 
     for (uint32_t i = 0; i < GetCountOf(budgetProps.heapBudget); i++) {
         VkDeviceSize size = budgetProps.heapBudget[i];
         bool state = m_MemoryProps.memoryHeaps[i].flags & VK_MEMORY_HEAP_DEVICE_LOCAL_BIT;
-
         if (size && state == isLocal)
             videoMemoryInfo.budgetSize += size;
     }
@@ -4148,7 +4148,6 @@ NRI_INLINE Result DeviceVK::QueryVideoMemoryInfo(MemoryLocation memoryLocation, 
     for (uint32_t i = 0; i < GetCountOf(budgetProps.heapUsage); i++) {
         VkDeviceSize size = budgetProps.heapUsage[i];
         bool state = m_MemoryProps.memoryHeaps[i].flags & VK_MEMORY_HEAP_DEVICE_LOCAL_BIT;
-
         if (size && state == isLocal)
             videoMemoryInfo.usageSize += size;
     }

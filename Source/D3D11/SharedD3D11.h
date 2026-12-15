@@ -194,8 +194,8 @@ struct BindingState {
         memset(&graphicsStorageDescriptors, 0, sizeof(graphicsStorageDescriptors));
     }
 
-    Vector<SubresourceAndSlot> resources; // max expected size - D3D11_COMMONSHADER_INPUT_RESOURCE_SLOT_COUNT
-    Vector<SubresourceAndSlot> storages;  // max expected size - D3D11_1_UAV_SLOT_COUNT
+    Vector<SubresourceAndSlot> resources; // max expected size - "D3D11_COMMONSHADER_INPUT_RESOURCE_SLOT_COUNT"
+    Vector<SubresourceAndSlot> storages;  // max expected size - "D3D11_1_UAV_SLOT_COUNT"
     std::array<ID3D11UnorderedAccessView*, D3D11_1_UAV_SLOT_COUNT> graphicsStorageDescriptors = {};
 };
 

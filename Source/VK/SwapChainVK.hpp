@@ -173,7 +173,7 @@ Result SwapChainVK::Create(const SwapChainDesc& swapChainDesc) {
 
         auto priority_BT709_G22_8BIT = [](const VkSurfaceFormat2KHR& s) -> uint32_t {
             // https://registry.khronos.org/vulkan/specs/1.3-extensions/man/html/vkGetPhysicalDeviceSurfaceFormatsKHR.html
-            // There is always a corresponding UNORM, SRGB just need to consider UNORM
+            // Every sRGB format has a matching UNORM format
             uint32_t priority = 0;
             if (s.surfaceFormat.format == VK_FORMAT_R8G8B8A8_UNORM)
                 priority = 4;
@@ -475,7 +475,7 @@ Result SwapChainVK::Create(const SwapChainDesc& swapChainDesc) {
 
 #ifndef _WIN32
     // HDR metadata
-    const bool isHdr = swapChainDesc.format == SwapChainFormat::BT709_G10_16BIT || swapChainDesc.format == SwapChainFormat::BT2020_G2084_10BIT;
+    bool isHdr = swapChainDesc.format == SwapChainFormat::BT709_G10_16BIT || swapChainDesc.format == SwapChainFormat::BT2020_G2084_10BIT;
     if (isHdr && swapChainDesc.hdrMetadata && vk.SetHdrMetadataEXT) {
         const HdrMetadata& hdrMetadata = *swapChainDesc.hdrMetadata;
 
@@ -961,7 +961,7 @@ NRI_INLINE Result SwapChainVK::LatencySleep(uint64_t presentId) {
     }
     NRI_RETURN_ON_BAD_VKRESULT(&m_Device, vkResult, "LatencySleepNV");
 
-    m_LatencyFence->Wait(presentId); // VK_SUCCESS is guaranteed by "NRI_RETURN_ON_BAD_VKRESULT"
+    m_LatencyFence->Wait(presentId); // "VK_SUCCESS" is guaranteed by "NRI_RETURN_ON_BAD_VKRESULT"
 
     return Result::SUCCESS;
 }

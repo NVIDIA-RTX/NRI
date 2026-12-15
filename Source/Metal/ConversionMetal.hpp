@@ -140,8 +140,7 @@ FormatSupportBits nri::GetFormatSupportMetal(MTL::Device& device, Format format)
     if (pixelFormat == MTL::PixelFormatInvalid)
         return support;
 
-    const bool isBc = format >= Format::BC1_RGBA_UNORM && format <= Format::BC7_RGBA_SRGB;
-
+    bool isBc = format >= Format::BC1_RGBA_UNORM && format <= Format::BC7_RGBA_SRGB;
     if (isBc && !device.supportsBCTextureCompression())
         return support;
 

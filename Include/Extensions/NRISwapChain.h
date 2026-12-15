@@ -123,12 +123,12 @@ NriStruct(SwapChainDesc) {
     Nri(SwapChainBits) flags;
     NriOptional uint8_t queuedFrameNum;         // aka "max frame latency", aka "number of frames in flight" (mostly for D3D11)
 
-    // Present scaling and positioning, silently ignored if "features.resizableSwapChain" is not supported or not supported by the implicitly choosen present mode
+    // Present scaling and positioning take effect only if "features.resizableSwapChain" and the selected present mode support them
     NriOptional Nri(Scaling) scaling;           // VK: if scaling is not supported, "OUT_OF_DATE" error is triggered on resizing
     NriOptional Nri(Gravity) gravityX;
     NriOptional Nri(Gravity) gravityY;
 
-    NriOptional const NriPtr(HdrMetadata) hdrMetadata; // VK only: requires "VK_EXT_hdr_metadata"; ignored on Windows and by other backends
+    NriOptional const NriPtr(HdrMetadata) hdrMetadata; // VK: requires "VK_EXT_hdr_metadata" and is ignored on Windows; other backends ignore this field
 };
 
 // Describes color settings and capabilities of the closest display:
@@ -191,8 +191,9 @@ NriStruct(SwapChainInterface) {
     // Returns "FAILURE" if swap chain's window is outside of all monitors
     Nri(Result)             (NRI_CALL *GetDisplayDesc)          (NriRef(SwapChain) swapChain, NriOut NriRef(DisplayDesc) displayDesc);
 
-    // "acquireSemaphore" must be created with "SWAPCHAIN_SEMAPHORE" initial value (ignored in D3D and WGPU). VK/WGPU: may return "OUT_OF_DATE"
-    // WGPU: "NOT_READY" means no texture was acquired; skip the frame, process window events and retry without recreating the swap chain
+    // Create "acquireSemaphore" with "SWAPCHAIN_SEMAPHORE" as its initial value (D3D12/D3D11/WGPU: ignores this semaphore).
+    // VK/WGPU: may return "OUT_OF_DATE".
+    // WGPU: on "NOT_READY", skip the frame, process window events and retry with the same swap chain
     Nri(Result)             (NRI_CALL *AcquireNextTexture)      (NriRef(SwapChain) swapChain, NriRef(Fence) acquireSemaphore, NriOut NonNriRef(uint32_t) textureIndex);
 
     // "presentId" must identify a previously queued presentation. Call once immediately before input sampling
@@ -200,7 +201,7 @@ NriStruct(SwapChainInterface) {
 
     // Use a non-zero "presentId" to track a frame, or 0 for an untracked presentation
     // Non-zero "presentId" values must strictly increase across frames for each swap chain, i.e. gaps are allowed
-    // "releaseSemaphore" must be created with "SWAPCHAIN_SEMAPHORE" initial value (ignored in D3D)
+    // Create "releaseSemaphore" with "SWAPCHAIN_SEMAPHORE" as its initial value (D3D12/D3D11: ignores this semaphore)
     Nri(Result)             (NRI_CALL *QueuePresent)            (NriRef(SwapChain) swapChain, NriRef(Fence) releaseSemaphore, uint64_t presentId);
 
     // Native object (IDXGISwapChain for D3D, VkSwapchainKHR for VK, CAMetalLayer* for METAL, WGPUSurface for WGPU)

@@ -113,7 +113,7 @@ void CommandBufferEmuD3D11::Submit() {
                     commandBuffer.SetDescriptorPool(*descriptorPool);
             } break;
             case END:
-                // we should return default state in emulation mode!
+                // Match the default state restored by native command lists
                 commandBuffer.SetDepthBounds(0.0f, 1.0f);
                 break;
             case SET_VIEWPORTS: {

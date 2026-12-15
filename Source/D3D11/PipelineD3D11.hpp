@@ -75,7 +75,7 @@ Result PipelineD3D11::Create(const GraphicsPipelineDesc& pipelineDesc) {
         const RasterizationDesc& r = pipelineDesc.rasterization;
 
         D3D11_RASTERIZER_DESC2 rasterizerDesc = {};
-        // D3D11_RASTERIZER_DESC
+        // "D3D11_RASTERIZER_DESC"
         rasterizerDesc.FillMode = r.fillMode == FillMode::SOLID ? D3D11_FILL_SOLID : D3D11_FILL_WIREFRAME;
         rasterizerDesc.CullMode = GetD3D11CullModeFromCullMode(r.cullMode);
         rasterizerDesc.FrontCounterClockwise = r.frontCounterClockwise;
@@ -86,9 +86,9 @@ Result PipelineD3D11::Create(const GraphicsPipelineDesc& pipelineDesc) {
         rasterizerDesc.ScissorEnable = TRUE;
         rasterizerDesc.AntialiasedLineEnable = r.lineSmoothing;
         rasterizerDesc.MultisampleEnable = sampleNum > 1 ? TRUE : FALSE;
-        // D3D11_RASTERIZER_DESC1
+        // "D3D11_RASTERIZER_DESC1"
         // TODO: rasterizerDesc.ForcedSampleCount?
-        // D3D11_RASTERIZER_DESC2
+        // "D3D11_RASTERIZER_DESC2"
         rasterizerDesc.ConservativeRaster = r.conservativeRaster ? D3D11_CONSERVATIVE_RASTERIZATION_MODE_ON : D3D11_CONSERVATIVE_RASTERIZATION_MODE_OFF;
 
         RasterizerState rasterizerState = {};

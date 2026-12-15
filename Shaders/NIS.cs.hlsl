@@ -24,7 +24,7 @@
     #define NIS_BLOCK_HEIGHT            24
 #endif
 
-struct Constants { // see NIS.h
+struct Constants { // see "NIS.h"
     float detectRatio;
     float detectThres;
     float minContrastRatio;

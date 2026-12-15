@@ -131,8 +131,8 @@ Result BufferVK::AllocateAndBindMemory(MemoryLocation memoryLocation, float prio
         vk.DestroyBuffer(m_Device, m_Handle, m_Device.GetVkAllocationCallbacks());
         m_Handle = VK_NULL_HANDLE;
 
-        // Use vmaCreateBuffer() so VMA sees the video usage flags before allocating. Generic
-        // vmaAllocateMemory() lacks buffer usage context and can select a block with
+        // Use "vmaCreateBuffer()" so VMA sees the video usage flags before allocating. Generic
+        // "vmaAllocateMemory()" lacks buffer usage context and can select a block with
         // buffer-device-address allocation flags, which video bitstream buffers do not need.
         VmaAllocationCreateInfo allocationCreateInfo = {};
         allocationCreateInfo.flags = VMA_ALLOCATION_CREATE_STRATEGY_MIN_MEMORY_BIT | VMA_ALLOCATION_CREATE_DEDICATED_MEMORY_BIT;
@@ -266,7 +266,7 @@ void BufferVK::GetMemoryDesc(MemoryLocation memoryLocation, MemoryDesc& memoryDe
 
     requirements.memoryRequirements.alignment = std::max(requirements.memoryRequirements.alignment, m_MemoryAlignment);
 
-    // There is no "VK_BUFFER_USAGE" flag for "SCRATCH_BUFFER", thus "vkGetBufferMemoryRequirements" can't return proper alignment. It affects memory "sub-allocation"
+    // Vulkan cannot infer scratch alignment from buffer usage. Honor it explicitly when suballocating
     if (m_Desc.usage & BufferUsageBits::SCRATCH) {
         VkDeviceSize scratchBufferOffset = m_Device.GetDesc().memoryAlignment.scratchBufferOffset;
         requirements.memoryRequirements.alignment = std::max(requirements.memoryRequirements.alignment, scratchBufferOffset);

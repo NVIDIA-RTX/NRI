@@ -115,14 +115,13 @@ Result SwapChainWGPU::Create(const SwapChainDesc& swapChainDesc) {
 
     WGPUTextureUsage usage = (WGPUTextureUsage_RenderAttachment | WGPUTextureUsage_TextureBinding | WGPUTextureUsage_CopySrc | WGPUTextureUsage_CopyDst) & capabilities.usages;
 
-    // TODO: remove WAR when wgpu-native fixes "to_native_texture_usage_flags", which reports COPY_DST as CopySrc.
-    // https://github.com/gfx-rs/wgpu-native/blob/v29.0.1.1/src/conv.rs#L1759-L1766
+    // TODO: remove this workaround when wgpu-native stops reporting "CopyDst" as "CopySrc".
+    // See https://github.com/gfx-rs/wgpu-native/blob/v29.0.1.1/src/conv.rs#L1759-L1766
     if (wgpuGetVersion() == 0x1D000101 && (capabilities.usages & WGPUTextureUsage_CopySrc)) // v29.0.1.1
         usage |= WGPUTextureUsage_CopyDst;
 
     wgpuSurfaceCapabilitiesFreeMembers(capabilities);
 
-    // TODO: WGPU surface configuration does not implement NRI present scaling/gravity, queued frame count, waitable swapchain, or low-latency flags.
     WGPUSurfaceConfiguration desc = WGPU_SURFACE_CONFIGURATION_INIT;
     desc.device = m_Device;
     desc.format = format;
@@ -161,7 +160,7 @@ Texture* const* SwapChainWGPU::GetTextures(uint32_t& textureNum) const {
 }
 
 Result SwapChainWGPU::GetDisplayDesc(DisplayDesc& displayDesc) {
-    // TODO: DisplayDescHelper is HWND-based. Add X11/Wayland/macOS display queries for non-Windows swapchains.
+    // TODO: add display queries for X11, Wayland, and macOS
     return DisplayDescHelper::GetDisplayDesc(m_Window.windows.hwnd, displayDesc);
 }
 
@@ -184,7 +183,6 @@ Result SwapChainWGPU::AcquireNextTexture(uint32_t& textureIndex) {
 }
 
 Result SwapChainWGPU::WaitForPresent() {
-    // TODO: WGPU has no waitable-swapchain equivalent. Keep "features.waitableSwapChain = false".
     return Result::UNSUPPORTED;
 }
 

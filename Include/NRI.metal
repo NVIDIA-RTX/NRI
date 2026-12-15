@@ -240,7 +240,7 @@ inline void NriAcceptHitAndEndSearch(thread NriRayContext& context) {
     context.internal.status = NRI_HIT_STATUS_ACCEPT_AND_END_SEARCH;
 }
 
-// Calls the any-hit shader (if any, and the candidate is not opaque) for a candidate described by "candidate", returns "NRI_HIT_STATUS_*"
+// Opaque candidates and candidates without an any-hit shader are accepted directly
 inline uint _NriRunAnyHit(thread NriRayContext& candidate) {
     if (candidate.internal.isOpaque || !candidate.internal.anyHitShaderHandle)
         return NRI_HIT_STATUS_ACCEPT;
@@ -251,8 +251,7 @@ inline uint _NriRunAnyHit(thread NriRayContext& candidate) {
     return candidate.internal.status;
 }
 
-// Intersection shaders: DXR "ReportHit". Returns "true" if the hit was accepted. Accepted hits update "context.hit.distance" and "hitKind",
-// "context.attributes" keeps the attributes of the closest accepted hit
+// Equivalent to DXR "ReportHit" in an intersection shader. Returns true on acceptance and updates the closest hit's distance, kind and attributes
 template <typename T>
 inline bool NriReportHit(thread NriRayContext& context, float distance, uint hitKind, thread const T& attributes) {
     static_assert(sizeof(T) <= NRI_HIT_ATTRIBUTES_MAX_SIZE, "Hit attributes are limited to 32 bytes");

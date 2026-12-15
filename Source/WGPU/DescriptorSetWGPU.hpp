@@ -98,7 +98,7 @@ WGPUBindGroup DescriptorSetWGPU::GetBindGroup(const DescriptorSetMappingWGPU& ma
 }
 
 bool DescriptorSetWGPU::RecreateBindGroup(const DescriptorSetMappingWGPU& mapping, DescriptorSetBindGroupWGPU& cache) {
-    // TODO: Bind groups are recreated on descriptor updates/copies. This is correct but can be expensive for update-heavy workloads.
+    // WebGPU bind groups are immutable, so descriptor changes invalidate the cached group
     auto resetBindGroup = [&]() {
         if (cache.bindGroup) {
             wgpuBindGroupRelease(cache.bindGroup);
@@ -118,22 +118,27 @@ bool DescriptorSetWGPU::RecreateBindGroup(const DescriptorSetMappingWGPU& mappin
     }
 
     uint32_t entryMaxNum = 0;
-    for (const DescriptorRangeMappingWGPU& range : mapping.ranges)
+    uint32_t arrayNum = 0;
+
+    for (const DescriptorRangeMappingWGPU& range : mapping.ranges) {
         entryMaxNum += range.isArray ? 1 : range.descriptorNum;
+        arrayNum += range.isArray ? 1 : 0;
+    }
 
     Scratch<WGPUBindGroupEntry> entries = NRI_ALLOCATE_SCRATCH(m_Device, WGPUBindGroupEntry, entryMaxNum);
-    Scratch<WGPUBindGroupEntryExtras> entryExtras = NRI_ALLOCATE_SCRATCH(m_Device, WGPUBindGroupEntryExtras, entryMaxNum);
+    Scratch<WGPUBindGroupEntryExtras> entryExtras = NRI_ALLOCATE_SCRATCH(m_Device, WGPUBindGroupEntryExtras, arrayNum);
     Scratch<WGPUSampler> samplers = NRI_ALLOCATE_SCRATCH(m_Device, WGPUSampler, m_Descriptors.size());
     Scratch<WGPUTextureView> textureViews = NRI_ALLOCATE_SCRATCH(m_Device, WGPUTextureView, m_Descriptors.size());
     Scratch<WGPUBuffer> buffers = NRI_ALLOCATE_SCRATCH(m_Device, WGPUBuffer, m_Descriptors.size());
 
     uint32_t entryNum = 0;
+    uint32_t arrayIndex = 0;
     uint32_t resourceOffset = 0;
 
     for (const DescriptorRangeMappingWGPU& range : mapping.ranges) {
         if (range.isArray) {
-            WGPUBindGroupEntry& entry = entries[entryNum];
-            WGPUBindGroupEntryExtras& extras = entryExtras[entryNum++];
+            WGPUBindGroupEntry& entry = entries[entryNum++];
+            WGPUBindGroupEntryExtras& extras = entryExtras[arrayIndex++];
 
             entry = WGPU_BIND_GROUP_ENTRY_INIT;
             entry.binding = range.bindingBase;
@@ -159,7 +164,7 @@ bool DescriptorSetWGPU::RecreateBindGroup(const DescriptorSetMappingWGPU& mappin
                     break;
                 default: {
                     const DescriptorWGPU& descriptor = *m_Descriptors[range.descriptorOffset];
-                    // wgpu-native applies one offset and size to all buffers in a binding array.
+                    // wgpu-native applies one offset and size to all buffers in a binding array
                     entry.offset = descriptor.GetOffset();
                     entry.size = descriptor.GetSize();
                     extras.buffers = buffers + resourceOffset;
@@ -219,7 +224,7 @@ bool DescriptorSetWGPU::RecreateBindGroup(const DescriptorSetMappingWGPU& mappin
 }
 
 void DescriptorSetWGPU::GetOffsets(uint32_t& resourceHeapOffset, uint32_t& samplerHeapOffset) const {
-    // TODO: Descriptor heap indexing/bindless is unsupported, so heap offsets are always zero.
+    // WebGPU has no application-visible descriptor heap
     resourceHeapOffset = 0;
     samplerHeapOffset = 0;
 }

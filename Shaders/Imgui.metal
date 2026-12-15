@@ -11,8 +11,7 @@ struct ImguiConstants {
     float gamma;
 };
 
-// Match DescriptorMetal's 24-byte Converter argument-buffer ABI.
-// Unused fields keep texture and sampler entries at the same stride
+// Unused fields keep texture and sampler entries at the same 24-byte stride required by the Converter ABI
 struct ImguiTextureEntry {
     constant uchar* buffer [[id(0)]];
     texture2d<float> texture [[id(1)]];

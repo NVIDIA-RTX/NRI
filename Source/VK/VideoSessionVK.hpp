@@ -175,7 +175,7 @@ static Result IsVideoFormatSupported(DeviceVK& device, const VideoSessionDesc& v
     for (uint32_t i = 0; i < formatNum; i++) {
         const VkVideoFormatPropertiesKHR& properties = formats[i];
         const VkComponentMapping& components = properties.componentMapping;
-        const bool isIdentityMapping = components.r == VK_COMPONENT_SWIZZLE_IDENTITY && components.g == VK_COMPONENT_SWIZZLE_IDENTITY && components.b == VK_COMPONENT_SWIZZLE_IDENTITY && components.a == VK_COMPONENT_SWIZZLE_IDENTITY;
+        bool isIdentityMapping = components.r == VK_COMPONENT_SWIZZLE_IDENTITY && components.g == VK_COMPONENT_SWIZZLE_IDENTITY && components.b == VK_COMPONENT_SWIZZLE_IDENTITY && components.a == VK_COMPONENT_SWIZZLE_IDENTITY;
         if (properties.format == format && properties.imageType == VK_IMAGE_TYPE_2D && properties.imageTiling == VK_IMAGE_TILING_OPTIMAL && (properties.imageUsageFlags & formatInfo.imageUsage) == formatInfo.imageUsage && isIdentityMapping) {
             isSupported = true;
             break;
@@ -293,7 +293,8 @@ static Result GetVideoCapabilities(DeviceVK& deviceVK, const VideoSessionDesc& v
             return result;
     }
 
-    const bool isSeparateSupported = isOutputSupported && isDpbSupported;
+    bool isSeparateSupported = isOutputSupported && isDpbSupported;
+
     if (!isDecode && !isOutputAndDpbSupported && !isSeparateSupported)
         return Result::UNSUPPORTED;
 

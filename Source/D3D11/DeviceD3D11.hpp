@@ -170,7 +170,6 @@ Result DeviceD3D11::Create(const DeviceCreationDesc& desc, const DeviceCreationD
     // Get adapter description as early as possible for meaningful error reporting
     m_Desc.adapterDesc = *desc.adapterDesc;
 
-    // Get adapter
     if (m_IsWrapped) {
         ComPtr<IDXGIDevice> dxgiDevice;
         HRESULT hr = descD3D11.d3d11Device->QueryInterface(IID_PPV_ARGS(&dxgiDevice));
@@ -225,7 +224,7 @@ Result DeviceD3D11::Create(const DeviceCreationDesc& desc, const DeviceCreationD
             AGSDX11ReturnedParams agsParams = {};
             AGSReturnCode result = m_AmdExt.CreateDeviceD3D11(m_AmdExt.context, &deviceCreationParams, &extensionsParams, &agsParams);
             if (flags != 0 && result != AGS_SUCCESS) {
-                // If Debug Layer is not available, try without D3D11_CREATE_DEVICE_DEBUG
+                // If Debug Layer is not available, try without "D3D11_CREATE_DEVICE_DEBUG"
                 deviceCreationParams.Flags = 0;
                 result = m_AmdExt.CreateDeviceD3D11(m_AmdExt.context, &deviceCreationParams, &extensionsParams, &agsParams);
             }
@@ -249,7 +248,7 @@ Result DeviceD3D11::Create(const DeviceCreationDesc& desc, const DeviceCreationD
         } else {
             HRESULT hr = D3D11CreateDevice(m_Adapter, D3D_DRIVER_TYPE_UNKNOWN, nullptr, flags, levels, levelNum, D3D11_SDK_VERSION, (ID3D11Device**)&deviceTemp, nullptr, nullptr);
 
-            // If Debug Layer is not available, try without D3D11_CREATE_DEVICE_DEBUG
+            // If Debug Layer is not available, try without "D3D11_CREATE_DEVICE_DEBUG"
             if (flags && hr == DXGI_ERROR_SDK_COMPONENT_MISSING)
                 hr = D3D11CreateDevice(m_Adapter, D3D_DRIVER_TYPE_UNKNOWN, nullptr, 0, levels, levelNum, D3D11_SDK_VERSION, (ID3D11Device**)&deviceTemp, nullptr, nullptr);
 
@@ -416,7 +415,6 @@ Result DeviceD3D11::Create(const DeviceCreationDesc& desc, const DeviceCreationD
         NRI_RETURN_ON_BAD_HRESULT(this, hr, "ID3D11Device::CreateBuffer");
     }
 
-    // Fill desc
     FillDesc();
 
     return FillFunctionTable(m_iCore);
@@ -501,10 +499,10 @@ void DeviceD3D11::FillDesc() {
     m_Desc.memory.alignmentDefault = 1;
     m_Desc.memory.alignmentMultisample = 1;
 
-    m_Desc.memoryAlignment.uploadBufferTextureRow = 256;   // D3D12_TEXTURE_DATA_PITCH_ALIGNMENT;
-    m_Desc.memoryAlignment.uploadBufferTextureSlice = 512; // D3D12_TEXTURE_DATA_PLACEMENT_ALIGNMENT;
+    m_Desc.memoryAlignment.uploadBufferTextureRow = 256;   // "D3D12_TEXTURE_DATA_PITCH_ALIGNMENT";
+    m_Desc.memoryAlignment.uploadBufferTextureSlice = 512; // "D3D12_TEXTURE_DATA_PLACEMENT_ALIGNMENT";
     m_Desc.memoryAlignment.bufferShaderResourceOffset = D3D11_RAW_UAV_SRV_BYTE_ALIGNMENT;
-    m_Desc.memoryAlignment.constantBufferOffset = 256; // D3D12_CONSTANT_BUFFER_DATA_PLACEMENT_ALIGNMENT;
+    m_Desc.memoryAlignment.constantBufferOffset = 256; // "D3D12_CONSTANT_BUFFER_DATA_PLACEMENT_ALIGNMENT";
 
     m_Desc.pipelineLayout.descriptorSetMaxNum = ROOT_SIGNATURE_DWORD_NUM / 1;
     m_Desc.pipelineLayout.rootConstantMaxSize = sizeof(uint32_t) * ROOT_SIGNATURE_DWORD_NUM / 1;
@@ -655,7 +653,7 @@ void DeviceD3D11::FillDesc() {
     m_Desc.shaderFeatures.clock = isGetSpecialSupported;
     m_Desc.shaderFeatures.rasterizedOrderedView = options2.ROVsSupported != 0;
 
-    // TODO: "inputAttachments" can be supported by doing mumbo-jumbo under the hood. Simultaneous SRV/RTV bindings are prohibited. Descriptor volatility needs to be emulated!
+    // TODO: input attachments need emulation because D3D11 disallows overlapping SRV and RTV bindings
     m_Desc.shaderFeatures.inputAttachments = false;
 }
 
@@ -695,7 +693,6 @@ void DeviceD3D11::InitializeAmdExt(AGSContext* agsContext, bool isImported) {
         return;
     }
 
-    // Get functions
     m_AmdExt.Initialize = (AGS_INITIALIZE)GetSharedLibraryFunction(*agsLibrary, "agsInitialize");
     m_AmdExt.Deinitialize = (AGS_DEINITIALIZE)GetSharedLibraryFunction(*agsLibrary, "agsDeInitialize");
     m_AmdExt.CreateDeviceD3D11 = (AGS_DRIVEREXTENSIONSDX11_CREATEDEVICE)GetSharedLibraryFunction(*agsLibrary, "agsDriverExtensionsDX11_CreateDevice");
@@ -723,7 +720,6 @@ void DeviceD3D11::InitializeAmdExt(AGSContext* agsContext, bool isImported) {
         return;
     }
 
-    // Initialize
     AGSGPUInfo gpuInfo = {};
     AGSConfiguration config = {};
     if (!agsContext) {

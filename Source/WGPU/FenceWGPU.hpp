@@ -9,7 +9,7 @@ Result FenceWGPU::Create(uint64_t initialValue) {
 }
 
 uint64_t FenceWGPU::GetValue() const {
-    // TODO: Fences are emulated with WGPUSubmissionIndex polling, not native timeline fence objects.
+    // TODO: fences are emulated with WGPUSubmissionIndex polling, not native timeline fence objects
     std::lock_guard<std::mutex> lock(m_Mutex);
 
     uint32_t completedNum = 0;

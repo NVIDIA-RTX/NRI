@@ -896,7 +896,7 @@ NRI_INLINE void CommandBufferMetal::CmdClearAttachments(const ClearAttachmentDes
 
     // Clears must not count toward an active occlusion query. A visibility offset can't be enabled twice in one encoder, i.e. the query
     // continues in the next render encoder (impossible with memoryless attachments)
-    const bool isQueryPaused = m_VisibilityMode != MTL::VisibilityResultModeDisabled && !m_HasMemorylessAttachment;
+    bool isQueryPaused = m_VisibilityMode != MTL::VisibilityResultModeDisabled && !m_HasMemorylessAttachment;
 
     if (isQueryPaused)
         encoder->setVisibilityResultMode(MTL::VisibilityResultModeDisabled, 0);
@@ -1426,9 +1426,8 @@ NRI_INLINE void CommandBufferMetal::CmdCopyBuffer(Buffer& d, uint64_t dof, const
 NRI_INLINE void CommandBufferMetal::CmdCopyTexture(Texture& d, const TextureRegionDesc* dr, const Texture& s, const TextureRegionDesc* sr) {
     const FormatProps& srcProps = GetFormatProps(((TextureMetal&)s).GetDesc().format);
     const FormatProps& dstProps = GetFormatProps(((TextureMetal&)d).GetDesc().format);
-    const bool selectiveSrcPlane = sr && srcProps.isDepth && srcProps.isStencil && (sr->planes == PlaneBits::DEPTH || sr->planes == PlaneBits::STENCIL);
-    const bool selectiveDstPlane = dr && dstProps.isDepth && dstProps.isStencil && (dr->planes == PlaneBits::DEPTH || dr->planes == PlaneBits::STENCIL);
-
+    bool selectiveSrcPlane = sr && srcProps.isDepth && srcProps.isStencil && (sr->planes == PlaneBits::DEPTH || sr->planes == PlaneBits::STENCIL);
+    bool selectiveDstPlane = dr && dstProps.isDepth && dstProps.isStencil && (dr->planes == PlaneBits::DEPTH || dr->planes == PlaneBits::STENCIL);
     if (selectiveSrcPlane || selectiveDstPlane) {
         const TextureDesc& source = ((TextureMetal&)s).GetDesc();
         const TextureDesc& destination = ((TextureMetal&)d).GetDesc();
@@ -1754,8 +1753,8 @@ NRI_INLINE void CommandBufferMetal::CmdBeginAnnotation(const char* name, uint32_
 
     NS::String* string = NS::String::alloc()->init(name, NS::UTF8StringEncoding);
 
-    // Inside rendering groups go to the render encoder, otherwise to the command buffer, since compute encoders are implicit.
-    // The current compute encoder gets ended to make the group boundaries match encoder boundaries
+    // Compute encoders open lazily, so record groups outside rendering on the command buffer.
+    // End any open compute encoder so annotation and encoder boundaries match
     AnnotationLocation location = AnnotationLocation::RENDER_ENCODER;
 
     if (m_RenderEncoder)
@@ -1857,7 +1856,6 @@ NRI_INLINE void CommandBufferMetal::CmdBuildTopLevelAccelerationStructures(const
     if (!convertInstances)
         return;
 
-    // Convert NRI instances to Metal instances and write the TLAS header with instance contributions.
     // These dispatches are part of the "ACCELERATION_STRUCTURE" stage from the NRI perspective
     Scratch<MTL::GPUAddress> instances = NRI_ALLOCATE_SCRATCH(m_Device, MTL::GPUAddress, num);
     SetComputeState(m_InternalArguments, convertInstances);
@@ -2018,7 +2016,6 @@ void CommandBufferMetal::DispatchRaysNative(const DispatchRaysDesc& desc) {
     m_ComputeEncoder->dispatchThreads(MTL::Size(desc.width, desc.height, desc.depth), m_Pipeline->GetThreadGroupSize());
 }
 
-// Copy "DispatchRaysIndirectDesc" into the ray dispatch arguments and produce "MTLDispatchThreadsIndirectArguments"
 NRI_INLINE void CommandBufferMetal::CmdDispatchRaysIndirect(const Buffer& buffer, uint64_t offset) {
     InternalKernelMetal kernel = InternalKernelMetal::PREPARE_RAYS_INDIRECT_NATIVE;
 #if NRI_ENABLE_METAL_SHADER_CONVERTER

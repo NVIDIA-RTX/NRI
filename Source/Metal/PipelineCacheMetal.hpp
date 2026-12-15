@@ -3,7 +3,7 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
-// "newArchiveWithURL" can crash on malformed data, thus data without a valid header is rejected as "OUT_OF_DATE".
+// Reject invalid headers before "newArchiveWithURL", which can crash on malformed data.
 // Layout: header, archives ("uint64_t" size followed by the archive), converted shaders ("ConvertedShaderEntryMetal" followed by the container)
 struct PipelineCacheHeaderMetal {
     uint32_t magic;
@@ -66,7 +66,7 @@ static inline bool IsConvertedShaderValid(const uint8_t* container, uint64_t siz
     if (header.magic != CONVERTED_SHADER_MAGIC || header.version != CONVERTED_SHADER_VERSION || header.size != size)
         return false;
 
-    const bool isThreadGroupStage = header.stage == StageBits::COMPUTE_SHADER || header.stage == StageBits::MESH_SHADER || header.stage == StageBits::TASK_SHADER;
+    bool isThreadGroupStage = header.stage == StageBits::COMPUTE_SHADER || header.stage == StageBits::MESH_SHADER || header.stage == StageBits::TASK_SHADER;
 
     if (!isThreadGroupStage && header.stage != StageBits::VERTEX_SHADER && header.stage != StageBits::FRAGMENT_SHADER)
         return false;

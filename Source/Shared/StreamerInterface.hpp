@@ -298,7 +298,7 @@ void StreamerImpl::CmdCopyStreamedData(CommandBuffer& commandBuffer, StreamerCop
     StreamerCopyBatchState& copyBatchState = m_CopyBatches[GetStreamerCopyBatchIndex(copyBatch)];
     NRI_CHECK(copyBatchState.active && copyBatchState.generation == GetStreamerCopyBatchGeneration(copyBatch), "Invalid 'copyBatch'");
 
-    // TODO: dynamic buffer(s) is in the persistent state, including "COPY_SOURCE", so there is no need to do a barrier... right? :)
+    // TODO: verify that each backend keeps dynamic buffers in a state that allows copy reads without a barrier
 
     // Buffers
     for (const BufferUpdateRequest& request : copyBatchState.bufferRequests)

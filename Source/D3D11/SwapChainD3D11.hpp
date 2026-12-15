@@ -71,11 +71,10 @@ Result SwapChainD3D11::Create(const SwapChainDesc& swapChainDesc) {
         if (SUCCEEDED(hr)) {
             uint32_t tearingSupport = 0;
             hr = dxgiFactory5->CheckFeatureSupport(DXGI_FEATURE_PRESENT_ALLOW_TEARING, &tearingSupport, sizeof(tearingSupport));
-            allowTearing = (SUCCEEDED(hr) && tearingSupport) ? true : false;
+            allowTearing = SUCCEEDED(hr) && tearingSupport;
         }
     }
 
-    // Create swapchain
     DXGI_FORMAT format = g_swapChainFormat[(uint32_t)swapChainDesc.format];
     DXGI_COLOR_SPACE_TYPE colorSpace = g_colorSpace[(uint32_t)swapChainDesc.format];
 
@@ -135,7 +134,7 @@ Result SwapChainD3D11::Create(const SwapChainDesc& swapChainDesc) {
             queuedFrameNum = 1;
 
         // https://docs.microsoft.com/en-us/windows/uwp/gaming/reduce-latency-with-dxgi-1-3-swap-chains#step-4-wait-before-rendering-each-frame
-        // IMPORTANT: SetMaximumFrameLatency must be called BEFORE GetFrameLatencyWaitableObject!
+        // Set the frame latency before requesting its waitable object
         hr = m_SwapChain->SetMaximumFrameLatency(queuedFrameNum);
         NRI_RETURN_ON_BAD_HRESULT(&m_Device, hr, "IDXGISwapChain2::SetMaximumFrameLatency");
 

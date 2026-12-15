@@ -193,13 +193,10 @@ foreach(opt IN ITEMS
     endif()
 endforeach()
 
-# Construct list of dependencies # TODO: update to latest releases from time to time
+# Dependency downloads
 set(DEPS)
 
-# Dependencies:
-# - URL - good (no fat ".git" folder)
-# - GIT_REPOSITORY - worse (because of ".git" folder)
-# - GIT_SHALLOW = 0 - worse ^ 2 (needed to workaround Cmake's inability to shalow-clone a commit hash, which is a non-ToT PR, so even more fat useless ".git" folder)
+# Use archives to avoid Git history. CMake cannot shallow-clone an arbitrary commit by hash
 if(NRI_ENABLE_AGILITY_SDK_SUPPORT)
     # Agility SDK
     fetchcontent_declare(

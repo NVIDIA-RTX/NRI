@@ -85,7 +85,7 @@ static uint8_t QueryLatestInterface(ComPtr<ID3D12VideoEncodeCommandList>& in, Co
 }
 
 // Attachment resolves run between internal transitions. Their public states describe the attachment
-// states surrounding those transitions, rather than a combination of attachment and native resolve states.
+// states surrounding those transitions, rather than a combination of attachment and native resolve states
 static inline AccessLayoutStage GetResolveAttachmentState(AccessLayoutStage state, Format format, PlaneBits planes, bool shaderResource) {
     if (!(state.access & RESOLVE_ATTACHMENT_ACCESS))
         return state;
@@ -100,7 +100,7 @@ static inline AccessLayoutStage GetResolveAttachmentState(AccessLayoutStage stat
         state.stages = StageBits::COLOR_ATTACHMENT;
     } else if (isReadOnly) {
         // Canonical read-only resolve sources also permit shader reads when the resource supports them.
-        // This lets internal transitions restore the same state without tracking individual shader uses.
+        // This lets internal transitions restore the same state without tracking individual shader uses
         state.access = AccessBits::DEPTH_STENCIL_ATTACHMENT_READ;
         state.layout = Layout::DEPTH_STENCIL_READONLY;
         if (shaderResource)
@@ -114,7 +114,7 @@ static inline AccessLayoutStage GetResolveAttachmentState(AccessLayoutStage stat
         state.stages = StageBits::DEPTH_STENCIL_ATTACHMENT;
     }
 
-    // Widen execution scopes containing stages incompatible with the canonical native attachment access.
+    // Widen execution scopes containing stages incompatible with the canonical native attachment access
     if (stages == StageBits::ALL || (stages & ~(state.stages | StageBits::RESOLVE_ATTACHMENT)))
         state.stages = StageBits::ALL;
 
@@ -179,7 +179,7 @@ static inline D3D12_BARRIER_SYNC GetBarrierSyncFlags(StageBits stageBits, Access
         flags |= D3D12_BARRIER_SYNC_BUILD_RAYTRACING_ACCELERATION_STRUCTURE | D3D12_BARRIER_SYNC_COPY_RAYTRACING_ACCELERATION_STRUCTURE;
 
         // There is no "EMIT_POSTBUILD_INFO" flag in VK, moreover "VK_PIPELINE_STAGE_2_ACCELERATION_STRUCTURE_BUILD_BIT_KHR" already includes "ACCELERATION_STRUCTURE_COPY".
-        // "EMIT_POSTBUILD_INFO" can't be set if "write" access is expected.
+        // "EMIT_POSTBUILD_INFO" can't be set if "write" access is expected
         if (!(accessBits & (AccessBits::ACCELERATION_STRUCTURE_WRITE | AccessBits::MICROMAP_WRITE)))
             flags |= D3D12_BARRIER_SYNC_EMIT_RAYTRACING_ACCELERATION_STRUCTURE_POSTBUILD_INFO;
     }
@@ -192,7 +192,7 @@ static inline D3D12_BARRIER_SYNC GetGlobalBarrierSyncFlags(StageBits stageBits, 
     if (stageBits == StageBits::ALL || stageBits == StageBits::NONE || accessBits == AccessBits::NONE)
         return flags;
 
-    // Resolve and incompatible access scopes cannot share the native sync mask. Widen only global barriers.
+    // Resolve and incompatible access scopes cannot share the native sync mask. Widen only global barriers
     constexpr AccessBits resolveAccess = AccessBits::RESOLVE_SOURCE | AccessBits::RESOLVE_DESTINATION | RESOLVE_ATTACHMENT_ACCESS;
     if ((stageBits & StageBits::ALL_RESOLVE) && ((stageBits & ~StageBits::ALL_RESOLVE) || (accessBits & ~resolveAccess)))
         return D3D12_BARRIER_SYNC_ALL;
@@ -374,7 +374,7 @@ static inline bool IsCopyQueue(const Queue* queue) {
 }
 
 static inline D3D12_BARRIER_LAYOUT GetBarrierLayout(Layout layout, AccessBits accessBits, bool isCopyQueue) {
-    // COPY queues use COMMON for both copy layouts, including the matching side of a queue hand-off.
+    // COPY queues use COMMON for both copy layouts, including the matching side of a queue hand-off
     if (isCopyQueue && (layout == Layout::COPY_SOURCE || layout == Layout::COPY_DESTINATION))
         return D3D12_BARRIER_LAYOUT_COMMON;
 
@@ -574,7 +574,7 @@ static constexpr D3D12_RESOLVE_MODE GetResolveOp(ResolveOp resolveOp) {
 }
 
 static inline DXGI_FORMAT GetPlaneCompatibleFormat(Format format, PlaneBits planes) {
-    // Depth/stencil buffer footprints use a single-plane format.
+    // Depth/stencil buffer footprints use a single-plane format
     if (format == Format::D24_UNORM_S8_UINT || format == Format::D32_SFLOAT_S8_UINT)
         return (planes & PlaneBits::STENCIL) ? DXGI_FORMAT_R8_TYPELESS : DXGI_FORMAT_R32_TYPELESS;
 
@@ -1039,7 +1039,7 @@ static inline void EncodeVideoFrame(ID3D12VideoEncodeCommandListBest* commandLis
         legacyHevc.QPMapValuesCount = hevc.QPMapValuesCount;
         legacyHevc.pRateControlQPMap = hevc.pRateControlQPMap;
 
-        // The legacy API derives active reference counts from the list lengths, as NRI does for HEVC2.
+        // The legacy API derives active reference counts from the list lengths, as NRI does for HEVC2
         legacyCodecData.DataSize = sizeof(legacyHevc);
         legacyCodecData.pHEVCPicData = &legacyHevc;
     } else
@@ -1402,7 +1402,7 @@ NRI_INLINE void CommandBufferD3D12::DecodeVideo(const VideoDecodeDesc& videoDeco
             av1PictureParameters.loop_filter.frame_restoration_type[0] = desc.loopRestoration->frameRestorationType[0];
             av1PictureParameters.loop_filter.frame_restoration_type[1] = desc.loopRestoration->frameRestorationType[1];
             av1PictureParameters.loop_filter.frame_restoration_type[2] = desc.loopRestoration->frameRestorationType[2];
-            const bool usesLr = desc.loopRestoration->frameRestorationType[0] || desc.loopRestoration->frameRestorationType[1] || desc.loopRestoration->frameRestorationType[2];
+            bool usesLr = desc.loopRestoration->frameRestorationType[0] || desc.loopRestoration->frameRestorationType[1] || desc.loopRestoration->frameRestorationType[2];
             if (usesLr) {
                 av1PictureParameters.loop_filter.log2_restoration_unit_size[0] = 6 + desc.loopRestoration->lrUnitShift;
                 av1PictureParameters.loop_filter.log2_restoration_unit_size[1] = 6 + desc.loopRestoration->lrUnitShift - desc.loopRestoration->lrUvShift;
@@ -1713,10 +1713,10 @@ NRI_INLINE void CommandBufferD3D12::EncodeVideo(const VideoEncodeDesc& videoEnco
     if (sessionDesc.codec == VideoCodec::H264 && encodeParameters && encodeParameters->GetH264Parameters()) {
         const VideoH264SessionParametersDesc& parameters = *encodeParameters->GetH264Parameters();
         const VideoH264PictureParameterSetDesc* pps = video::FindParameterSet(parameters.pictureParameterSets, parameters.pictureParameterSetNum, &VideoH264PictureParameterSetDesc::pictureParameterSetId, (uint8_t)h264Picture.pic_parameter_set_id);
-        const bool isInterPicture = pictureDesc.frameType == VideoFrameType::P || pictureDesc.frameType == VideoFrameType::B;
+        bool isInterPicture = pictureDesc.frameType == VideoFrameType::P || pictureDesc.frameType == VideoFrameType::B;
         if (pps && isInterPicture) {
-            const bool isL0Different = h264List0ReferenceNum != pps->refIndexL0DefaultActiveMinus1 + 1u;
-            const bool isL1Different = pictureDesc.frameType == VideoFrameType::B && h264List1ReferenceNum != pps->refIndexL1DefaultActiveMinus1 + 1u;
+            bool isL0Different = h264List0ReferenceNum != pps->refIndexL0DefaultActiveMinus1 + 1u;
+            bool isL1Different = pictureDesc.frameType == VideoFrameType::B && h264List1ReferenceNum != pps->refIndexL1DefaultActiveMinus1 + 1u;
             if (isL0Different || isL1Different)
                 h264Picture.Flags |= D3D12_VIDEO_ENCODER_PICTURE_CONTROL_CODEC_DATA_H264_FLAG_REQUEST_NUM_REF_IDX_ACTIVE_OVERRIDE_FLAG_SLICE;
         }
@@ -1820,12 +1820,12 @@ NRI_INLINE void CommandBufferD3D12::EncodeVideo(const VideoEncodeDesc& videoEnco
         hevcPicture.pList1ReferenceFrames = hevcReferenceLists.list1Num ? (UINT*)hevcList1References : nullptr;
         hevcPicture.num_ref_idx_l0_active_minus1 = hevcReferenceLists.list0Num ? hevcReferenceLists.list0Num - 1 : 0;
         hevcPicture.num_ref_idx_l1_active_minus1 = hevcReferenceLists.list1Num ? hevcReferenceLists.list1Num - 1 : 0;
-        const bool isInterPicture = pictureDesc.frameType == VideoFrameType::P || pictureDesc.frameType == VideoFrameType::B;
+        bool isInterPicture = pictureDesc.frameType == VideoFrameType::P || pictureDesc.frameType == VideoFrameType::B;
         if (isInterPicture) {
             const uint32_t l0Default = hevcPps ? hevcPps->refIndexL0DefaultActiveMinus1 + 1u : 1;
             const uint32_t l1Default = hevcPps ? hevcPps->refIndexL1DefaultActiveMinus1 + 1u : 1;
-            const bool isL0Different = hevcReferenceLists.list0Num != l0Default;
-            const bool isL1Different = pictureDesc.frameType == VideoFrameType::B && hevcReferenceLists.list1Num != l1Default;
+            bool isL0Different = hevcReferenceLists.list0Num != l0Default;
+            bool isL1Different = pictureDesc.frameType == VideoFrameType::B && hevcReferenceLists.list1Num != l1Default;
             if (isL0Different || isL1Different)
                 hevcPicture.Flags |= D3D12_VIDEO_ENCODER_PICTURE_CONTROL_CODEC_DATA_HEVC_FLAG_REQUEST_NUM_REF_IDX_ACTIVE_OVERRIDE_FLAG_SLICE;
         }
@@ -1959,7 +1959,7 @@ NRI_INLINE void CommandBufferD3D12::EncodeVideo(const VideoEncodeDesc& videoEnco
                 }
             }
 
-            // Unspecified AV1 reference names must resolve to an invalid DPB descriptor, otherwise D3D12 treats them as active references.
+            // Unspecified AV1 reference names must resolve to an invalid DPB descriptor, otherwise D3D12 treats them as active references
             uint32_t invalidReferenceIndex = UINT32_MAX;
             for (uint32_t i = 0; i < video::av1::REFERENCE_FRAME_NUM; i++) {
                 if (av1Picture.ReferenceFramesReconPictureDescriptors[i].ReconstructedPictureResourceIndex == 0xFF) {
@@ -2229,10 +2229,8 @@ NRI_INLINE void CommandBufferD3D12::BeginRendering(const RenderingDesc& renderin
         depthStencil.ptr = m_Stencil.attachment->GetDescriptorHandleCPU();
     }
 
-    // Bind
     GetGraphicsCommandList()->OMSetRenderTargets(renderingDesc.colorNum, renderTargets.data(), FALSE, depthStencil.ptr ? &depthStencil : nullptr);
 
-    // Clear
     for (uint32_t i = 0; i < renderingDesc.colorNum; i++) {
         const AttachmentDesc& attachmentDesc = renderingDesc.colors[i];
 
@@ -2880,7 +2878,6 @@ NRI_INLINE void CommandBufferD3D12::Barrier(const BarrierDesc& barrierDesc) {
             }
         }
 
-        // Submit
         if (videoBufferResourceBarrierNum) {
             if (m_CommandListType == D3D12_COMMAND_LIST_TYPE_VIDEO_DECODE)
                 GetVideoDecodeCommandList()->ResourceBarrier(videoBufferResourceBarrierNum, videoBufferResourceBarriers);
@@ -3003,7 +3000,6 @@ NRI_INLINE void CommandBufferD3D12::Barrier(const BarrierDesc& barrierDesc) {
         if (!barrierNum)
             return;
 
-        // Submit
         if (m_CommandListType == D3D12_COMMAND_LIST_TYPE_VIDEO_DECODE)
             GetVideoDecodeCommandList()->ResourceBarrier(barrierNum, barriers);
         else if (m_CommandListType == D3D12_COMMAND_LIST_TYPE_VIDEO_ENCODE)
@@ -3233,7 +3229,7 @@ NRI_INLINE void CommandBufferD3D12::BuildMicromaps(const BuildMicromapDesc* buil
         out.Inputs.Type = D3D12_RAYTRACING_ACCELERATION_STRUCTURE_TYPE_OPACITY_MICROMAP_ARRAY;
         out.Inputs.Flags = GetMicromapFlags(dst->GetFlags());
         out.Inputs.NumDescs = 1;
-        out.Inputs.DescsLayout = D3D12_ELEMENTS_LAYOUT_ARRAY; // TODO: D3D12_ELEMENTS_LAYOUT_ARRAY_OF_POINTERS support?
+        out.Inputs.DescsLayout = D3D12_ELEMENTS_LAYOUT_ARRAY; // TODO: "D3D12_ELEMENTS_LAYOUT_ARRAY_OF_POINTERS" support?
         out.Inputs.pOpacityMicromapArrayDesc = &opacityMicromapArrayDesc;
 
         GetGraphicsCommandList()->BuildRaytracingAccelerationStructure(&out, 0, nullptr);

@@ -341,7 +341,7 @@ void PipelineLayoutD3D12::SetRootConstants(ID3D12GraphicsCommandList* graphicsCo
     uint32_t offset = setRootConstantsDesc.offset / 4;
 
     // TODO: push constants in VK is a global state, visible for any bind point. But "bindPoint" is used explicitly,
-    // because using shader visibility associated with the root constant instead is inefficient if "ALL" is used.
+    // because using shader visibility associated with the root constant instead is inefficient if "ALL" is used
     if (bindPoint == BindPoint::GRAPHICS)
         graphicsCommandList->SetGraphicsRoot32BitConstants(rootParameterIndex, num, setRootConstantsDesc.data, offset);
     else

@@ -345,7 +345,7 @@ static void AddTextureBinding(TextureBindingWGPU* textureBindings, uint32_t& tex
 }
 
 static void ReflectTexturesFromWgsl(const ShaderDesc& shaderDesc, TextureBindingWGPU* textureBindings, uint32_t& textureBindingNum, uint32_t textureBindingMaxNum) {
-    // TODO: This is a small source parser, not full WGSL reflection. It intentionally recognizes only direct texture declarations.
+    // TODO: use WGSL reflection to handle more than direct texture declarations
     const char* source = (const char*)shaderDesc.bytecode;
     if (!source || shaderDesc.size == 0)
         return;
@@ -496,7 +496,6 @@ static void ReflectTextures(DeviceWGPU& device, const ShaderDesc& shaderDesc, Te
         return;
     }
 
-    // TODO: SPIR-V reflection is intentionally minimal and extracts only texture binding metadata needed by WGPU bind-group layouts.
     struct TypeInfo {
         DescriptorType type = DescriptorType::MAX_NUM;
         uint32_t imageFormat = 0;
@@ -763,6 +762,7 @@ Result PipelineLayoutWGPU::Create(const PipelineLayoutDesc& pipelineLayoutDescIn
         mapping.ranges.resize(set.rangeNum);
         mapping.bindGroupIndex = set.registerSpace;
 
+        // TODO: reproduce the unexpected wgpu-native behavior with fixed-size binding arrays before gating them on per-type features
         uint32_t entryNum = 0;
         uint32_t arrayNum = 0;
         for (uint32_t j = 0; j < set.rangeNum; j++) {
@@ -1050,7 +1050,6 @@ Result PipelineLayoutWGPU::CreatePipelineLayout(const ShaderDesc* shaderDescs, u
     WGPUPipelineLayoutDescriptor desc = WGPU_PIPELINE_LAYOUT_DESCRIPTOR_INIT;
     desc.bindGroupLayoutCount = bindGroupLayoutNum;
     desc.bindGroupLayouts = bindGroupLayoutNum ? (WGPUBindGroupLayout*)bindGroupLayouts : nullptr;
-    // TODO: Immediate data is a wgpu-native feature used to emulate NRI root constants.
     desc.immediateSize = m_ImmediateDataSize;
 
     pipelineLayout = wgpuDeviceCreatePipelineLayout(m_Device, &desc);

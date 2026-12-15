@@ -7,7 +7,7 @@ Result QueryPoolD3D12::Create(const QueryPoolDesc& queryPoolDesc) {
         m_QueryType = D3D12_QUERY_TYPE_TIMESTAMP;
         desc.Type = D3D12_QUERY_HEAP_TYPE_TIMESTAMP;
     } else if (queryPoolDesc.queryType == QueryType::TIMESTAMP_COPY_QUEUE) {
-        // Prerequisite: D3D12_FEATURE_D3D12_OPTIONS3
+        // Prerequisite: "D3D12_FEATURE_D3D12_OPTIONS3"
         m_QuerySize = sizeof(uint64_t);
         m_QueryType = D3D12_QUERY_TYPE_TIMESTAMP;
         desc.Type = D3D12_QUERY_HEAP_TYPE_COPY_QUEUE_TIMESTAMP;

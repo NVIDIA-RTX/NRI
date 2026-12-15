@@ -88,13 +88,13 @@ NriStruct(AccelerationStructureD3D12Desc) {
     ID3D12Resource* d3d12Resource;
     Nri(AccelerationStructureBits) flags;
 
-    // D3D12_RAYTRACING_ACCELERATION_STRUCTURE_PREBUILD_INFO
+    // "D3D12_RAYTRACING_ACCELERATION_STRUCTURE_PREBUILD_INFO"
     uint64_t size;
     uint64_t buildScratchSize;
     uint64_t updateScratchSize;
 };
 
-// Retains native objects; release NRI views and wrapper before resizing
+// The wrapper retains native objects. Release NRI views and the wrapper before resizing.
 // WAITABLE: do not also wait on handles acquired by the application
 NriStruct(SwapChainD3D12Desc) {
     IDXGISwapChain* dxgiSwapChain;          // requires IDXGISwapChain3
@@ -111,7 +111,7 @@ NriStruct(WrapperD3D12Interface) {
     Nri(Result) (NRI_CALL *CreateFenceD3D12)                    (NriRef(Device) device, const NriRef(FenceD3D12Desc) fenceD3D12Desc, NriOut NriRef(Fence*) fence);
     Nri(Result) (NRI_CALL *CreateAccelerationStructureD3D12)    (NriRef(Device) device, const NriRef(AccelerationStructureD3D12Desc) accelerationStructureD3D12Desc, NriOut NriRef(AccelerationStructure*) accelerationStructure);
     Nri(Result) (NRI_CALL *CreateSwapChainD3D12)                (NriRef(Device) device, const NriRef(SwapChainD3D12Desc) swapChainD3D12Desc, NriOut NriRef(SwapChain*) swapChain);
-    // TODO-VIDEO: add CreateVideoSession
+    // TODO-VIDEO: add "CreateVideoSession"
 };
 
 NRI_API Nri(Result) NRI_CALL nriCreateDeviceFromD3D12Device(const NriRef(DeviceCreationD3D12Desc) deviceDesc, NriOut NriRef(Device*) device);

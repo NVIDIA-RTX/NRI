@@ -23,7 +23,7 @@
 #endif
 
 #if (NRI_ENABLE_D3D11_SUPPORT || NRI_ENABLE_D3D12_SUPPORT)
-#    include <winternl.h> // NTSTATUS, used by d3dkmthk.h
+#    include <winternl.h> // NTSTATUS, used by "d3dkmthk.h"
 #    include <d3dkmthk.h>
 #endif
 
@@ -946,7 +946,7 @@ NRI_API Result NRI_CALL nriCreateDevice(const DeviceCreationDesc& deviceCreation
             ApplyAgilitySdkPathD3D12(modifiedDeviceCreationDesc.d3d12AgilitySdkPath, &modifiedDeviceCreationDesc.callbackInterface);
 #endif
 
-        // A VK device needs the VK pass only; the D3D pass would create D3D12 devices and keep "D3D12Core.dll" loaded. A D3D12 adapter desc depends on the VK pass (queue counts), so other APIs probe everything
+        // Skip the D3D probe for Vulkan so it cannot keep "D3D12Core.dll" loaded. D3D12 still uses Vulkan queue counts
         GraphicsAPI desiredGraphicsAPIs = modifiedDeviceCreationDesc.graphicsAPI == GraphicsAPI::VK ? GraphicsAPI::VK : GraphicsAPI::ALL;
         nriEnumerateAdapters(adapterDescs.data(), adapterDescNum, desiredGraphicsAPIs);
         for (uint32_t i = 0; i < adapterDescNum; i++) {

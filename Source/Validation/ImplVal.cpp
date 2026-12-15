@@ -114,14 +114,14 @@ static inline bool IsVideoSessionParametersDescValid(const VideoSessionDesc& ses
     constexpr uint8_t av1MainProfile = 0;
 
     const VideoCodec codec = sessionDesc.codec;
-    const bool hasH264 = desc.h264Parameters != nullptr;
-    const bool hasH265 = desc.h265Parameters != nullptr;
-    const bool hasAV1 = desc.av1Parameters != nullptr;
+    bool hasH264 = desc.h264Parameters != nullptr;
+    bool hasH265 = desc.h265Parameters != nullptr;
+    bool hasAV1 = desc.av1Parameters != nullptr;
 
     if ((uint32_t)hasH264 + (uint32_t)hasH265 + (uint32_t)hasAV1 > 1 || (hasH264 && codec != VideoCodec::H264) || (hasH265 && codec != VideoCodec::H265) || (hasAV1 && codec != VideoCodec::AV1))
         return false;
 
-    const bool canOmitH264Parameters = sessionDesc.type == VideoSessionType::DECODE && capabilities.decodeNativeArgumentsSupported;
+    bool canOmitH264Parameters = sessionDesc.type == VideoSessionType::DECODE && capabilities.decodeNativeArgumentsSupported;
     if (codec == VideoCodec::H264 && !hasH264 && !canOmitH264Parameters)
         return false;
 
@@ -136,7 +136,7 @@ static inline bool IsVideoSessionParametersDescValid(const VideoSessionDesc& ses
         uint32_t sequenceParameterSetMask = 0;
         for (uint32_t i = 0; i < parameters.sequenceParameterSetNum; i++) {
             const VideoH264SequenceParameterSetDesc& sequence = parameters.sequenceParameterSets[i];
-            const bool isProgressive = (sequence.flags & VideoH264SequenceParameterSetBits::FRAME_MBS_ONLY) && !(sequence.flags & VideoH264SequenceParameterSetBits::MB_ADAPTIVE_FRAME_FIELD);
+            bool isProgressive = (sequence.flags & VideoH264SequenceParameterSetBits::FRAME_MBS_ONLY) && !(sequence.flags & VideoH264SequenceParameterSetBits::MB_ADAPTIVE_FRAME_FIELD);
             if (sequence.sequenceParameterSetId >= 32 || (sequenceParameterSetMask & (1u << sequence.sequenceParameterSetId)) != 0 || sequence.profileIdc != h264HighProfileIdc || sequence.chromaFormatIdc != 1 || sequence.bitDepthLumaMinus8 != 0 || sequence.bitDepthChromaMinus8 != 0 || !isProgressive || !video::h264::IsFrameCroppingValid(sequence))
                 return false;
 
@@ -212,7 +212,7 @@ static inline bool IsVideoPictureDescValid(const VideoPictureDesc& desc, const T
     if (!desc.texture || (uint8_t)desc.usage >= (uint8_t)VideoPictureUsage::MAX_NUM || textureDesc.type != TextureType::TEXTURE_2D)
         return false;
 
-    const TextureUsageBits requiredUsage = desc.usage == VideoPictureUsage::DECODE_OUTPUT || desc.usage == VideoPictureUsage::DECODE_REFERENCE ? TextureUsageBits::VIDEO_DECODE : TextureUsageBits::VIDEO_ENCODE;
+    const TextureUsageBits requiredUsage = (desc.usage == VideoPictureUsage::DECODE_OUTPUT || desc.usage == VideoPictureUsage::DECODE_REFERENCE) ? TextureUsageBits::VIDEO_DECODE : TextureUsageBits::VIDEO_ENCODE;
     const bool requiresOperationUsage = desc.usage == VideoPictureUsage::DECODE_OUTPUT || desc.usage == VideoPictureUsage::ENCODE_INPUT;
     const bool isReferenceOnly = (textureDesc.usage & TextureUsageBits::VIDEO_REFERENCE_ONLY) != 0;
     const bool isOutputOnly = (textureDesc.usage & TextureUsageBits::VIDEO_OUTPUT_ONLY) != 0;
@@ -357,13 +357,13 @@ static inline bool HasValidVideoAV1ReferenceKeys(const VideoAV1ReferenceDesc* re
 
         for (uint32_t j = 0; j < i; j++) {
             const VideoAV1ReferenceDesc& previous = references[j];
-            const bool sameRefFrameIndex = reference.refFrameIndex == previous.refFrameIndex;
-            const bool sameSlot = reference.slot == previous.slot;
+            bool sameRefFrameIndex = reference.refFrameIndex == previous.refFrameIndex;
+            bool sameSlot = reference.slot == previous.slot;
 
             if (!sameRefFrameIndex && !sameSlot)
                 continue;
 
-            const bool savedOrderHintsMatch = (!reference.savedOrderHints && !previous.savedOrderHints) || (reference.savedOrderHints && previous.savedOrderHints && memcmp(reference.savedOrderHints, previous.savedOrderHints, 8) == 0);
+            bool savedOrderHintsMatch = (!reference.savedOrderHints && !previous.savedOrderHints) || (reference.savedOrderHints && previous.savedOrderHints && memcmp(reference.savedOrderHints, previous.savedOrderHints, 8) == 0);
             if ((sameRefFrameIndex && !sameSlot) || reference.frameType != previous.frameType || reference.orderHint != previous.orderHint || reference.frameId != previous.frameId || !savedOrderHintsMatch)
                 return false;
         }
@@ -2381,7 +2381,7 @@ static void NRI_CALL CmdDispatchUpscale(CommandBuffer& commandBuffer, Upscaler& 
         return;
 
     // MetalFX encodes directly into the native command buffer, bypassing command validation
-    const bool isMetalFx = upscalerVal.m_Desc.type == UpscalerType::METALFX_SPATIAL || upscalerVal.m_Desc.type == UpscalerType::METALFX_TEMPORAL || upscalerVal.m_Desc.type == UpscalerType::METALFX_DENOISER;
+    bool isMetalFx = upscalerVal.m_Desc.type == UpscalerType::METALFX_SPATIAL || upscalerVal.m_Desc.type == UpscalerType::METALFX_TEMPORAL || upscalerVal.m_Desc.type == UpscalerType::METALFX_DENOISER;
 
     if (isMetalFx) {
         const TextureDesc& outputDesc = ((TextureVal*)dispatchUpscaleDesc.output.texture)->GetDesc();

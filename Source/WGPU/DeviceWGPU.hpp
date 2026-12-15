@@ -32,7 +32,7 @@ static void OnDeviceRequested(WGPURequestDeviceStatus status, WGPUDevice device,
 }
 
 static void WaitForAsyncRequest(WGPUInstance instance, const bool& done) {
-    // TODO: This is a busy wait around async WGPU requests. Prefer a blocking/event-based path if wgpu-native exposes one.
+    // TODO: use a blocking wait when wgpu-native supports it
     while (!done) {
         wgpuInstanceProcessEvents(instance);
         std::this_thread::yield();
@@ -195,7 +195,7 @@ Result DeviceWGPU::Create(const DeviceCreationDesc& desc) {
 Result DeviceWGPU::CreateInstanceAndDevice(const DeviceCreationDesc& desc) {
     WGPUInstanceExtras instanceExtras = {};
     instanceExtras.chain.sType = (WGPUSType)WGPUSType_InstanceExtras;
-    // TODO: Backend selection is left to wgpu-native. Forcing DX12 was observed to crash during early WGPU backend profiling.
+    // Let wgpu-native pick the backend. Forcing D3D12 caused crashes during profiling
     instanceExtras.backends = WGPUInstanceBackend_Primary;
     instanceExtras.flags = desc.enableGraphicsAPIValidation ? WGPUInstanceFlag_Debugging : WGPUInstanceFlag_Empty;
 
@@ -239,7 +239,7 @@ Result DeviceWGPU::CreateInstanceAndDevice(const DeviceCreationDesc& desc) {
 
     std::array<WGPUFeatureName, 48> requiredFeatures = {};
     size_t requiredFeatureNum = 0;
-    // TODO: Root constants rely on the wgpu-native "immediates" extension, not core WebGPU.
+    // Root constants require the wgpu-native "immediates" extension
     requiredFeatures[requiredFeatureNum++] = (WGPUFeatureName)WGPUNativeFeature_Immediates;
 
     if (wgpuAdapterHasFeature(m_Adapter, (WGPUFeatureName)WGPUNativeFeature_TextureAdapterSpecificFormatFeatures))
@@ -354,7 +354,7 @@ void DeviceWGPU::FillDesc(const AdapterDesc& adapterDesc) {
     WGPULimits limits = WGPU_LIMITS_INIT;
     wgpuDeviceGetLimits(m_Device, &limits);
 
-    // TODO: Compatibility placeholder. WebGPU/WGSL does not expose a D3D-style shader model.
+    // TODO: define a shader model value for WGSL
     m_Desc.shaderModel = NriShaderModel(6, 0);
 
     m_Desc.viewport.maxNum = 1;
@@ -462,11 +462,9 @@ void DeviceWGPU::FillDesc(const AdapterDesc& adapterDesc) {
     m_Desc.tiers.bindless = 0;
     m_Desc.tiers.memory = 1;
 
-    // Resolve: render pass resolves only ("CmdResolveTexture" uses a render pass)
     m_Desc.resolve.attachment.color = ResolveOpBits::AVERAGE;
     m_Desc.resolve.command.color = ResolveOpBits::AVERAGE;
 
-    // TODO: Unsupported WebGPU features are intentionally left false/zero in "DeviceDesc"; add explicit caps only when WGPU can back the NRI behavior.
     m_Desc.features.swapChain = true;
     m_Desc.features.textureCompressionBC = wgpuDeviceHasFeature(m_Device, WGPUFeatureName_TextureCompressionBC) == WGPU_TRUE;
     m_Desc.features.textureCompressionETC2 = wgpuDeviceHasFeature(m_Device, WGPUFeatureName_TextureCompressionETC2) == WGPU_TRUE;

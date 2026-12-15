@@ -8,18 +8,15 @@
 
 /*
 Requirements:
-- ImGui 1.92.9+ with "ImGuiBackendFlags_RendererHasTextures" flag ("IMGUI_DISABLE_OBSOLETE_FUNCTIONS" is recommended),
-- unmodified "ImDrawVert" (20 bytes) and "ImDrawIdx" (2 bytes)
-- expected "ImTextureData" is 96 bytes
+- Use ImGui 1.92.9+ with "ImGuiBackendFlags_RendererHasTextures". "IMGUI_DISABLE_OBSOLETE_FUNCTIONS" is recommended
+- Keep the default sizes: 20 bytes for "ImDrawVert", 2 for "ImDrawIdx", and 96 for "ImTextureData"
 - "ImTextureID_Invalid" = 0
 
-Expected usage:
-- the goal of this extension is to support latest ImGui only
-- designed only for rendering
+Rendering:
 - "ImguiRenderData" must be used before "EndStreamerFrame" and before the associated "Streamer" host-data ring buffer wraps
 - "StreamerDesc::hostDataCapacity" must accommodate all simultaneously live host-data allocations and alignment padding
 - all data referenced by "CopyImguiDataDesc" must remain valid and immutable until "CmdCopyImguiData" returns
-- "drawList->AddCallback" functionality is not supported! But there is a special callback, allowing to override "hdrScale":
+- Draw callbacks are limited to overriding "hdrScale":
      drawList->AddCallback(NRI_IMGUI_OVERRIDE_HDR_SCALE(1000.0f)); // to override "DrawImguiDesc::hdrScale"
      drawList->AddCallback(NRI_IMGUI_OVERRIDE_HDR_SCALE(0.0f));    // to revert back to "DrawImguiDesc::hdrScale"
 - "ImGui::Image*" functions are supported. "ImTextureID" must be a "SHADER_RESOURCE" descriptor:
@@ -27,7 +24,6 @@ Expected usage:
 
 Single-threaded usage:
 - configure "StreamerDesc::hostDataCapacity", call "CmdCopyImguiData" and pass the returned "ImguiRenderData" to "CmdDrawImgui"
-- record all draws before "EndStreamerFrame" and before the associated "Streamer" host-data ring buffer wraps
 
 Multi-threaded usage:
 - one "nri::Imgui" instance may be used to render several "ImGui" contexts from multiple threads; calls are internally serialized
@@ -71,18 +67,17 @@ NriStruct(ImguiRenderData) {
     uint32_t drawCmdNum;
 };
 
-// Threadsafe: yes, if command buffers are externally synchronized and Streamer thread safety is enabled (or provided externally).
-// Access to shared "ImTextureData" is internally synchronized.
+// Synchronize command buffers and use a thread-safe Streamer or synchronize it yourself.
+// NRI synchronizes access to shared "ImTextureData"
 NriStruct(ImguiInterface) {
     Nri(Result) (NRI_CALL *CreateImgui)         (NriRef(Device) device, const NriRef(ImguiDesc) imguiDesc, NriOut NriRef(Imgui*) imgui);
     void        (NRI_CALL *DestroyImgui)        (NriPtr(Imgui) imgui);
 
     // Command buffer
     // {
-        // Copy
         void    (NRI_CALL *CmdCopyImguiData)    (NriRef(CommandBuffer) commandBuffer, NriRef(Streamer) streamer, NriRef(Imgui) imgui, const NriRef(CopyImguiDataDesc) copyImguiDataDesc, NriOut NriRef(ImguiRenderData) imguiRenderData);
 
-        // Draw (changes descriptor pool, pipeline layout and pipeline, barriers are externally controlled)
+        // Changes the descriptor pool, pipeline layout and pipeline. The caller handles barriers
         void    (NRI_CALL *CmdDrawImgui)        (NriRef(CommandBuffer) commandBuffer, const NriRef(ImguiRenderData) imguiRenderData, const NriRef(DrawImguiDesc) drawImguiDesc);
     // }
 };
@@ -92,6 +87,6 @@ NriNamespaceEnd
 #define NRI_IMGUI_OVERRIDE_HDR_SCALE(hdrScale) (ImDrawCallback)1, _NriCastFloatToVoidPtr(hdrScale)
 
 inline void* _NriCastFloatToVoidPtr(float f) {
-    // A strange cast is there to get a fast path in Imgui
+    // This cast selects ImGui's fast path
     return *(void**)&f;
 }

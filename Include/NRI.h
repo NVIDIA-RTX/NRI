@@ -41,7 +41,7 @@ Implicit:
 #define NRI_VERSION 192
 #define NRI_VERSION_DATE "12 November 2026"
 
-// C/C++ compatible interface (auto-selection or via "NRI_FORCE_C" macro)
+// Selects the C or C++ interface automatically. Define "NRI_FORCE_C" to use the C interface in C++
 #include "NRIDescs.h"
 
 // Can be used with "name", "nri::name" and "NriName"
@@ -52,7 +52,7 @@ NriNamespaceBegin
 // Example: Result result = nriGetInterface(device, NRI_INTERFACE(CoreInterface), &coreInterface)
 NRI_API Nri(Result) NRI_CALL nriGetInterface(const NriRef(Device) device, const char* interfaceName, size_t interfaceSize, void* interfacePtr);
 
-// Annotations for profiling tools: host
+// Profiling annotations
 // - Host annotations currently use NVTX (NVIDIA Nsight Systems)
 // - Device (command buffer and queue) annotations use GAPI or PIX (if "WinPixEventRuntime.dll" is nearby)
 // - Colorization requires PIX or NVTX
@@ -69,15 +69,12 @@ NriStruct(CoreInterface) {
     const NriRef(TextureDesc)   (NRI_CALL *GetTextureDesc)          (const NriRef(Texture) texture);
     Nri(FormatSupportBits)      (NRI_CALL *GetFormatSupport)        (const NriRef(Device) device, Nri(Format) format);
 
-    // Returns a pre-created queue (see "DeviceCreationDesc" or wrapper extensions).
-    // "UNSUPPORTED" if no queues of "queueType"; "INVALID_ARGUMENT" if "queueIndex" is out of range.
-    // VK: with only one queue type obtained (e.g. "GRAPHICS"), NRI can use "EXCLUSIVE" sharing internally: no local ownership transfers are needed.
-    // Additional queues (e.g. "COMPUTE" or "COPY") enable "CONCURRENT" sharing for new resources where needed.
-    // Get all participating queues before resource creation; explicit "SharingMode::EXCLUSIVE" textures are exempt.
-    // Buffers follow D3D12: ownership transfers are only needed to or from an external user
+    // Returns "UNSUPPORTED" if no queues of this type were created, or "INVALID_ARGUMENT" if "queueIndex" is out of range.
+    // VK: get all participating queues before creating resources. One queue type allows "EXCLUSIVE" sharing. Additional types enable "CONCURRENT" sharing where needed.
+    // Textures explicitly created with "SharingMode::EXCLUSIVE" are exempt. Buffers need ownership transfers only to or from an external user
     Nri(Result)         (NRI_CALL *GetQueue)                        (NriRef(Device) device, Nri(QueueType) queueType, uint32_t queueIndex, NriOut NriRef(Queue*) queue);
 
-    // Create (doesn't assume allocation of big chunks of memory on the device, but it happens for some entities implicitly)
+    // Create objects (some allocate device memory internally)
     Nri(Result)         (NRI_CALL *CreateCommandAllocator)          (NriRef(Queue) queue, NriOut NriRef(CommandAllocator*) commandAllocator);
     Nri(Result)         (NRI_CALL *CreateCommandBuffer)             (NriRef(CommandAllocator) commandAllocator, NriOut NriRef(CommandBuffer*) commandBuffer);
     Nri(Result)         (NRI_CALL *CreateFence)                     (NriRef(Device) device, const NriRef(FenceDesc) fenceDesc, NriOut NriRef(Fence*) fence);
@@ -124,8 +121,8 @@ NriStruct(CoreInterface) {
     Nri(Result)         (NRI_CALL *BindTextureMemory)               (const NriPtr(BindTextureMemoryDesc) bindTextureMemoryDescs, uint32_t bindTextureMemoryDescNum);
 
     // Resources and memory (D3D12 style)
-    // - "Get[Resource]MemoryDesc2" requires "maintenance4" support on Vulkan
-    // - "memory, offset" pair can be replaced with a "Nri[Device/DeviceUpload/HostUpload/HostReadback]Heap" macro to create a placed resource in the corresponding memory using VMA (AMD Virtual Memory Allocator) implicitly
+    // - VK: "Get[Resource]MemoryDesc2" requires "maintenance4"
+    // - Pass a "Nri[Device/DeviceUpload/HostUpload/HostReadback]Heap" macro in place of "memory, offset" to select a heap and let NRI allocate the backing memory
     void                (NRI_CALL *GetBufferMemoryDesc2)            (const NriRef(Device) device, const NriRef(BufferDesc) bufferDesc, Nri(MemoryLocation) memoryLocation, NriOut NriRef(MemoryDesc) memoryDesc); // requires "features.getMemoryDesc2"
     void                (NRI_CALL *GetTextureMemoryDesc2)           (const NriRef(Device) device, const NriRef(TextureDesc) textureDesc, Nri(MemoryLocation) memoryLocation, NriOut NriRef(MemoryDesc) memoryDesc); // requires "features.getMemoryDesc2"
     Nri(Result)         (NRI_CALL *CreateCommittedBuffer)           (NriRef(Device) device, Nri(MemoryLocation) memoryLocation, float priority, const NriRef(BufferDesc) bufferDesc, NriOut NriRef(Buffer*) buffer);
@@ -133,15 +130,11 @@ NriStruct(CoreInterface) {
     Nri(Result)         (NRI_CALL *CreatePlacedBuffer)              (NriRef(Device) device, NriPtr(Memory) memory, uint64_t offset, const NriRef(BufferDesc) bufferDesc, NriOut NriRef(Buffer*) buffer);
     Nri(Result)         (NRI_CALL *CreatePlacedTexture)             (NriRef(Device) device, NriPtr(Memory) memory, uint64_t offset, const NriRef(TextureDesc) textureDesc, NriOut NriRef(Texture*) texture);
 
-    // Descriptor set management (entities don't require destroying)
-    // - if "ALLOW_UPDATE_AFTER_SET" not used, descriptor sets (and data pointed to by descriptors) must be updated before "CmdSetDescriptorSet"
-    // - "ResetDescriptorPool" resets the entire pool and wipes out all allocated descriptor sets. "DescriptorSet" is a tiny struct (<= 48 bytes),
-    //   so lots of descriptor sets can be created in advance and reused without calling "ResetDescriptorPool"
-    // - when directly indexed, a descriptor pool backs the directly indexed arrays:
-    //   - D3D12: "GetDescriptorSetOffsets" returns offsets in resource and sampler descriptor heaps
-    //     - these offsets are needed in shaders, if the corresponding descriptor set is not the first allocated from the descriptor pool
-    //   - VK: "GetDescriptorSetOffsets" returns "0"
-    //     - use "-fvk-bind-resource-heap" and "-fvk-bind-sampler-heap" DXC options to define bindings mimicking corresponding heaps
+    // Descriptor sets
+    // - Update descriptors and the data they reference before binding the set, unless the range uses "ALLOW_UPDATE_AFTER_SET"
+    // - Sets have no individual destroy call. "ResetDescriptorPool" invalidates every set from the pool
+    // - D3D12: for directly indexed arrays, use the offsets from "GetDescriptorSetOffsets" in shaders for sets allocated after the first
+    // - VK: "GetDescriptorSetOffsets" returns zero. Use DXC's "-fvk-bind-resource-heap" and "-fvk-bind-sampler-heap" to select the matching bindings
     Nri(Result)         (NRI_CALL *AllocateDescriptorSets)          (NriRef(DescriptorPool) descriptorPool, const NriRef(PipelineLayout) pipelineLayout, uint32_t setIndex, NriOut NriPtr(DescriptorSet)* descriptorSets, uint32_t instanceNum, uint32_t variableDescriptorNum);
     void                (NRI_CALL *UpdateDescriptorRanges)          (const NriPtr(UpdateDescriptorRangeDesc) updateDescriptorRangeDescs, uint32_t updateDescriptorRangeDescNum);
     void                (NRI_CALL *CopyDescriptorRanges)            (const NriPtr(CopyDescriptorRangeDesc) copyDescriptorRangeDescs, uint32_t copyDescriptorRangeDescNum);
@@ -228,9 +221,10 @@ NriStruct(CoreInterface) {
         void                (NRI_CALL *CmdEndAnnotation)            (NriRef(CommandBuffer) commandBuffer);
         void                (NRI_CALL *CmdAnnotation)               (NriRef(CommandBuffer) commandBuffer, const char* name, uint32_t bgra);
     // }                }
-    Nri(Result)         (NRI_CALL *EndCommandBuffer)                (NriRef(CommandBuffer) commandBuffer); // D3D11 performs state tracking and resets it there
+    Nri(Result)         (NRI_CALL *EndCommandBuffer)                (NriRef(CommandBuffer) commandBuffer); // D3D11: resets tracked state
 
-    // Annotations for profiling tools: command queue - D3D11: NOP
+    // Queue profiling annotations
+    // D3D11: no effect
     void                (NRI_CALL *QueueBeginAnnotation)            (NriRef(Queue) queue, const char* name, uint32_t bgra);
     void                (NRI_CALL *QueueEndAnnotation)              (NriRef(Queue) queue);
     void                (NRI_CALL *QueueAnnotation)                 (NriRef(Queue) queue, const char* name, uint32_t bgra);
@@ -251,9 +245,8 @@ NriStruct(CoreInterface) {
     void                (NRI_CALL *ResetCommandAllocator)           (NriRef(CommandAllocator) commandAllocator);
 
     // Host address
-    // D3D11: no persistent mapping
-    // D3D12: persistent mapping, "Map/Unmap" do nothing
-    // VK: persistent mapping, but "Unmap" can do a flush if underlying memory is not "HOST_COHERENT" (unlikely)
+    // D3D12/VK: map persistently, D3D11: maps on demand
+    // VK: "Unmap" may flush non-coherent memory
     void*               (NRI_CALL *MapBuffer)                       (NriRef(Buffer) buffer, uint64_t offset, uint64_t size);
     void                (NRI_CALL *UnmapBuffer)                     (NriRef(Buffer) buffer);
 
@@ -269,11 +262,12 @@ NriStruct(CoreInterface) {
     uint64_t            (NRI_CALL *GetBufferDeviceAddress)          (const NriRef(Buffer) buffer);
 
     // Pipeline cache (PSO blob storage, persisted across runs)
-    // - Threadsafe: no, external synchronization required, call after all pipeline creations using this cache have completed
+    // - Synchronize access externally and wait for all pipeline creation using this cache to finish
     // - 2-call pattern: pass "dst = NULL" to query required "size", then call again with allocated "dst"
     Nri(Result)         (NRI_CALL *GetPipelineCacheData)            (NriRef(PipelineCache) pipelineCache, NriOut void* dst, NonNriRef(uint64_t) size);
 
-    // Debug name for any object declared as "NriForwardStruct" (skipped for buffers & textures in D3D if they are not bound to a memory)
+    // Debug names apply to any object declared with "NriForwardStruct".
+    // D3D12/D3D11: skips buffers and textures that have no bound memory
     void                (NRI_CALL *SetDebugName)                    (NriPtr(Object) object, const char* name);
 
     // Native objects                                                                                            ___D3D11 (latest interface)________|_D3D12 (latest interface)____|_VK_________________________________|_WGPU__________________________________

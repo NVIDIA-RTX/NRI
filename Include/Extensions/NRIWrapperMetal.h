@@ -29,7 +29,7 @@ NriStruct(DeviceCreationMetalDesc) {
 
     // Switches (disabled by default)
     bool enableNRIValidation;
-    bool enableMemoryZeroInitialization;                // Metal memory is always zero-initialized
+    bool enableMemoryZeroInitialization;                // METAL: memory is always zero-initialized
 };
 
 NriStruct(BufferMetalDesc) {
@@ -51,8 +51,8 @@ NriStruct(FenceMetalDesc) {
 // Required "--metalShaderConverterOptions": "--root-signature=<file>" with "GetRootSignatureMetal" output for the pipeline layout (checked against
 // the reflection, except descriptor ranges and flags), "--framebuffer-fetch-register-space=998", "--minimum-gpu-family=<family>" supported by the device,
 // "--samplerLODBias" if "MTLGPUFamilyApple10" is unsupported, "--dual-source-blending-support=forceEnabled" for fragment shaders used with "SRC1" blending.
-// Metal vertex fetch must be used (no "--vertex-stage-in"). Not supported with geometry or tessellation shaders, point topologies, a sample mask and in ray tracing pipelines.
-// Only NRI validation checks the bundle structure, untrusted data must be validated
+// Use Metal vertex fetch without "--vertex-stage-in". Pre-converted DXIL does not support geometry or tessellation shaders, point topologies, sample masks, or ray tracing pipelines.
+// Bundle structure is checked only with NRI validation. Validate untrusted bundles before passing them in
 
 // Threadsafe: yes
 NriStruct(WrapperMetalInterface) {

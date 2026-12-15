@@ -145,6 +145,7 @@ Result PipelineLayoutVK::Create(const PipelineLayoutDesc& pipelineLayoutDesc) {
 
     // Root descriptors & samplers
     bool hasRootSet = pipelineLayoutDesc.rootDescriptorNum || pipelineLayoutDesc.rootSamplerNum;
+
     if (hasRootSet) {
         Scratch<DescriptorRangeDesc> rootRanges = NRI_ALLOCATE_SCRATCH(m_Device, DescriptorRangeDesc, pipelineLayoutDesc.rootDescriptorNum);
 

@@ -363,7 +363,7 @@ NriStruct(VideoPictureDesc) {
 };
 
 NriStruct(VideoPictureState) {
-    Nri(AccessLayoutStage) required;             // state required while the picture participates in CmdDecodeVideo or CmdEncodeVideo
+    Nri(AccessLayoutStage) required;             // state required while the picture participates in "CmdDecodeVideo" or "CmdEncodeVideo"
     Nri(AccessLayoutStage) videoQueueAfter;      // destination state of the optional post-video transition
     Nri(AccessLayoutStage) consumerQueueBefore;  // source state for the consumer queue transition
     bool transitionOnVideoQueue;                 // transition "required" -> "videoQueueAfter" before cross-queue consumption
@@ -970,7 +970,7 @@ NriStruct(VideoEncodeDesc) {
     NriOptional const NriPtr(VideoH265ReferenceDesc) h265ReferenceDescs;
 };
 
-// When discarding recorded video commands, reset affected command buffers and call "ResetVideoSession" before recording further commands for the session
+// To discard recorded video commands, reset their command buffers and call "ResetVideoSession" before recording more commands for that session
 // Threadsafe: no
 NriStruct(VideoInterface) {
     // Session
@@ -1000,8 +1000,8 @@ NriStruct(VideoInterface) {
 
     // Command buffer
     // {
-        // Video decode/encode command buffers must be created from "QueueType::VIDEO_DECODE" or "QueueType::VIDEO_ENCODE" queues.
-        // Commands for the same video session must be recorded in submission order
+        // Use a "VIDEO_DECODE" queue for decode and a "VIDEO_ENCODE" queue for encode.
+        // Record commands for each session in submission order
         void            (NRI_CALL *CmdDecodeVideo)                  (NriRef(CommandBuffer) commandBuffer, const NriRef(VideoDecodeDesc) videoDecodeDesc);
         void            (NRI_CALL *CmdEncodeVideo)                  (NriRef(CommandBuffer) commandBuffer, const NriRef(VideoEncodeDesc) videoEncodeDesc);
 

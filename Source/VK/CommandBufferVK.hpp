@@ -1274,7 +1274,7 @@ NRI_INLINE void CommandBufferVK::EncodeVideo(const VideoEncodeDesc& videoEncodeD
                     return;
                 }
             } else if (av1Picture.predictionMode == VK_VIDEO_ENCODE_AV1_PREDICTION_MODE_UNIDIRECTIONAL_COMPOUND_KHR) {
-                const bool hasSupportedPair = HasVideoEncodeAV1ReferenceNamePair(av1Picture.referenceNameSlotIndices, session.GetAV1UnidirectionalCompoundReferenceNameMask(), 0, 1)
+                bool hasSupportedPair = HasVideoEncodeAV1ReferenceNamePair(av1Picture.referenceNameSlotIndices, session.GetAV1UnidirectionalCompoundReferenceNameMask(), 0, 1)
                     || HasVideoEncodeAV1ReferenceNamePair(av1Picture.referenceNameSlotIndices, session.GetAV1UnidirectionalCompoundReferenceNameMask(), 0, 2)
                     || HasVideoEncodeAV1ReferenceNamePair(av1Picture.referenceNameSlotIndices, session.GetAV1UnidirectionalCompoundReferenceNameMask(), 0, 3)
                     || HasVideoEncodeAV1ReferenceNamePair(av1Picture.referenceNameSlotIndices, session.GetAV1UnidirectionalCompoundReferenceNameMask(), 4, 6);
@@ -1670,6 +1670,7 @@ NRI_INLINE void CommandBufferVK::ClearAttachments(const ClearAttachmentDesc* cle
 
     // Rects
     bool hasRects = rectNum != 0;
+
     if (!hasRects)
         rectNum = 1;
 
@@ -1894,11 +1895,10 @@ NRI_INLINE void CommandBufferVK::BeginRendering(const RenderingDesc& renderingDe
         }
 
         if (renderPassDesc.hasDepthResolve || renderPassDesc.hasStencilResolve) {
-            const bool hasSeparateDepthStencilResolve = renderPassDesc.hasDepthResolve && renderPassDesc.hasStencilResolve
+            bool hasSeparateDepthStencilResolve = renderPassDesc.hasDepthResolve && renderPassDesc.hasStencilResolve
                 && renderingDesc.depth.resolveDst
                 && renderingDesc.stencil.resolveDst
                 && ((DescriptorVK*)renderingDesc.depth.resolveDst)->GetImageView() != ((DescriptorVK*)renderingDesc.stencil.resolveDst)->GetImageView();
-
             if (hasSeparateDepthStencilResolve) {
                 m_Device.ReportMessage(Message::ERROR, Result::UNSUPPORTED, __FILE__, __LINE__, "CmdBeginRendering(): legacy render passes require matching depth and stencil resolve descriptors");
                 return;
