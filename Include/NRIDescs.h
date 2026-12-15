@@ -170,6 +170,8 @@ NriUnion(Color) {
     Nri(Color32i) i;
 };
 
+// D3D12/D3D11: color attachment clears convert integer values through float. All integers in [-2^24; 2^24] are exact;
+// larger magnitudes may round
 NriUnion(ClearValue) {
     Nri(DepthStencil) depthStencil;
     Nri(Color) color;

@@ -238,9 +238,11 @@ NRI_INLINE void CommandBufferD3D11::ClearAttachments(const ClearAttachmentDesc* 
         for (uint32_t i = 0; i < clearAttachmentDescNum; i++) {
             const ClearAttachmentDesc& clearAttachmentDesc = clearAttachmentDescs[i];
 
-            if (clearAttachmentDesc.planes & PlaneBits::COLOR)
-                m_DeferredContext->ClearRenderTargetView(*m_RenderTargets[clearAttachmentDesc.colorAttachmentIndex].attachment, &clearAttachmentDesc.value.color.f.x);
-            else {
+            if (clearAttachmentDesc.planes & PlaneBits::COLOR) {
+                const DescriptorD3D11& attachment = *m_RenderTargets[clearAttachmentDesc.colorAttachmentIndex].attachment;
+                Color32f color = GetRenderTargetClearColorD3D(attachment.GetFormat(), clearAttachmentDesc.value.color);
+                m_DeferredContext->ClearRenderTargetView(attachment, &color.x);
+            } else {
                 uint32_t clearFlags = 0;
                 if (clearAttachmentDesc.planes & PlaneBits::DEPTH)
                     clearFlags |= D3D11_CLEAR_DEPTH;
@@ -262,9 +264,11 @@ NRI_INLINE void CommandBufferD3D11::ClearAttachments(const ClearAttachmentDesc* 
             for (uint32_t i = 0; i < clearAttachmentDescNum; i++) {
                 const ClearAttachmentDesc& clearAttachmentDesc = clearAttachmentDescs[i];
 
-                if (clearAttachmentDesc.planes & PlaneBits::COLOR)
-                    m_DeferredContext->ClearView(*m_RenderTargets[clearAttachmentDesc.colorAttachmentIndex].attachment, &clearAttachmentDesc.value.color.f.x, rectsD3D, rectNum);
-                else
+                if (clearAttachmentDesc.planes & PlaneBits::COLOR) {
+                    const DescriptorD3D11& attachment = *m_RenderTargets[clearAttachmentDesc.colorAttachmentIndex].attachment;
+                    Color32f color = GetRenderTargetClearColorD3D(attachment.GetFormat(), clearAttachmentDesc.value.color);
+                    m_DeferredContext->ClearView(attachment, &color.x, rectsD3D, rectNum);
+                } else
                     NRI_CHECK(false, "Rectangular depth-stencil attachment clears are unsupported");
             }
         } else
@@ -303,8 +307,10 @@ NRI_INLINE void CommandBufferD3D11::BeginRendering(const RenderingDesc& renderin
     m_DeferredContext->OMSetRenderTargets(renderingDesc.colorNum, renderTargets.data(), m_DepthStencil);
 
     for (uint32_t i = 0; i < renderingDesc.colorNum; i++) {
-        if (renderingDesc.colors[i].loadOp == LoadOp::CLEAR)
-            m_DeferredContext->ClearRenderTargetView(renderTargets[i], &renderingDesc.colors[i].clearValue.color.f.x);
+        if (renderingDesc.colors[i].loadOp == LoadOp::CLEAR) {
+            Color32f color = GetRenderTargetClearColorD3D(m_RenderTargets[i].attachment->GetFormat(), renderingDesc.colors[i].clearValue.color);
+            m_DeferredContext->ClearRenderTargetView(renderTargets[i], &color.x);
+        }
     }
 
     const AttachmentDesc& stencil = renderingDesc.stencil.descriptor ? renderingDesc.stencil : renderingDesc.depth;

@@ -2163,8 +2163,10 @@ NRI_INLINE void CommandBufferD3D12::ClearAttachments(const ClearAttachmentDesc* 
         const ClearAttachmentDesc& clearAttachmentDesc = clearAttachmentDescs[i];
 
         if (clearAttachmentDescs[i].planes & PlaneBits::COLOR) {
-            D3D12_CPU_DESCRIPTOR_HANDLE handle = {m_RenderTargets[clearAttachmentDesc.colorAttachmentIndex].attachment->GetDescriptorHandleCPU()};
-            GetGraphicsCommandList()->ClearRenderTargetView(handle, &clearAttachmentDesc.value.color.f.x, rectNum, d3dRects);
+            const DescriptorD3D12* attachment = m_RenderTargets[clearAttachmentDesc.colorAttachmentIndex].attachment;
+            D3D12_CPU_DESCRIPTOR_HANDLE handle = {attachment->GetDescriptorHandleCPU()};
+            Color32f color = GetRenderTargetClearColorD3D(attachment->GetFormat(), clearAttachmentDesc.value.color);
+            GetGraphicsCommandList()->ClearRenderTargetView(handle, &color.x, rectNum, d3dRects);
         } else {
             D3D12_CLEAR_FLAGS clearFlags = (D3D12_CLEAR_FLAGS)0;
             if (clearAttachmentDesc.planes & PlaneBits::DEPTH)
@@ -2234,8 +2236,10 @@ NRI_INLINE void CommandBufferD3D12::BeginRendering(const RenderingDesc& renderin
     for (uint32_t i = 0; i < renderingDesc.colorNum; i++) {
         const AttachmentDesc& attachmentDesc = renderingDesc.colors[i];
 
-        if (attachmentDesc.loadOp == LoadOp::CLEAR)
-            GetGraphicsCommandList()->ClearRenderTargetView(renderTargets[i], &attachmentDesc.clearValue.color.f.x, 0, nullptr);
+        if (attachmentDesc.loadOp == LoadOp::CLEAR) {
+            Color32f color = GetRenderTargetClearColorD3D(m_RenderTargets[i].attachment->GetFormat(), attachmentDesc.clearValue.color);
+            GetGraphicsCommandList()->ClearRenderTargetView(renderTargets[i], &color.x, 0, nullptr);
+        }
     }
 
     const AttachmentDesc& stencil = renderingDesc.stencil.descriptor ? renderingDesc.stencil : renderingDesc.depth;
