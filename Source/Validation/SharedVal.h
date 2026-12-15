@@ -95,6 +95,10 @@ struct ObjectVal : public DebugNameBaseVal {
         return m_Device.GetMeshShaderInterfaceImpl();
     }
 
+    inline const SparseInterface& GetSparseInterfaceImpl() const {
+        return m_Device.GetSparseInterfaceImpl();
+    }
+
     inline const RayTracingInterface& GetRayTracingInterfaceImpl() const {
         return m_Device.GetRayTracingInterfaceImpl();
     }

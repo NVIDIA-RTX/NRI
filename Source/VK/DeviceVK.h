@@ -160,6 +160,10 @@ struct DeviceVK final : public DeviceBase {
         return m_Instance;
     }
 
+    inline bool IsSparseBindingFamily(uint32_t familyIndex) const {
+        return familyIndex < 64 && ((m_SparseBindingFamilyMask >> familyIndex) & 1) != 0;
+    }
+
     inline VkTimeDomainKHR GetCalibratedTimestampCPUTimeDomain() const {
         return m_CalibratedTimestampCPUTimeDomain;
     }
@@ -259,6 +263,7 @@ struct DeviceVK final : public DeviceBase {
     Result FillFunctionTable(HelperInterface& table) const override;
     Result FillFunctionTable(LowLatencyInterface& table) const override;
     Result FillFunctionTable(MeshShaderInterface& table) const override;
+    Result FillFunctionTable(SparseInterface& table) const override;
     Result FillFunctionTable(RayTracingInterface& table) const override;
     Result FillFunctionTable(VideoInterface& table) const override;
     Result FillFunctionTable(StreamerInterface& table) const override;
@@ -295,6 +300,7 @@ struct DeviceVK final : public DeviceBase {
     Result BindAccelerationStructureMemory(const BindAccelerationStructureMemoryDesc* bindAccelerationStructureMemoryDescs, uint32_t bindAccelerationStructureMemoryDescNum);
     Result BindMicromapMemory(const BindMicromapMemoryDesc* bindMicromapMemoryDescs, uint32_t bindMicromapMemoryDescNum);
     FormatSupportBits GetFormatSupport(Format format) const;
+    bool IsSparseTextureSupported(const TextureDesc& textureDesc) const; // a sparse image with this desc can be created
 
 private:
     HostCopyLayoutVK GetHostCopyLayout(const TextureVK& texture, const TextureRegionDesc& region, uint64_t& offset) const;
@@ -320,6 +326,7 @@ private:
     VkPhysicalDevice m_PhysicalDevice = nullptr;
     std::array<uint32_t, (size_t)QueueType::MAX_NUM> m_ActiveQueueFamilyIndices = {};
     std::array<VkVideoCodecOperationFlagsKHR, (size_t)QueueType::MAX_NUM> m_VideoCodecOperations = {};
+    uint64_t m_SparseBindingFamilyMask = 0; // families with "VK_QUEUE_SPARSE_BINDING_BIT"
     std::array<Vector<QueueVK*>, (size_t)QueueType::MAX_NUM> m_QueueFamilies;
     Vector<RenderPassCacheEntry> m_RenderPasses;
     Vector<FramebufferCacheEntry> m_Framebuffers;

@@ -97,7 +97,7 @@ NriStruct(MicromapDesc) {
 NriStruct(BindMicromapMemoryDesc) {
     NriPtr(Micromap) micromap;
     NriPtr(Memory) memory;
-    uint64_t offset;
+    uint64_t memoryOffset;
 };
 
 NriStruct(BuildMicromapDesc) {
@@ -257,7 +257,7 @@ NriStruct(AccelerationStructureDesc) {
 NriStruct(BindAccelerationStructureMemoryDesc) {
     NriPtr(AccelerationStructure) accelerationStructure;
     NriPtr(Memory) memory;
-    uint64_t offset;
+    uint64_t memoryOffset;
 };
 
 NriStruct(BuildTopLevelAccelerationStructureDesc) {

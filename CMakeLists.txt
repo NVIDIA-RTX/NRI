@@ -1242,6 +1242,7 @@ set(NRI_EXTENSIONS
     "Include/Extensions/NRILowLatency.h"
     "Include/Extensions/NRIMeshShader.h"
     "Include/Extensions/NRIRayTracing.h"
+    "Include/Extensions/NRISparse.h"
     "Include/Extensions/NRIStreamer.h"
     "Include/Extensions/NRISwapChain.h"
     "Include/Extensions/NRIUpscaler.h"

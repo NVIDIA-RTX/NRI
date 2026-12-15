@@ -69,6 +69,7 @@ NriStruct(BufferVKDesc) {
     NriOptional uint8_t* mappedMemory;                  // must be provided if the underlying memory is mapped
     NriOptional VKNonDispatchableHandle vkDeviceMemory; // must be provided *only* if the mapped memory exists and *not* HOST_COHERENT
     NriOptional uint64_t deviceAddress;                 // must be provided for ray tracing
+    NriOptional VKFlags vkBufferCreateFlags;            // "VK_BUFFER_CREATE_SPARSE_RESIDENCY_BIT" sets "BufferUsageBits::SPARSE"; sparse binding and aliasing are also required
 };
 
 NriStruct(TextureVKDesc) {
@@ -82,6 +83,7 @@ NriStruct(TextureVKDesc) {
     Nri(Dim_t) mipNum;
     Nri(Dim_t) layerNum;
     Nri(Sample_t) sampleNum;
+    NriOptional VKFlags vkImageCreateFlags;             // "VK_IMAGE_CREATE_SPARSE_RESIDENCY_BIT" sets "TextureUsageBits::SPARSE"; sparse binding and aliasing are also required
 };
 
 // The wrapper borrows native objects. Release NRI views and the wrapper before replacing those objects.

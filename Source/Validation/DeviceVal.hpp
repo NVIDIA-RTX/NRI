@@ -252,6 +252,7 @@ Result DeviceVal::Create() {
     m_IsExtSupported.descriptorHeap = deviceBaseImpl.FillFunctionTable(m_iDescriptorHeapImpl) == Result::SUCCESS;
     m_IsExtSupported.lowLatency = deviceBaseImpl.FillFunctionTable(m_iLowLatencyImpl) == Result::SUCCESS;
     m_IsExtSupported.meshShader = deviceBaseImpl.FillFunctionTable(m_iMeshShaderImpl) == Result::SUCCESS;
+    m_IsExtSupported.sparse = deviceBaseImpl.FillFunctionTable(m_iSparseImpl) == Result::SUCCESS;
     m_IsExtSupported.rayTracing = deviceBaseImpl.FillFunctionTable(m_iRayTracingImpl) == Result::SUCCESS;
     m_IsExtSupported.video = deviceBaseImpl.FillFunctionTable(m_iVideoImpl) == Result::SUCCESS;
     m_IsExtSupported.swapChain = deviceBaseImpl.FillFunctionTable(m_iSwapChainImpl) == Result::SUCCESS;
@@ -396,12 +397,21 @@ NRI_INLINE Result DeviceVal::CreateBuffer(const BufferDesc& bufferDesc, Buffer*&
     NRI_RETURN_ON_FAILURE(this, !bufferDesc.shared, Result::INVALID_ARGUMENT, "'shared' buffers must be created with 'CreateCommittedBuffer'");
     NRI_RETURN_ON_FAILURE(this, bufferDesc.size != 0, Result::INVALID_ARGUMENT, "'size' is 0");
 
+    const bool isSparse = bufferDesc.usage & BufferUsageBits::SPARSE;
+    NRI_RETURN_ON_FAILURE(this, !isSparse || GetDesc().tiers.sparseResources, Result::UNSUPPORTED, "'tiers.sparseResources' is 0");
+    NRI_RETURN_ON_FAILURE(this, !isSparse || !(bufferDesc.usage & (BufferUsageBits::VIDEO_DECODE | BufferUsageBits::VIDEO_ENCODE)), Result::INVALID_ARGUMENT, "'SPARSE' buffers can't have video usage");
+    NRI_RETURN_ON_FAILURE(this, !isSparse || !(bufferDesc.usage & (BufferUsageBits::ACCELERATION_STRUCTURE_STORAGE | BufferUsageBits::MICROMAP_STORAGE)), Result::INVALID_ARGUMENT, "'SPARSE' buffers can't be acceleration structure or micromap storage");
+
     Buffer* bufferImpl = nullptr;
     Result result = m_iCoreImpl.CreateBuffer(m_Impl, bufferDesc, bufferImpl);
 
+    // Sparse buffers use tile bindings and are never host visible
     buffer = nullptr;
     if (result == Result::SUCCESS)
-        result = WrapImplementation<BufferVal>(buffer, bufferImpl, m_iCoreImpl.DestroyBuffer, false);
+        result = WrapImplementation<BufferVal>(buffer, bufferImpl, m_iCoreImpl.DestroyBuffer, isSparse);
+
+    if (result == Result::SUCCESS && isSparse)
+        ((BufferVal*)buffer)->SetMemoryLocation(MemoryLocation::DEVICE);
 
     return result;
 }
@@ -430,12 +440,42 @@ NRI_INLINE Result DeviceVal::CreateTexture(const TextureDesc& textureDesc, Textu
     constexpr TextureUsageBits attachmentBits = TextureUsageBits::COLOR_ATTACHMENT | TextureUsageBits::DEPTH_STENCIL_ATTACHMENT | TextureUsageBits::SHADING_RATE_ATTACHMENT;
     NRI_RETURN_ON_FAILURE(this, textureDesc.sharingMode != SharingMode::EXCLUSIVE || (textureDesc.usage & attachmentBits), Result::INVALID_ARGUMENT, "'EXCLUSIVE' is needed only for attachments to enable DCC on some HW");
 
+    const bool isSparse = textureDesc.usage & TextureUsageBits::SPARSE;
+
+    if (isSparse) {
+        constexpr TextureUsageBits nonSparseBits = TextureUsageBits::HOST_TRANSFER | TextureUsageBits::VIDEO_DECODE | TextureUsageBits::VIDEO_ENCODE | TextureUsageBits::VIDEO_REFERENCE_ONLY | TextureUsageBits::VIDEO_OUTPUT_ONLY;
+        const FormatProps& formatProps = GetFormatProps(textureDesc.format);
+        const FormatSupportBits formatSupport = GetFormatSupport(textureDesc.format);
+        const bool is3D = textureDesc.type == TextureType::TEXTURE_3D;
+
+        NRI_RETURN_ON_FAILURE(this, GetDesc().tiers.sparseResources, Result::UNSUPPORTED, "'tiers.sparseResources' is 0");
+        NRI_RETURN_ON_FAILURE(this, (textureDesc.type == TextureType::TEXTURE_2D) || is3D, Result::UNSUPPORTED, "'SPARSE' textures must be 'TEXTURE_2D' or 'TEXTURE_3D'");
+        NRI_RETURN_ON_FAILURE(this, textureDesc.sampleNum <= 1, Result::INVALID_ARGUMENT, "'SPARSE' textures must have 'sampleNum = 1'");
+        NRI_RETURN_ON_FAILURE(this, !formatProps.isDepth && !formatProps.isStencil, Result::INVALID_ARGUMENT, "'SPARSE' textures must have a color format");
+        NRI_RETURN_ON_FAILURE(this, !(textureDesc.usage & nonSparseBits), Result::INVALID_ARGUMENT, "'SPARSE' textures can't have host transfer or video usage");
+        NRI_RETURN_ON_FAILURE(this, !is3D || !(textureDesc.usage & attachmentBits), Result::INVALID_ARGUMENT, "'SPARSE' 3D textures can't have attachment usage");
+        NRI_RETURN_ON_FAILURE(this, is3D || (formatSupport & FormatSupportBits::SPARSE), Result::UNSUPPORTED, "'format' does not support 'FormatSupportBits::SPARSE'");
+        NRI_RETURN_ON_FAILURE(this, !is3D || (formatSupport & FormatSupportBits::SPARSE_3D), Result::UNSUPPORTED, "'format' does not support 'FormatSupportBits::SPARSE_3D'");
+    }
+
     Texture* textureImpl = nullptr;
     Result result = m_iCoreImpl.CreateTexture(m_Impl, textureDesc, textureImpl);
 
+    // The packed-mip layout is only known after creation
+    if (result == Result::SUCCESS && isSparse && (textureDesc.layerNum > 1) && (GetDesc().tiers.sparseResources < 4)) {
+        TextureSparseDesc textureSparseDesc = {};
+        m_iSparseImpl.GetTextureSparseDesc(*textureImpl, textureSparseDesc);
+
+        if (textureSparseDesc.packedMipNum) {
+            m_iCoreImpl.DestroyTexture(textureImpl);
+            NRI_RETURN_ON_FAILURE(this, false, Result::UNSUPPORTED, "'SPARSE' texture arrays with packed mips require 'tiers.sparseResources >= 4'");
+        }
+    }
+
+    // Sparse textures use tile bindings instead of whole-resource bindings
     texture = nullptr;
     if (result == Result::SUCCESS)
-        result = WrapImplementation<TextureVal>(texture, textureImpl, m_iCoreImpl.DestroyTexture, false);
+        result = WrapImplementation<TextureVal>(texture, textureImpl, m_iCoreImpl.DestroyTexture, isSparse);
 
     return result;
 }
@@ -1050,6 +1090,7 @@ NRI_INLINE Result DeviceVal::CreateCommittedBuffer(MemoryLocation memoryLocation
     NRI_RETURN_ON_FAILURE(this, !bufferDesc.shared || memoryLocation == MemoryLocation::DEVICE, Result::INVALID_ARGUMENT, "'shared' resources must be in 'DEVICE' memory");
     NRI_RETURN_ON_FAILURE(this, priority >= -1.0f && priority <= 1.0f, Result::INVALID_ARGUMENT, "'priority' outside of [-1; 1] range");
     NRI_RETURN_ON_FAILURE(this, bufferDesc.size != 0, Result::INVALID_ARGUMENT, "'size' is 0");
+    NRI_RETURN_ON_FAILURE(this, !(bufferDesc.usage & BufferUsageBits::SPARSE), Result::INVALID_ARGUMENT, "'SPARSE' buffers must be created with 'CreateBuffer'");
 
     Buffer* bufferImpl = nullptr;
     Result result = m_iCoreImpl.CreateCommittedBuffer(m_Impl, memoryLocation, priority, bufferDesc, bufferImpl);
@@ -1065,6 +1106,7 @@ NRI_INLINE Result DeviceVal::CreateCommittedBuffer(MemoryLocation memoryLocation
 
 NRI_INLINE Result DeviceVal::CreateCommittedTexture(MemoryLocation memoryLocation, float priority, const TextureDesc& textureDesc, Texture*& texture) {
     NRI_RETURN_ON_FAILURE(this, !textureDesc.shared || GetDesc().features.sharedResources, Result::UNSUPPORTED, "'shared' resources are not supported by the device");
+    NRI_RETURN_ON_FAILURE(this, !(textureDesc.usage & TextureUsageBits::SPARSE), Result::INVALID_ARGUMENT, "'SPARSE' textures must be created with 'CreateTexture'");
     NRI_RETURN_ON_FAILURE(this, !textureDesc.shared || memoryLocation == MemoryLocation::DEVICE, Result::INVALID_ARGUMENT, "'shared' resources must be in 'DEVICE' memory");
     NRI_RETURN_ON_FAILURE(this, priority >= -1.0f && priority <= 1.0f, Result::INVALID_ARGUMENT, "'priority' outside of [-1; 1] range");
     NRI_RETURN_ON_FAILURE(this, textureDesc.type < TextureType::MAX_NUM, Result::INVALID_ARGUMENT, "'type' is invalid");
@@ -1179,6 +1221,7 @@ NRI_INLINE Result DeviceVal::CreateCommittedAccelerationStructure(MemoryLocation
 NRI_INLINE Result DeviceVal::CreatePlacedBuffer(Memory* memory, uint64_t offset, const BufferDesc& bufferDesc, Buffer*& buffer) {
     NRI_RETURN_ON_FAILURE(this, !bufferDesc.shared, Result::INVALID_ARGUMENT, "'shared' buffers must be created with 'CreateCommittedBuffer'");
     NRI_RETURN_ON_FAILURE(this, bufferDesc.size != 0, Result::INVALID_ARGUMENT, "'size' is 0");
+    NRI_RETURN_ON_FAILURE(this, !(bufferDesc.usage & BufferUsageBits::SPARSE), Result::INVALID_ARGUMENT, "'SPARSE' buffers must be created with 'CreateBuffer'");
 
     if (memory) {
         MemoryVal& memoryVal = *(MemoryVal*)memory;
@@ -1220,6 +1263,7 @@ NRI_INLINE Result DeviceVal::CreatePlacedBuffer(Memory* memory, uint64_t offset,
 
 NRI_INLINE Result DeviceVal::CreatePlacedTexture(Memory* memory, uint64_t offset, const TextureDesc& textureDesc, Texture*& texture) {
     NRI_RETURN_ON_FAILURE(this, !textureDesc.shared, Result::INVALID_ARGUMENT, "'shared' textures must be created with 'CreateCommittedTexture'");
+    NRI_RETURN_ON_FAILURE(this, !(textureDesc.usage & TextureUsageBits::SPARSE), Result::INVALID_ARGUMENT, "'SPARSE' textures must be created with 'CreateTexture'");
     NRI_RETURN_ON_FAILURE(this, textureDesc.type < TextureType::MAX_NUM, Result::INVALID_ARGUMENT, "'type' is invalid");
     NRI_RETURN_ON_FAILURE(this, textureDesc.format > Format::UNKNOWN && textureDesc.format < Format::MAX_NUM, Result::INVALID_ARGUMENT, "'format' is invalid");
     NRI_RETURN_ON_FAILURE(this, textureDesc.sharingMode < SharingMode::MAX_NUM, Result::INVALID_ARGUMENT, "'sharingMode' is invalid");
@@ -1428,6 +1472,20 @@ NRI_INLINE Result DeviceVal::AllocateMemory(const AllocateMemoryDesc& allocateMe
     if (result == Result::SUCCESS)
         result = WrapImplementation<MemoryVal>(memory, memoryImpl, m_iCoreImpl.FreeMemory, allocateMemoryDesc.size, memoryLocation);
 
+    // Remember the suballocation alignment for sparse binding validation
+    if (result == Result::SUCCESS) {
+        uint32_t vmaAlignment = 0;
+
+        if (allocateMemoryDesc.vma.enable) {
+            vmaAlignment = allocateMemoryDesc.vma.alignment;
+
+            if (!vmaAlignment)
+                vmaAlignment = allocateMemoryDesc.allowMultisampleTextures ? GetDesc().memory.alignmentMultisample : GetDesc().memory.alignmentDefault;
+        }
+
+        ((MemoryVal*)memory)->SetAllocation(allocateMemoryDesc.type, vmaAlignment);
+    }
+
     return result;
 }
 
@@ -1633,12 +1691,21 @@ NRI_INLINE Result DeviceVal::CreateBuffer(const BufferVKDesc& bufferVKDesc, Buff
     NRI_RETURN_ON_FAILURE(this, bufferVKDesc.vkBuffer != 0, Result::INVALID_ARGUMENT, "'vkBuffer' is NULL");
     NRI_RETURN_ON_FAILURE(this, bufferVKDesc.size > 0, Result::INVALID_ARGUMENT, "'size' is 0");
 
+    // Sparse: "VK_BUFFER_CREATE_SPARSE_RESIDENCY_BIT" (0x2) with "SPARSE_BINDING" (0x1) and "SPARSE_ALIASED" (0x4)
+    const bool isSparse = bufferVKDesc.vkBufferCreateFlags & 0x2;
+    NRI_RETURN_ON_FAILURE(this, !isSparse || GetDesc().tiers.sparseResources, Result::UNSUPPORTED, "'tiers.sparseResources' is 0");
+    NRI_RETURN_ON_FAILURE(this, !isSparse || (bufferVKDesc.vkBufferCreateFlags & 0x7) == 0x7, Result::INVALID_ARGUMENT, "'vkBufferCreateFlags' with sparse residency must have sparse binding and aliasing too");
+
     Buffer* bufferImpl = nullptr;
     Result result = m_iWrapperVKImpl.CreateBufferVK(m_Impl, bufferVKDesc, bufferImpl);
 
     buffer = nullptr;
     if (result == Result::SUCCESS)
         result = WrapImplementation<BufferVal>(buffer, bufferImpl, m_iCoreImpl.DestroyBuffer, true);
+
+    // Sparse buffers are never host visible
+    if (result == Result::SUCCESS && (((BufferVal*)buffer)->GetDesc().usage & BufferUsageBits::SPARSE))
+        ((BufferVal*)buffer)->SetMemoryLocation(MemoryLocation::DEVICE);
 
     return result;
 }
@@ -1648,6 +1715,11 @@ NRI_INLINE Result DeviceVal::CreateTexture(const TextureVKDesc& textureVKDesc, T
     NRI_RETURN_ON_FAILURE(this, nriConvertVKFormatToNRI(textureVKDesc.vkFormat) != Format::UNKNOWN, Result::INVALID_ARGUMENT, "'vkFormat' is invalid");
     NRI_RETURN_ON_FAILURE(this, textureVKDesc.sampleNum > 0, Result::INVALID_ARGUMENT, "'sampleNum' is 0");
     NRI_RETURN_ON_FAILURE(this, textureVKDesc.layerNum > 0, Result::INVALID_ARGUMENT, "'layerNum' is 0");
+
+    // Sparse: "VK_IMAGE_CREATE_SPARSE_RESIDENCY_BIT" (0x2) with "SPARSE_BINDING" (0x1) and "SPARSE_ALIASED" (0x4), without "2D_ARRAY_COMPATIBLE" (0x20)
+    const bool isSparse = textureVKDesc.vkImageCreateFlags & 0x2;
+    NRI_RETURN_ON_FAILURE(this, !isSparse || GetDesc().tiers.sparseResources, Result::UNSUPPORTED, "'tiers.sparseResources' is 0");
+    NRI_RETURN_ON_FAILURE(this, !isSparse || ((textureVKDesc.vkImageCreateFlags & 0x27) == 0x7), Result::INVALID_ARGUMENT, "'vkImageCreateFlags' with sparse residency must have sparse binding and aliasing too, and no 2D array compatibility");
     NRI_RETURN_ON_FAILURE(this, textureVKDesc.mipNum > 0, Result::INVALID_ARGUMENT, "'mipNum' is 0");
 
     Texture* textureImpl = nullptr;
@@ -1670,6 +1742,9 @@ NRI_INLINE Result DeviceVal::CreateMemory(const MemoryVKDesc& memoryVKDesc, Memo
     memory = nullptr;
     if (result == Result::SUCCESS)
         result = WrapImplementation<MemoryVal>(memory, memoryImpl, m_iCoreImpl.FreeMemory, memoryVKDesc.size, MemoryLocation::MAX_NUM);
+
+    if (result == Result::SUCCESS)
+        ((MemoryVal*)memory)->SetBaseOffset(memoryVKDesc.offset);
 
     return result;
 }
@@ -1844,6 +1919,10 @@ NRI_INLINE Result DeviceVal::CreateBuffer(const BufferD3D12Desc& bufferD3D12Desc
     if (result == Result::SUCCESS)
         result = WrapImplementation<BufferVal>(buffer, bufferImpl, m_iCoreImpl.DestroyBuffer, true);
 
+    // Sparse buffers are never host visible
+    if (result == Result::SUCCESS && (((BufferVal*)buffer)->GetDesc().usage & BufferUsageBits::SPARSE))
+        ((BufferVal*)buffer)->SetMemoryLocation(MemoryLocation::DEVICE);
+
     return result;
 }
 
@@ -1871,6 +1950,9 @@ NRI_INLINE Result DeviceVal::CreateMemory(const MemoryD3D12Desc& memoryD3D12Desc
     memory = nullptr;
     if (result == Result::SUCCESS)
         result = WrapImplementation<MemoryVal>(memory, memoryImpl, m_iCoreImpl.FreeMemory, size, MemoryLocation::MAX_NUM);
+
+    if (result == Result::SUCCESS)
+        ((MemoryVal*)memory)->SetBaseOffset(memoryD3D12Desc.offset);
 
     return result;
 }
@@ -2113,6 +2195,7 @@ NRI_INLINE Result DeviceVal::BindBufferMemory(const BindBufferMemoryDesc* bindBu
         MemoryVal& memoryVal = *(MemoryVal*)bindBufferMemoryDesc.memory;
         BufferVal& bufferVal = *(BufferVal*)bindBufferMemoryDesc.buffer;
 
+        NRI_RETURN_ON_FAILURE(this, !(bufferVal.GetDesc().usage & BufferUsageBits::SPARSE), Result::INVALID_ARGUMENT, "'[%u].buffer' is sparse (see 'QueueBindSparseMemory')", i);
         NRI_RETURN_ON_FAILURE(this, !bufferVal.IsBoundToMemory(), Result::INVALID_ARGUMENT, "'[%u].buffer' is already bound to memory", i);
 
         BindBufferMemoryDesc& bindBufferMemoryDescImpl = bindBufferMemoryDescsImpl[i];
@@ -2124,13 +2207,13 @@ NRI_INLINE Result DeviceVal::BindBufferMemory(const BindBufferMemoryDesc* bindBu
             MemoryDesc memoryDesc = {};
             m_iCoreImpl.GetBufferMemoryDesc(*bufferVal.GetImpl(), memoryVal.GetMemoryLocation(), memoryDesc);
 
-            const uint64_t rangeMax = bindBufferMemoryDesc.offset + memoryDesc.size;
+            const uint64_t rangeMax = bindBufferMemoryDesc.memoryOffset + memoryDesc.size;
             const bool memorySizeIsUnknown = memoryVal.GetSize() == 0;
 
-            NRI_RETURN_ON_FAILURE(this, !memoryDesc.mustBeDedicated || bindBufferMemoryDesc.offset == 0, Result::INVALID_ARGUMENT, "'[%u].offset' must be 0 for dedicated allocation", i);
+            NRI_RETURN_ON_FAILURE(this, !memoryDesc.mustBeDedicated || bindBufferMemoryDesc.memoryOffset == 0, Result::INVALID_ARGUMENT, "'[%u].memoryOffset' must be 0 for dedicated allocation", i);
             NRI_RETURN_ON_FAILURE(this, memoryDesc.alignment != 0, Result::INVALID_ARGUMENT, "'[%u].alignment' is 0", i);
-            NRI_RETURN_ON_FAILURE(this, bindBufferMemoryDesc.offset % memoryDesc.alignment == 0, Result::INVALID_ARGUMENT, "'[%u].offset' is misaligned", i);
-            NRI_RETURN_ON_FAILURE(this, memorySizeIsUnknown || rangeMax <= memoryVal.GetSize(), Result::INVALID_ARGUMENT, "'[%u].offset' is invalid", i);
+            NRI_RETURN_ON_FAILURE(this, bindBufferMemoryDesc.memoryOffset % memoryDesc.alignment == 0, Result::INVALID_ARGUMENT, "'[%u].memoryOffset' is misaligned", i);
+            NRI_RETURN_ON_FAILURE(this, memorySizeIsUnknown || rangeMax <= memoryVal.GetSize(), Result::INVALID_ARGUMENT, "'[%u].memoryOffset' is invalid", i);
         }
     }
 
@@ -2157,6 +2240,7 @@ NRI_INLINE Result DeviceVal::BindTextureMemory(const BindTextureMemoryDesc* bind
         MemoryVal& memoryVal = *(MemoryVal*)bindTextureMemoryDesc.memory;
         TextureVal& textureVal = *(TextureVal*)bindTextureMemoryDesc.texture;
 
+        NRI_RETURN_ON_FAILURE(this, !(textureVal.GetDesc().usage & TextureUsageBits::SPARSE), Result::INVALID_ARGUMENT, "'[%u].texture' is sparse (see 'QueueBindSparseMemory')", i);
         NRI_RETURN_ON_FAILURE(this, !textureVal.IsBoundToMemory(), Result::INVALID_ARGUMENT, "'[%u].texture' is already bound to memory", i);
 
         BindTextureMemoryDesc& bindTextureMemoryDescImpl = bindTextureMemoryDescsImpl[i];
@@ -2168,13 +2252,13 @@ NRI_INLINE Result DeviceVal::BindTextureMemory(const BindTextureMemoryDesc* bind
             MemoryDesc memoryDesc = {};
             m_iCoreImpl.GetTextureMemoryDesc(*textureVal.GetImpl(), memoryVal.GetMemoryLocation(), memoryDesc);
 
-            const uint64_t rangeMax = bindTextureMemoryDesc.offset + memoryDesc.size;
+            const uint64_t rangeMax = bindTextureMemoryDesc.memoryOffset + memoryDesc.size;
             const bool memorySizeIsUnknown = memoryVal.GetSize() == 0;
 
-            NRI_RETURN_ON_FAILURE(this, !memoryDesc.mustBeDedicated || bindTextureMemoryDesc.offset == 0, Result::INVALID_ARGUMENT, "'[%u].offset' must be 0 for dedicated allocation", i);
+            NRI_RETURN_ON_FAILURE(this, !memoryDesc.mustBeDedicated || bindTextureMemoryDesc.memoryOffset == 0, Result::INVALID_ARGUMENT, "'[%u].memoryOffset' must be 0 for dedicated allocation", i);
             NRI_RETURN_ON_FAILURE(this, memoryDesc.alignment != 0, Result::INVALID_ARGUMENT, "'[%u].alignment' is 0", i);
-            NRI_RETURN_ON_FAILURE(this, bindTextureMemoryDesc.offset % memoryDesc.alignment == 0, Result::INVALID_ARGUMENT, "'[%u].offset' is misaligned", i);
-            NRI_RETURN_ON_FAILURE(this, memorySizeIsUnknown || rangeMax <= memoryVal.GetSize(), Result::INVALID_ARGUMENT, "'[%u].offset' is invalid", i);
+            NRI_RETURN_ON_FAILURE(this, bindTextureMemoryDesc.memoryOffset % memoryDesc.alignment == 0, Result::INVALID_ARGUMENT, "'[%u].memoryOffset' is misaligned", i);
+            NRI_RETURN_ON_FAILURE(this, memorySizeIsUnknown || rangeMax <= memoryVal.GetSize(), Result::INVALID_ARGUMENT, "'[%u].memoryOffset' is invalid", i);
         }
     }
 
@@ -2212,13 +2296,13 @@ NRI_INLINE Result DeviceVal::BindMicromapMemory(const BindMicromapMemoryDesc* bi
             MemoryDesc memoryDesc = {};
             m_iRayTracingImpl.GetMicromapMemoryDesc(*micromapVal.GetImpl(), memoryVal.GetMemoryLocation(), memoryDesc);
 
-            const uint64_t rangeMax = bindMicromapMemoryDesc.offset + memoryDesc.size;
+            const uint64_t rangeMax = bindMicromapMemoryDesc.memoryOffset + memoryDesc.size;
             const bool memorySizeIsUnknown = memoryVal.GetSize() == 0;
 
-            NRI_RETURN_ON_FAILURE(this, !memoryDesc.mustBeDedicated || bindMicromapMemoryDesc.offset == 0, Result::INVALID_ARGUMENT, "'[%u].offset' must be 0 for dedicated allocation", i);
+            NRI_RETURN_ON_FAILURE(this, !memoryDesc.mustBeDedicated || bindMicromapMemoryDesc.memoryOffset == 0, Result::INVALID_ARGUMENT, "'[%u].memoryOffset' must be 0 for dedicated allocation", i);
             NRI_RETURN_ON_FAILURE(this, memoryDesc.alignment != 0, Result::INVALID_ARGUMENT, "'[%u].alignment' is 0", i);
-            NRI_RETURN_ON_FAILURE(this, bindMicromapMemoryDesc.offset % memoryDesc.alignment == 0, Result::INVALID_ARGUMENT, "'[%u].offset' is misaligned", i);
-            NRI_RETURN_ON_FAILURE(this, memorySizeIsUnknown || rangeMax <= memoryVal.GetSize(), Result::INVALID_ARGUMENT, "'[%u].offset' is invalid", i);
+            NRI_RETURN_ON_FAILURE(this, bindMicromapMemoryDesc.memoryOffset % memoryDesc.alignment == 0, Result::INVALID_ARGUMENT, "'[%u].memoryOffset' is misaligned", i);
+            NRI_RETURN_ON_FAILURE(this, memorySizeIsUnknown || rangeMax <= memoryVal.GetSize(), Result::INVALID_ARGUMENT, "'[%u].memoryOffset' is invalid", i);
         }
     }
 
@@ -2256,13 +2340,13 @@ NRI_INLINE Result DeviceVal::BindAccelerationStructureMemory(const BindAccelerat
             MemoryDesc memoryDesc = {};
             m_iRayTracingImpl.GetAccelerationStructureMemoryDesc(*accelerationStructureVal.GetImpl(), memoryVal.GetMemoryLocation(), memoryDesc);
 
-            const uint64_t rangeMax = srcDesc.offset + memoryDesc.size;
+            const uint64_t rangeMax = srcDesc.memoryOffset + memoryDesc.size;
             const bool memorySizeIsUnknown = memoryVal.GetSize() == 0;
 
-            NRI_RETURN_ON_FAILURE(this, !memoryDesc.mustBeDedicated || srcDesc.offset == 0, Result::INVALID_ARGUMENT, "'[%u].offset' must be 0 for dedicated allocation", i);
+            NRI_RETURN_ON_FAILURE(this, !memoryDesc.mustBeDedicated || srcDesc.memoryOffset == 0, Result::INVALID_ARGUMENT, "'[%u].memoryOffset' must be 0 for dedicated allocation", i);
             NRI_RETURN_ON_FAILURE(this, memoryDesc.alignment != 0, Result::INVALID_ARGUMENT, "'[%u].alignment' is 0", i);
-            NRI_RETURN_ON_FAILURE(this, srcDesc.offset % memoryDesc.alignment == 0, Result::INVALID_ARGUMENT, "'[%u].offset' is misaligned", i);
-            NRI_RETURN_ON_FAILURE(this, memorySizeIsUnknown || rangeMax <= memoryVal.GetSize(), Result::INVALID_ARGUMENT, "'[%u].offset' is invalid", i);
+            NRI_RETURN_ON_FAILURE(this, srcDesc.memoryOffset % memoryDesc.alignment == 0, Result::INVALID_ARGUMENT, "'[%u].memoryOffset' is misaligned", i);
+            NRI_RETURN_ON_FAILURE(this, memorySizeIsUnknown || rangeMax <= memoryVal.GetSize(), Result::INVALID_ARGUMENT, "'[%u].memoryOffset' is invalid", i);
         }
     }
 

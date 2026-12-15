@@ -214,6 +214,7 @@ struct DeviceNONE final : public DeviceBase {
     Result FillFunctionTable(HelperInterface& table) const override;
     Result FillFunctionTable(LowLatencyInterface& table) const override;
     Result FillFunctionTable(MeshShaderInterface& table) const override;
+    Result FillFunctionTable(SparseInterface& table) const override;
     Result FillFunctionTable(RayTracingInterface& table) const override;
     Result FillFunctionTable(VideoInterface& table) const override;
     Result FillFunctionTable(StreamerInterface& table) const override;
@@ -970,6 +971,29 @@ static void NRI_CALL CmdDrawMeshTasksIndirect(CommandBuffer&, const Buffer&, uin
 Result DeviceNONE::FillFunctionTable(MeshShaderInterface& table) const {
     table.CmdDrawMeshTasks = ::CmdDrawMeshTasks;
     table.CmdDrawMeshTasksIndirect = ::CmdDrawMeshTasksIndirect;
+
+    return Result::SUCCESS;
+}
+
+#pragma endregion
+
+//============================================================================================================================================================================================
+#pragma region[  Sparse  ]
+
+static void NRI_CALL GetTextureSparseDesc(const Texture&, TextureSparseDesc& textureSparseDesc) {
+    textureSparseDesc = {};
+    textureSparseDesc.tileWidth = 1;
+    textureSparseDesc.tileHeight = 1;
+    textureSparseDesc.tileDepth = 1;
+}
+
+static Result NRI_CALL QueueBindSparseMemory(Queue&, const BindSparseMemoryDesc&) {
+    return Result::SUCCESS;
+}
+
+Result DeviceNONE::FillFunctionTable(SparseInterface& table) const {
+    table.GetTextureSparseDesc = ::GetTextureSparseDesc;
+    table.QueueBindSparseMemory = ::QueueBindSparseMemory;
 
     return Result::SUCCESS;
 }

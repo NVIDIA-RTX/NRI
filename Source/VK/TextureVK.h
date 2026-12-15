@@ -33,6 +33,10 @@ struct TextureVK final : public DebugNameBase {
         return GetDimension(GraphicsAPI::VK, m_Desc, dimensionIndex, mip);
     }
 
+    inline const VkSparseImageMemoryRequirements& GetSparseMemoryRequirements() const {
+        return m_SparseMemoryRequirements;
+    }
+
     ~TextureVK();
 
     Result Create(const TextureDesc& textureDesc);
@@ -41,6 +45,7 @@ struct TextureVK final : public DebugNameBase {
     Result BindMemory(const MemoryVK& memory, uint64_t offset);
     Result GetSharedHandle(SharedHandle& sharedHandle) const;
     void GetMemoryDesc(MemoryLocation memoryLocation, MemoryDesc& memoryDesc) const;
+    void GetSparseDesc(TextureSparseDesc& textureSparseDesc) const;
 
     //================================================================================================================
     // DebugNameBase
@@ -49,9 +54,12 @@ struct TextureVK final : public DebugNameBase {
     void SetDebugName(const char* name) NRI_DEBUG_NAME_OVERRIDE;
 
 private:
+    Result InitializeSparse();
+
     DeviceVK& m_Device;
     VkImage m_Handle = VK_NULL_HANDLE;
     TextureDesc m_Desc = {};
+    VkSparseImageMemoryRequirements m_SparseMemoryRequirements = {}; // sparse textures
     VmaAllocation m_VmaAllocation = nullptr;
     VkDeviceMemory m_SharedMemory = VK_NULL_HANDLE;
     uint64_t m_SharedSize = 0;

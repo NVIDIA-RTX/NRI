@@ -46,6 +46,7 @@ struct QueueVK final : public DebugNameBase {
     void Annotation(const char* name, uint32_t bgra);
     void GetCalibratedTimestamps(uint64_t& timestampGPU, uint64_t& timestampCPU);
     Result Submit(const QueueSubmitDesc& queueSubmitDesc);
+    Result BindSparseMemory(const BindSparseMemoryDesc& bindSparseMemoryDesc);
     Result WaitIdle();
 
 private:

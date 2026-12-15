@@ -7,6 +7,7 @@ namespace nri {
 struct IsExtSupported {
     uint32_t lowLatency     : 1;
     uint32_t meshShader     : 1;
+    uint32_t sparse         : 1;
     uint32_t rayTracing     : 1;
     uint32_t video          : 1;
     uint32_t swapChain      : 1;
@@ -47,6 +48,10 @@ struct DeviceVal final : public DeviceBase {
 
     inline const MeshShaderInterface& GetMeshShaderInterfaceImpl() const {
         return m_iMeshShaderImpl;
+    }
+
+    inline const SparseInterface& GetSparseInterfaceImpl() const {
+        return m_iSparseImpl;
     }
 
     inline const RayTracingInterface& GetRayTracingInterfaceImpl() const {
@@ -116,6 +121,7 @@ struct DeviceVal final : public DeviceBase {
     Result FillFunctionTable(HelperInterface& table) const override;
     Result FillFunctionTable(LowLatencyInterface& table) const override;
     Result FillFunctionTable(MeshShaderInterface& table) const override;
+    Result FillFunctionTable(SparseInterface& table) const override;
     Result FillFunctionTable(RayTracingInterface& table) const override;
     Result FillFunctionTable(VideoInterface& table) const override;
     Result FillFunctionTable(StreamerInterface& table) const override;
@@ -230,6 +236,7 @@ private:
     HelperInterface m_iHelperImpl = {};
     LowLatencyInterface m_iLowLatencyImpl = {};
     MeshShaderInterface m_iMeshShaderImpl = {};
+    SparseInterface m_iSparseImpl = {};
     RayTracingInterface m_iRayTracingImpl = {};
     VideoInterface m_iVideoImpl = {};
     SwapChainInterface m_iSwapChainImpl = {};

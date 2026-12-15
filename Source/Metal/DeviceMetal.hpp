@@ -305,7 +305,7 @@ NRI_INLINE void DeviceMetal::GetMemoryDesc2(const AccelerationStructureDesc& acc
 NRI_INLINE Result DeviceMetal::BindBufferMemory(const BindBufferMemoryDesc* bindBufferMemoryDescs, uint32_t bindBufferMemoryDescNum) {
     for (uint32_t i = 0; i < bindBufferMemoryDescNum; i++) {
         const BindBufferMemoryDesc& desc = bindBufferMemoryDescs[i];
-        const Result result = ((BufferMetal*)desc.buffer)->Bind(*(MemoryMetal*)desc.memory, desc.offset);
+        const Result result = ((BufferMetal*)desc.buffer)->Bind(*(MemoryMetal*)desc.memory, desc.memoryOffset);
 
         if (result != Result::SUCCESS)
             return result;
@@ -317,7 +317,7 @@ NRI_INLINE Result DeviceMetal::BindBufferMemory(const BindBufferMemoryDesc* bind
 NRI_INLINE Result DeviceMetal::BindTextureMemory(const BindTextureMemoryDesc* bindTextureMemoryDescs, uint32_t bindTextureMemoryDescNum) {
     for (uint32_t i = 0; i < bindTextureMemoryDescNum; i++) {
         const BindTextureMemoryDesc& desc = bindTextureMemoryDescs[i];
-        const Result result = ((TextureMetal*)desc.texture)->Bind(*(MemoryMetal*)desc.memory, desc.offset);
+        const Result result = ((TextureMetal*)desc.texture)->Bind(*(MemoryMetal*)desc.memory, desc.memoryOffset);
 
         if (result != Result::SUCCESS)
             return result;
@@ -329,7 +329,7 @@ NRI_INLINE Result DeviceMetal::BindTextureMemory(const BindTextureMemoryDesc* bi
 NRI_INLINE Result DeviceMetal::BindAccelerationStructureMemory(const BindAccelerationStructureMemoryDesc* bindAccelerationStructureMemoryDescs, uint32_t bindAccelerationStructureMemoryDescNum) {
     for (uint32_t i = 0; i < bindAccelerationStructureMemoryDescNum; i++) {
         const BindAccelerationStructureMemoryDesc& desc = bindAccelerationStructureMemoryDescs[i];
-        const Result result = ((AccelerationStructureMetal*)desc.accelerationStructure)->Bind(*(MemoryMetal*)desc.memory, desc.offset);
+        const Result result = ((AccelerationStructureMetal*)desc.accelerationStructure)->Bind(*(MemoryMetal*)desc.memory, desc.memoryOffset);
 
         if (result != Result::SUCCESS)
             return result;

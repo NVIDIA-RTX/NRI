@@ -419,7 +419,11 @@ NriBits(FormatSupportBits, uint32_t,
     STORAGE_WRITE_WITHOUT_FORMAT    = NriBit(15),   // storage write with unknown format
 
     // Host (generally supported for non-depth/stencil formats with "TEXTURE" bit support)
-    HOST_COPY                       = NriBit(16)    // synchronous host copies are supported
+    HOST_COPY                       = NriBit(16),   // synchronous host copies are supported
+
+    // Sparse resources
+    SPARSE                          = NriBit(17),   // sparse 2D texture ("TextureUsageBits::SPARSE", see "NRISparse.h")
+    SPARSE_3D                       = NriBit(18)    // sparse 3D texture (requires "tiers.sparseResources >= 3")
 );
 
 #pragma endregion
@@ -737,7 +741,8 @@ NriBits(TextureUsageBits, uint16_t,                 // Min compatible access:   
     VIDEO_DECODE                        = NriBit(7),    // VIDEO_DECODE                             Video decode output / DPB picture
     VIDEO_ENCODE                        = NriBit(8),    // VIDEO_ENCODE                             Video encode input / DPB picture
     VIDEO_REFERENCE_ONLY                = NriBit(9),    // VIDEO_*                                  Video DPB/reference-only allocation
-    VIDEO_OUTPUT_ONLY                   = NriBit(10)    // VIDEO_*                                  Video decode output / encode input never used as a DPB picture (required if "decodeDpbAndOutputCoincide" is false; encode: pair with "VIDEO_REFERENCE_ONLY" DPB textures, VK may not support the combined usage)
+    VIDEO_OUTPUT_ONLY                   = NriBit(10),   // VIDEO_*                                  Video decode output / encode input never used as a DPB picture (required if "decodeDpbAndOutputCoincide" is false; encode: pair with "VIDEO_REFERENCE_ONLY" DPB textures, VK may not support the combined usage)
+    SPARSE                              = NriBit(11)    // -                                        Sparse texture, created without memory (see "NRISparse.h", requires "tiers.sparseResources != 0")
 );
 
 // https://docs.vulkan.org/refpages/latest/refpages/source/VkBufferUsageFlagBits.html
@@ -756,7 +761,8 @@ NriBits(BufferUsageBits, uint16_t,                  // Min compatible access:   
     MICROMAP_BUILD_INPUT                = NriBit(10),   // SHADER_RESOURCE                          Read-only input in "CmdBuildMicromaps" command
     MICROMAP_STORAGE                    = NriBit(11),   // MICROMAP_READ/WRITE                      (INTERNAL) micromap storage
     VIDEO_DECODE                        = NriBit(12),   // VIDEO_DECODE                             Video decode bitstream input
-    VIDEO_ENCODE                        = NriBit(13)    // VIDEO_ENCODE                             Video encode bitstream output
+    VIDEO_ENCODE                        = NriBit(13),   // VIDEO_ENCODE                             Video encode bitstream output
+    SPARSE                              = NriBit(14)    // -                                        Sparse buffer, created without memory (see "NRISparse.h", requires "tiers.sparseResources != 0")
 );
 
 NriEnum(VideoCodec, uint8_t,
@@ -848,13 +854,13 @@ NriStruct(AllocateMemoryDesc) {
 NriStruct(BindBufferMemoryDesc) {
     NriPtr(Buffer) buffer;
     NriPtr(Memory) memory;
-    uint64_t offset; // in memory
+    uint64_t memoryOffset;
 };
 
 NriStruct(BindTextureMemoryDesc) {
     NriPtr(Texture) texture;
     NriPtr(Memory) memory;
-    uint64_t offset; // in memory
+    uint64_t memoryOffset;
 };
 
 #pragma endregion
@@ -2281,6 +2287,13 @@ NriStruct(DeviceDesc) {
         // https://learn.microsoft.com/en-us/windows/win32/api/d3d12/ne-d3d12-d3d12_resource_heap_tier
         // 1 - a "Memory" can support resources from all 3 categories: buffers, attachments, all other textures
         uint8_t memory;
+
+        // https://learn.microsoft.com/en-us/windows/win32/api/d3d12/ne-d3d12-d3d12_tiled_resources_tier
+        // 1 - sparse buffers and 2D textures (see "NRISparse.h")
+        // 2 - adds: zero reads and discarded writes for unbound tiles, shader residency feedback and LOD clamp
+        // 3 - adds: sparse 3D textures
+        // 4 - adds: sparse 2D texture arrays with packed mips
+        uint8_t sparseResources;
     } tiers;
 
     // Features
@@ -2301,6 +2314,10 @@ NriStruct(DeviceDesc) {
         // Shared handles
         bool sharedResources;                                     // see "BufferDesc::shared" and "TextureDesc::shared"
         bool sharedFences;                                        // see "FenceDesc::shared"
+
+        // Sparse resources ("QueueBindSparseMemory" on "GRAPHICS" queues requires "tiers.sparseResources != 0")
+        bool sparseBindingOnCompute;                              // "QueueBindSparseMemory" on "COMPUTE" queues
+        bool sparseBindingOnCopy;                                 // "QueueBindSparseMemory" on "COPY" queues
 
         // Texture compression
         bool textureCompressionBC;                                // all "BC" texture formats are supported

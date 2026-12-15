@@ -925,6 +925,29 @@ Result DeviceVK::FillFunctionTable(MeshShaderInterface& table) const {
 #pragma endregion
 
 //============================================================================================================================================================================================
+#pragma region[  Sparse  ]
+
+static void NRI_CALL GetTextureSparseDesc(const Texture& texture, TextureSparseDesc& textureSparseDesc) {
+    ((TextureVK&)texture).GetSparseDesc(textureSparseDesc);
+}
+
+static Result NRI_CALL QueueBindSparseMemory(Queue& queue, const BindSparseMemoryDesc& bindSparseMemoryDesc) {
+    return ((QueueVK&)queue).BindSparseMemory(bindSparseMemoryDesc);
+}
+
+Result DeviceVK::FillFunctionTable(SparseInterface& table) const {
+    if (!m_Desc.tiers.sparseResources)
+        return Result::UNSUPPORTED;
+
+    table.GetTextureSparseDesc = ::GetTextureSparseDesc;
+    table.QueueBindSparseMemory = ::QueueBindSparseMemory;
+
+    return Result::SUCCESS;
+}
+
+#pragma endregion
+
+//============================================================================================================================================================================================
 #pragma region[  RayTracing  ]
 
 static Result NRI_CALL CreateRayTracingPipeline(Device& device, const RayTracingPipelineDesc& pipelineDesc, Pipeline*& pipeline) {

@@ -13,6 +13,10 @@ struct BufferVK final : public DebugNameBase {
         return m_Handle;
     }
 
+    inline uint32_t GetSparseAlignment() const {
+        return m_SparseAlignment;
+    }
+
     inline VkDeviceAddress GetDeviceAddress() const {
         return m_DeviceAddress;
     }
@@ -63,12 +67,14 @@ struct BufferVK final : public DebugNameBase {
 
 private:
     void UpdateDeviceAddress();
+    void InitializeSparse();
     void FillCreateInfo(VkBufferCreateInfo& info) const;
     VkMappedMemoryRange GetNonCoherentMappedMemoryRange(uint64_t offset, uint64_t size) const;
 
     DeviceVK& m_Device;
     VkBuffer m_Handle = VK_NULL_HANDLE;
     VkDeviceAddress m_DeviceAddress = 0;
+    uint32_t m_SparseAlignment = 0; // sparse buffers
     uint8_t* m_MappedMemory = nullptr;
     VkDeviceMemory m_NonCoherentDeviceMemory = VK_NULL_HANDLE;
     uint64_t m_NonCoherentDeviceMemoryOffset = 0;
