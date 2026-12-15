@@ -23,7 +23,7 @@ static const uint32_t NriConstant(TILE_SIZE) = 65536; // bytes of memory in a ti
 //   "vma.enable" requires "vma.alignment" to be a multiple of "TILE_SIZE"; "Memory" must outlive the GPU use of tiles bound to it
 // - a tile newly bound to memory holds undefined data, as a placed resource: initialize it by a copy or a clear of its region
 //   (attachments: "CmdClearAttachments" with rects; a barrier from "Layout::UNDEFINED" discards the whole subresource, i.e. only if all its tiles are new)
-// - a tile not bound to memory: reads return undefined values and writes don't affect other memory ("tiers.tiledResources >= 2": reads return 0, writes are discarded)
+// - a tile not bound to memory: reads and writes are undefined at tier 1; at tier 2 and above, reads return 0 and writes are discarded
 
 NriStruct(TextureTilingDesc) {
     Nri(Dim_t) tileWidth;       // in texels (may be 0 if all mips are packed)
