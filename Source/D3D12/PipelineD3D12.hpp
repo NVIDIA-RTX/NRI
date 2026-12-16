@@ -137,11 +137,11 @@ static void FormatPipelineCacheName(uint64_t hash, wchar_t (&buf)[24]) {
 
 template <typename DescComponent, D3D12_PIPELINE_STATE_SUBOBJECT_TYPE subobjectType>
 struct alignas(void*) PipelineDescComponent {
-    PipelineDescComponent() = default;
-
     inline void operator=(const DescComponent& d) {
         desc = d;
     }
+
+    PipelineDescComponent() = default;
 
     D3D12_PIPELINE_STATE_SUBOBJECT_TYPE type = subobjectType;
     DescComponent desc = {};
@@ -328,145 +328,14 @@ static inline uint32_t FillSampleDesc(DXGI_SAMPLE_DESC& sampleDesc, const Graphi
     return graphicsPipelineDesc.multisample->sampleMask != ALL ? graphicsPipelineDesc.multisample->sampleMask : uint32_t(-1);
 }
 
-Result PipelineD3D12::CreateFromStream(const GraphicsPipelineDesc& graphicsPipelineDesc) {
-    struct PipelineStateStream {
-        PipelineRootSignature rootSignature;
-        PipelinePrimitiveTopology primitiveTopology;
-        PipelineInputLayout inputLayout;
-        PipelineIndexBufferStripCutValue indexBufferStripCutValue;
-        PipelineVertexShader vertexShader;
-        PipelineHullShader hullShader;
-        PipelineDomainShader domainShader;
-        PipelineGeometryShader geometryShader;
-        PipelineAmplificationShader amplificationShader;
-        PipelineMeshShader meshShader;
-        PipelinePixelShader pixelShader;
-        PipelineSampleDesc sampleDesc;
-        PipelineSampleMask sampleMask;
-        PipelineRasterizer rasterizer;
-        PipelineBlend blend;
-        PipelineRenderTargetFormats renderTargetFormats;
-        PipelineDepthStencil depthStencil;
-        PipelineDepthStencilFormat depthStencilFormat;
-        PipelineNodeMask nodeMask;
-        PipelineFlags flags;
-        PipelineViewInstancing viewInstancing;
-    };
+void PipelineD3D12::Bind(ID3D12GraphicsCommandList* graphicsCommandList) const {
+    if (m_StateObject)
+        ((ID3D12GraphicsCommandList4*)graphicsCommandList)->SetPipelineState1(m_StateObject);
+    else
+        graphicsCommandList->SetPipelineState(m_PipelineState);
 
-    PipelineStateStream stateStream = {};
-    stateStream.rootSignature = *m_PipelineLayout;
-    stateStream.nodeMask = NODE_MASK;
-
-    // Shaders
-    for (uint32_t i = 0; i < graphicsPipelineDesc.shaderNum; i++) {
-        const ShaderDesc& shader = graphicsPipelineDesc.shaders[i];
-        if (shader.stage == StageBits::VERTEX_SHADER)
-            FillShaderBytecode(stateStream.vertexShader.desc, shader);
-        else if (shader.stage == StageBits::TESS_CONTROL_SHADER)
-            FillShaderBytecode(stateStream.hullShader.desc, shader);
-        else if (shader.stage == StageBits::TESS_EVALUATION_SHADER)
-            FillShaderBytecode(stateStream.domainShader.desc, shader);
-        else if (shader.stage == StageBits::GEOMETRY_SHADER)
-            FillShaderBytecode(stateStream.geometryShader.desc, shader);
-        else if (shader.stage == StageBits::TASK_SHADER)
-            FillShaderBytecode(stateStream.amplificationShader.desc, shader);
-        else if (shader.stage == StageBits::MESH_SHADER)
-            FillShaderBytecode(stateStream.meshShader.desc, shader);
-        else if (shader.stage == StageBits::FRAGMENT_SHADER)
-            FillShaderBytecode(stateStream.pixelShader.desc, shader);
-        else
-            return Result::INVALID_ARGUMENT;
-    }
-
-    // Vertex input
-    uint32_t attributeNum = graphicsPipelineDesc.vertexInput ? graphicsPipelineDesc.vertexInput->attributeNum : 0;
-    Scratch<D3D12_INPUT_ELEMENT_DESC> scratch1 = NRI_ALLOCATE_SCRATCH(m_Device, D3D12_INPUT_ELEMENT_DESC, attributeNum);
-    if (graphicsPipelineDesc.vertexInput) {
-        stateStream.inputLayout.desc.pInputElementDescs = scratch1;
-        FillInputLayout(stateStream.inputLayout.desc, graphicsPipelineDesc);
-    }
-
-    // Input assembly
-    m_PrimitiveTopology = ::GetPrimitiveTopology(graphicsPipelineDesc.inputAssembly.topology, graphicsPipelineDesc.inputAssembly.tessControlPointNum);
-    stateStream.primitiveTopology = GetPrimitiveTopologyType(graphicsPipelineDesc.inputAssembly.topology);
-    stateStream.indexBufferStripCutValue = (D3D12_INDEX_BUFFER_STRIP_CUT_VALUE)graphicsPipelineDesc.inputAssembly.primitiveRestart;
-
-    // Multisample
-    stateStream.sampleMask.desc = FillSampleDesc(stateStream.sampleDesc.desc, graphicsPipelineDesc);
-
-    // Rasterizer
-    FillRasterizerState(stateStream.rasterizer.desc, graphicsPipelineDesc);
-#if NRI_ENABLE_AGILITY_SDK_SUPPORT
-    if (IsDepthBiasEnabled(graphicsPipelineDesc.rasterization.depthBias))
-        stateStream.flags = D3D12_PIPELINE_STATE_FLAG_DYNAMIC_DEPTH_BIAS;
-#endif
-
-    // Depth stencil
-    FillDepthStencilState(stateStream.depthStencil.desc, graphicsPipelineDesc.outputMerger);
-    stateStream.depthStencilFormat = GetDxgiFormat(graphicsPipelineDesc.outputMerger.depthStencilFormat).typed;
-
-    // Output merger
-    FillBlendState(stateStream.blend.desc, graphicsPipelineDesc);
-
-    stateStream.renderTargetFormats.desc.NumRenderTargets = graphicsPipelineDesc.outputMerger.colorNum;
-    for (uint32_t i = 0; i < graphicsPipelineDesc.outputMerger.colorNum; i++)
-        stateStream.renderTargetFormats.desc.RTFormats[i] = GetDxgiFormat(graphicsPipelineDesc.outputMerger.colors[i].format).typed;
-
-    // View instancing
-    uint32_t viewNum = 0;
-    uint32_t viewMask = graphicsPipelineDesc.outputMerger.viewMask;
-    while (viewMask) {
-        viewNum++;
-        viewMask >>= 1;
-    }
-
-    Scratch<D3D12_VIEW_INSTANCE_LOCATION> scratch2 = NRI_ALLOCATE_SCRATCH(m_Device, D3D12_VIEW_INSTANCE_LOCATION, viewNum);
-    D3D12_VIEW_INSTANCE_LOCATION* pViewInstanceLocations = scratch2;
-    if (viewNum) {
-        for (uint32_t i = 0; i < viewNum; i++) {
-            pViewInstanceLocations[i].ViewportArrayIndex = graphicsPipelineDesc.outputMerger.multiview == Multiview::VIEWPORT_BASED ? i : 0;
-            pViewInstanceLocations[i].RenderTargetArrayIndex = graphicsPipelineDesc.outputMerger.multiview == Multiview::LAYER_BASED ? i : 0;
-        }
-
-        stateStream.viewInstancing.desc.ViewInstanceCount = viewNum;
-        stateStream.viewInstancing.desc.pViewInstanceLocations = pViewInstanceLocations;
-        stateStream.viewInstancing.desc.Flags = graphicsPipelineDesc.outputMerger.multiview == Multiview::FLEXIBLE ? D3D12_VIEW_INSTANCING_FLAG_ENABLE_VIEW_INSTANCE_MASKING : D3D12_VIEW_INSTANCING_FLAG_NONE;
-    }
-
-    D3D12_PIPELINE_STATE_STREAM_DESC pipelineStateStreamDesc = {};
-    pipelineStateStreamDesc.pPipelineStateSubobjectStream = &stateStream;
-    pipelineStateStreamDesc.SizeInBytes = sizeof(stateStream);
-
-    PipelineCacheD3D12* cache = (PipelineCacheD3D12*)graphicsPipelineDesc.cache;
-    ID3D12PipelineLibrary1* lib = cache ? cache->GetLibrary() : nullptr;
-    wchar_t cacheName[24] = {};
-
-    HRESULT hr = E_INVALIDARG;
-    if (lib) {
-        uint64_t nameHash = HashGraphicsPipelineDesc(graphicsPipelineDesc);
-        FormatPipelineCacheName(nameHash, cacheName);
-        ExclusiveScope loadLock(cache->GetLoadLock(nameHash));
-        hr = lib->LoadPipeline(cacheName, &pipelineStateStreamDesc, IID_PPV_ARGS(&m_PipelineState));
-        if (SUCCEEDED(hr))
-            return Result::SUCCESS;
-    }
-
-    if (graphicsPipelineDesc.flags & GraphicsPipelineBits::FAIL_ON_CACHE_MISS) {
-        if (hr == E_INVALIDARG) // not in cache
-            return Result::FAILURE;
-
-        NRI_RETURN_ON_BAD_HRESULT(&m_Device, hr, "ID3D12PipelineLibrary::LoadPipeline");
-    }
-
-    hr = m_Device->CreatePipelineState(&pipelineStateStreamDesc, IID_PPV_ARGS(&m_PipelineState));
-    NRI_RETURN_ON_BAD_HRESULT(&m_Device, hr, "ID3D12Device2::CreatePipelineState");
-
-    if (lib) {
-        ExclusiveScope lock(cache->GetStoreLock());
-        lib->StorePipeline(cacheName, m_PipelineState); // ignore failures (e.g., name already present), fallback PSO is still valid
-    }
-
-    return Result::SUCCESS;
+    if (m_PrimitiveTopology != D3D_PRIMITIVE_TOPOLOGY_UNDEFINED)
+        graphicsCommandList->IASetPrimitiveTopology(m_PrimitiveTopology);
 }
 
 Result PipelineD3D12::Create(const GraphicsPipelineDesc& graphicsPipelineDesc) {
@@ -674,16 +543,6 @@ Result PipelineD3D12::Create(const RayTracingPipelineDesc& rayTracingPipelineDes
     return Result::SUCCESS;
 }
 
-void PipelineD3D12::Bind(ID3D12GraphicsCommandList* graphicsCommandList) const {
-    if (m_StateObject)
-        ((ID3D12GraphicsCommandList4*)graphicsCommandList)->SetPipelineState1(m_StateObject);
-    else
-        graphicsCommandList->SetPipelineState(m_PipelineState);
-
-    if (m_PrimitiveTopology != D3D_PRIMITIVE_TOPOLOGY_UNDEFINED)
-        graphicsCommandList->IASetPrimitiveTopology(m_PrimitiveTopology);
-}
-
 NRI_INLINE Result PipelineD3D12::WriteShaderGroupIdentifiers(uint32_t baseShaderGroupIndex, uint32_t shaderGroupNum, uint32_t dstStride, void* dst) const {
     uint8_t* ptr = (uint8_t*)dst;
     size_t identifierSize = (size_t)m_Device.GetDesc().shaderStage.rayTracing.shaderGroupIdentifierSize;
@@ -694,6 +553,147 @@ NRI_INLINE Result PipelineD3D12::WriteShaderGroupIdentifiers(uint32_t baseShader
 
         ptr += dstStride;
         shaderGroupIndex++;
+    }
+
+    return Result::SUCCESS;
+}
+
+Result PipelineD3D12::CreateFromStream(const GraphicsPipelineDesc& graphicsPipelineDesc) {
+    struct PipelineStateStream {
+        PipelineRootSignature rootSignature;
+        PipelinePrimitiveTopology primitiveTopology;
+        PipelineInputLayout inputLayout;
+        PipelineIndexBufferStripCutValue indexBufferStripCutValue;
+        PipelineVertexShader vertexShader;
+        PipelineHullShader hullShader;
+        PipelineDomainShader domainShader;
+        PipelineGeometryShader geometryShader;
+        PipelineAmplificationShader amplificationShader;
+        PipelineMeshShader meshShader;
+        PipelinePixelShader pixelShader;
+        PipelineSampleDesc sampleDesc;
+        PipelineSampleMask sampleMask;
+        PipelineRasterizer rasterizer;
+        PipelineBlend blend;
+        PipelineRenderTargetFormats renderTargetFormats;
+        PipelineDepthStencil depthStencil;
+        PipelineDepthStencilFormat depthStencilFormat;
+        PipelineNodeMask nodeMask;
+        PipelineFlags flags;
+        PipelineViewInstancing viewInstancing;
+    };
+
+    PipelineStateStream stateStream = {};
+    stateStream.rootSignature = *m_PipelineLayout;
+    stateStream.nodeMask = NODE_MASK;
+
+    // Shaders
+    for (uint32_t i = 0; i < graphicsPipelineDesc.shaderNum; i++) {
+        const ShaderDesc& shader = graphicsPipelineDesc.shaders[i];
+        if (shader.stage == StageBits::VERTEX_SHADER)
+            FillShaderBytecode(stateStream.vertexShader.desc, shader);
+        else if (shader.stage == StageBits::TESS_CONTROL_SHADER)
+            FillShaderBytecode(stateStream.hullShader.desc, shader);
+        else if (shader.stage == StageBits::TESS_EVALUATION_SHADER)
+            FillShaderBytecode(stateStream.domainShader.desc, shader);
+        else if (shader.stage == StageBits::GEOMETRY_SHADER)
+            FillShaderBytecode(stateStream.geometryShader.desc, shader);
+        else if (shader.stage == StageBits::TASK_SHADER)
+            FillShaderBytecode(stateStream.amplificationShader.desc, shader);
+        else if (shader.stage == StageBits::MESH_SHADER)
+            FillShaderBytecode(stateStream.meshShader.desc, shader);
+        else if (shader.stage == StageBits::FRAGMENT_SHADER)
+            FillShaderBytecode(stateStream.pixelShader.desc, shader);
+        else
+            return Result::INVALID_ARGUMENT;
+    }
+
+    // Vertex input
+    uint32_t attributeNum = graphicsPipelineDesc.vertexInput ? graphicsPipelineDesc.vertexInput->attributeNum : 0;
+    Scratch<D3D12_INPUT_ELEMENT_DESC> scratch1 = NRI_ALLOCATE_SCRATCH(m_Device, D3D12_INPUT_ELEMENT_DESC, attributeNum);
+    if (graphicsPipelineDesc.vertexInput) {
+        stateStream.inputLayout.desc.pInputElementDescs = scratch1;
+        FillInputLayout(stateStream.inputLayout.desc, graphicsPipelineDesc);
+    }
+
+    // Input assembly
+    m_PrimitiveTopology = ::GetPrimitiveTopology(graphicsPipelineDesc.inputAssembly.topology, graphicsPipelineDesc.inputAssembly.tessControlPointNum);
+    stateStream.primitiveTopology = GetPrimitiveTopologyType(graphicsPipelineDesc.inputAssembly.topology);
+    stateStream.indexBufferStripCutValue = (D3D12_INDEX_BUFFER_STRIP_CUT_VALUE)graphicsPipelineDesc.inputAssembly.primitiveRestart;
+
+    // Multisample
+    stateStream.sampleMask.desc = FillSampleDesc(stateStream.sampleDesc.desc, graphicsPipelineDesc);
+
+    // Rasterizer
+    FillRasterizerState(stateStream.rasterizer.desc, graphicsPipelineDesc);
+#if NRI_ENABLE_AGILITY_SDK_SUPPORT
+    if (IsDepthBiasEnabled(graphicsPipelineDesc.rasterization.depthBias))
+        stateStream.flags = D3D12_PIPELINE_STATE_FLAG_DYNAMIC_DEPTH_BIAS;
+#endif
+
+    // Depth stencil
+    FillDepthStencilState(stateStream.depthStencil.desc, graphicsPipelineDesc.outputMerger);
+    stateStream.depthStencilFormat = GetDxgiFormat(graphicsPipelineDesc.outputMerger.depthStencilFormat).typed;
+
+    // Output merger
+    FillBlendState(stateStream.blend.desc, graphicsPipelineDesc);
+
+    stateStream.renderTargetFormats.desc.NumRenderTargets = graphicsPipelineDesc.outputMerger.colorNum;
+    for (uint32_t i = 0; i < graphicsPipelineDesc.outputMerger.colorNum; i++)
+        stateStream.renderTargetFormats.desc.RTFormats[i] = GetDxgiFormat(graphicsPipelineDesc.outputMerger.colors[i].format).typed;
+
+    // View instancing
+    uint32_t viewNum = 0;
+    uint32_t viewMask = graphicsPipelineDesc.outputMerger.viewMask;
+    while (viewMask) {
+        viewNum++;
+        viewMask >>= 1;
+    }
+
+    Scratch<D3D12_VIEW_INSTANCE_LOCATION> scratch2 = NRI_ALLOCATE_SCRATCH(m_Device, D3D12_VIEW_INSTANCE_LOCATION, viewNum);
+    D3D12_VIEW_INSTANCE_LOCATION* pViewInstanceLocations = scratch2;
+    if (viewNum) {
+        for (uint32_t i = 0; i < viewNum; i++) {
+            pViewInstanceLocations[i].ViewportArrayIndex = graphicsPipelineDesc.outputMerger.multiview == Multiview::VIEWPORT_BASED ? i : 0;
+            pViewInstanceLocations[i].RenderTargetArrayIndex = graphicsPipelineDesc.outputMerger.multiview == Multiview::LAYER_BASED ? i : 0;
+        }
+
+        stateStream.viewInstancing.desc.ViewInstanceCount = viewNum;
+        stateStream.viewInstancing.desc.pViewInstanceLocations = pViewInstanceLocations;
+        stateStream.viewInstancing.desc.Flags = graphicsPipelineDesc.outputMerger.multiview == Multiview::FLEXIBLE ? D3D12_VIEW_INSTANCING_FLAG_ENABLE_VIEW_INSTANCE_MASKING : D3D12_VIEW_INSTANCING_FLAG_NONE;
+    }
+
+    D3D12_PIPELINE_STATE_STREAM_DESC pipelineStateStreamDesc = {};
+    pipelineStateStreamDesc.pPipelineStateSubobjectStream = &stateStream;
+    pipelineStateStreamDesc.SizeInBytes = sizeof(stateStream);
+
+    PipelineCacheD3D12* cache = (PipelineCacheD3D12*)graphicsPipelineDesc.cache;
+    ID3D12PipelineLibrary1* lib = cache ? cache->GetLibrary() : nullptr;
+    wchar_t cacheName[24] = {};
+
+    HRESULT hr = E_INVALIDARG;
+    if (lib) {
+        uint64_t nameHash = HashGraphicsPipelineDesc(graphicsPipelineDesc);
+        FormatPipelineCacheName(nameHash, cacheName);
+        ExclusiveScope loadLock(cache->GetLoadLock(nameHash));
+        hr = lib->LoadPipeline(cacheName, &pipelineStateStreamDesc, IID_PPV_ARGS(&m_PipelineState));
+        if (SUCCEEDED(hr))
+            return Result::SUCCESS;
+    }
+
+    if (graphicsPipelineDesc.flags & GraphicsPipelineBits::FAIL_ON_CACHE_MISS) {
+        if (hr == E_INVALIDARG) // not in cache
+            return Result::FAILURE;
+
+        NRI_RETURN_ON_BAD_HRESULT(&m_Device, hr, "ID3D12PipelineLibrary::LoadPipeline");
+    }
+
+    hr = m_Device->CreatePipelineState(&pipelineStateStreamDesc, IID_PPV_ARGS(&m_PipelineState));
+    NRI_RETURN_ON_BAD_HRESULT(&m_Device, hr, "ID3D12Device2::CreatePipelineState");
+
+    if (lib) {
+        ExclusiveScope lock(cache->GetStoreLock());
+        lib->StorePipeline(cacheName, m_PipelineState); // ignore failures (e.g., name already present), fallback PSO is still valid
     }
 
     return Result::SUCCESS;

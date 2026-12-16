@@ -15,16 +15,6 @@ struct AttachmentResolveMetal {
 };
 
 struct CommandBufferMetal final : public DebugNameBase {
-    inline CommandBufferMetal(DeviceMetal& device)
-        : m_Device(device)
-        , m_Annotations(device.GetStdAllocator()) {
-    }
-
-    ~CommandBufferMetal();
-    Result Create(const CommandAllocator& allocator);
-    Result Begin(const DescriptorPool* descriptorPool);
-    Result End();
-
     inline DeviceMetal& GetDevice() const {
         return m_Device;
     }
@@ -37,8 +27,23 @@ struct CommandBufferMetal final : public DebugNameBase {
         m_Allocator->ReleaseOnReset(object);
     }
 
+    inline CommandBufferMetal(DeviceMetal& device)
+        : m_Device(device)
+        , m_Annotations(device.GetStdAllocator()) {
+    }
+
+    ~CommandBufferMetal();
+
     void BeginNativeEncoding();
     void RecordFailure(Result result);
+    Result Create(const CommandAllocator& allocator);
+
+    // DebugNameBase
+
+    void SetDebugName(const char* name) NRI_DEBUG_NAME_OVERRIDE;
+
+    // NRI
+
     void CmdSetDescriptorPool(const DescriptorPool& descriptorPool);
     void CmdSetPipelineLayout(BindPoint bindPoint, const PipelineLayout& pipelineLayout);
     void CmdSetDescriptorSet(const SetDescriptorSetDesc& desc);
@@ -87,16 +92,17 @@ struct CommandBufferMetal final : public DebugNameBase {
     void CmdBeginAnnotation(const char* name, uint32_t);
     void CmdEndAnnotation();
     void CmdAnnotation(const char* name, uint32_t);
-    void SetDebugName(const char* name) NRI_DEBUG_NAME_OVERRIDE;
+    Result Begin(const DescriptorPool* descriptorPool);
+    Result End();
 
 private:
     struct State {
+        inline State(StdAllocator<uint8_t>& a) : root(a) {
+        }
+
         const PipelineLayoutMetal* layout = nullptr;
         Vector<uint8_t> root;
         MTL::GPUAddress rootAddress = 0; // uploaded "root", "0" if changed since the last upload
-
-        State(StdAllocator<uint8_t>& a) : root(a) {
-        }
     };
 
     enum class AnnotationLocation : uint8_t {
@@ -111,37 +117,42 @@ private:
         AnnotationLocation location;
     };
 
-    MTL4::ComputeCommandEncoder* BeginCompute();
     void EndCompute();
-    MTL4::RenderCommandEncoder* BeginRenderEncoder(MTL4::RenderPassDescriptor* pass);
-    MTL4::RenderCommandEncoder* GetRenderEncoder(); // lazily (re)opens the render encoder of the current pass
     void EndRenderEncoder(bool isSuspended);
     bool SuspendRendering();
     void FlushBarriers(MTL4::CommandEncoder* encoder, MTL::Stages stages);
     void SetArgumentAddress(uint32_t slot, MTL::GPUAddress address);
     void SetComputeState(MTL4::ArgumentTable* arguments, MTL::ComputePipelineState* pipeline);
     bool DispatchInternal(InternalKernelMetal kernel, const void* constants, uint32_t constantsSize, uint32_t threadNum);
-    MTL::GPUAddress PrepareIndirectArguments(const Buffer& buffer, uint64_t offset, uint32_t drawNum, uint32_t& stride, uint32_t argumentSize, const Buffer* countBuffer, uint64_t countOffset);
     void BindArguments(BindPoint bindPoint);
-    State& GetState(BindPoint bindPoint);
     void ApplyRasterState();
     void SetDrawArguments(const void* data, uint64_t size, bool indexed);
     bool PrepareIndirectDrawRoots(MTL::GPUAddress arguments, uint32_t drawNum, uint32_t stride, MTL::GPUAddress& roots); // "roots = 0" if not needed
     void DrawIndirect(MTL::GPUAddress arguments, MTL::GPUAddress roots, uint32_t drawNum, uint32_t stride, bool indexed);
+
 #if NRI_ENABLE_METAL_SHADER_CONVERTER
-    IRRuntimeDrawInfo PrepareEmulationDraw(bool indexed, MTL::Size& objectThreads, MTL::Size& meshThreads);
     void DrawEmulated(const void* arguments, uint64_t size, bool indexed, uint32_t vertexNum, uint32_t instanceNum);
     void DrawEmulatedIndirect(MTL::GPUAddress arguments, MTL::GPUAddress roots, uint32_t drawNum, uint32_t stride, bool indexed);
+    IRRuntimeDrawInfo PrepareEmulationDraw(bool indexed, MTL::Size& objectThreads, MTL::Size& meshThreads);
 #endif
-    MTL::ComputePipelineState* GetInternalKernel(InternalKernelMetal kernel); // records a failure if unavailable
+
     void DispatchRaysNative(const DispatchRaysDesc& desc);
+    void ResolveColor(MTL::Texture* dst, const TextureRegionDesc& dstRegion, MTL::Texture* src, const TextureRegionDesc& srcRegion, ResolveOp op, Format format, bool attachmentResolve = false);
+    State& GetState(BindPoint bindPoint);
+    MTL::GPUAddress PrepareIndirectArguments(const Buffer& buffer, uint64_t offset, uint32_t drawNum, uint32_t& stride, uint32_t argumentSize, const Buffer* countBuffer, uint64_t countOffset);
     MTL::GPUAddress SetRayDispatchArgumentsNative(const RayDispatchArgumentsMetal& args);
+
 #if NRI_ENABLE_METAL_SHADER_CONVERTER
     MTL::GPUAddress SetRayDispatchArguments(const IRDispatchRaysDescriptor& desc);
 #endif
-    MTL::GPUAddress Upload(const void* data, uint64_t size); // records "OUT_OF_MEMORY" on failure
-    void ResolveColor(MTL::Texture* dst, const TextureRegionDesc& dstRegion, MTL::Texture* src, const TextureRegionDesc& srcRegion, ResolveOp op, Format format, bool attachmentResolve = false);
 
+    MTL::GPUAddress Upload(const void* data, uint64_t size); // records "OUT_OF_MEMORY" on failure
+    MTL::ComputePipelineState* GetInternalKernel(InternalKernelMetal kernel); // records a failure if unavailable
+    MTL4::RenderCommandEncoder* BeginRenderEncoder(MTL4::RenderPassDescriptor* pass);
+    MTL4::RenderCommandEncoder* GetRenderEncoder(); // lazily (re)opens the render encoder of the current pass
+    MTL4::ComputeCommandEncoder* BeginCompute();
+
+private:
     DeviceMetal& m_Device;
     CommandAllocatorMetal* m_Allocator = nullptr;
     MTL4::CommandBuffer* m_CommandBuffer = nullptr;
@@ -187,9 +198,11 @@ private:
     MTL::GPUAddress m_DrawRootAddress = 0;
     uint64_t m_IndexLength = 0;
     MTL::IndexType m_IndexType = MTL::IndexTypeUInt16;
+
 #if NRI_ENABLE_METAL_SHADER_CONVERTER
     IRRuntimeVertexBuffers m_EmulationVertexBuffers = {};
 #endif
+
     AttachmentResolveMetal m_AttachmentResolves[8] = {};
     uint8_t m_AttachmentResolveNum = 0;
     MTL::PixelFormat m_RenderColors[8] = {};

@@ -5,13 +5,6 @@
 namespace nri {
 
 struct QueryPoolMetal final : public DebugNameBase {
-    inline QueryPoolMetal(DeviceMetal& device) : m_Device(device) {
-    }
-
-    ~QueryPoolMetal();
-
-    Result Create(const QueryPoolDesc& desc);
-
     inline DeviceMetal& GetDevice() const {
         return m_Device;
     }
@@ -32,8 +25,20 @@ struct QueryPoolMetal final : public DebugNameBase {
         return m_VisibilityBuffer;
     }
 
-    void Reset(uint32_t offset, uint32_t num);
+    inline QueryPoolMetal(DeviceMetal& device) : m_Device(device) {
+    }
+
+    ~QueryPoolMetal();
+
+    Result Create(const QueryPoolDesc& desc);
+
+    // DebugNameBase
+
     void SetDebugName(const char* name) NRI_DEBUG_NAME_OVERRIDE;
+
+    // NRI
+
+    void Reset(uint32_t offset, uint32_t num);
 
 private:
     DeviceMetal& m_Device;

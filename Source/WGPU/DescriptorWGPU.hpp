@@ -18,6 +18,61 @@ DescriptorBindingWGPU::DescriptorBindingWGPU(const DescriptorBindingWGPU& other)
     *this = other;
 }
 
+DescriptorBindingWGPU::~DescriptorBindingWGPU() {
+    ReleaseTextureView();
+
+    if (m_Sampler)
+        wgpuSamplerRelease(m_Sampler);
+}
+
+Format DescriptorBindingWGPU::GetFormat() const {
+    if (m_TextureViewDesc.format != Format::UNKNOWN)
+        return m_TextureViewDesc.format;
+
+    return m_Texture ? m_Texture->GetDesc().format : Format::UNKNOWN;
+}
+
+WGPUTextureView DescriptorBindingWGPU::GetTextureView() {
+    if (!m_Texture)
+        return nullptr;
+
+    if (m_TextureView && m_TextureVersion == m_Texture->GetVersion())
+        return m_TextureView;
+
+    ReleaseTextureView();
+
+    const TextureDesc& textureDesc = m_Texture->GetDesc();
+    Format format = m_TextureViewDesc.format == Format::UNKNOWN ? textureDesc.format : m_TextureViewDesc.format;
+
+    WGPUTextureViewDescriptor desc = WGPU_TEXTURE_VIEW_DESCRIPTOR_INIT;
+    desc.aspect = GetTextureAspect(m_TextureViewDesc.planes);
+    desc.format = GetTextureViewFormat(format, desc.aspect);
+    desc.dimension = GetTextureViewDimension(m_TextureViewDesc.type, textureDesc);
+    desc.baseMipLevel = m_TextureViewDesc.mipOffset;
+    desc.mipLevelCount = m_TextureViewDesc.mipNum == REMAINING ? WGPU_MIP_LEVEL_COUNT_UNDEFINED : m_TextureViewDesc.mipNum;
+    desc.baseArrayLayer = m_TextureViewDesc.layerOffset;
+    desc.arrayLayerCount = m_TextureViewDesc.layerNum == REMAINING ? WGPU_ARRAY_LAYER_COUNT_UNDEFINED : m_TextureViewDesc.layerNum;
+
+    WGPUTextureComponentSwizzleDescriptor swizzleDesc = WGPU_TEXTURE_COMPONENT_SWIZZLE_DESCRIPTOR_INIT;
+    if (m_DescriptorType != DescriptorType::STORAGE_TEXTURE) {
+        swizzleDesc.swizzle.r = GetComponentSwizzle(m_TextureViewDesc.components.r);
+        swizzleDesc.swizzle.g = GetComponentSwizzle(m_TextureViewDesc.components.g);
+        swizzleDesc.swizzle.b = GetComponentSwizzle(m_TextureViewDesc.components.b);
+        swizzleDesc.swizzle.a = GetComponentSwizzle(m_TextureViewDesc.components.a);
+        if (swizzleDesc.swizzle.r || swizzleDesc.swizzle.g || swizzleDesc.swizzle.b || swizzleDesc.swizzle.a)
+            desc.nextInChain = &swizzleDesc.chain;
+    }
+
+    m_TextureView = wgpuTextureCreateView(*m_Texture, &desc);
+    m_TextureVersion = m_Texture->GetVersion();
+
+    return m_TextureView;
+}
+
+const TextureDesc* DescriptorBindingWGPU::GetTextureDesc() const {
+    return m_Texture ? &m_Texture->GetDesc() : nullptr;
+}
+
 DescriptorBindingWGPU& DescriptorBindingWGPU::operator=(const DescriptorBindingWGPU& other) {
     if (this == &other)
         return *this;
@@ -45,13 +100,6 @@ DescriptorBindingWGPU& DescriptorBindingWGPU::operator=(const DescriptorBindingW
     m_DescriptorType = other.m_DescriptorType;
 
     return *this;
-}
-
-DescriptorBindingWGPU::~DescriptorBindingWGPU() {
-    ReleaseTextureView();
-
-    if (m_Sampler)
-        wgpuSamplerRelease(m_Sampler);
 }
 
 void DescriptorBindingWGPU::ReleaseTextureView() {
@@ -129,52 +177,4 @@ Result DescriptorWGPU::Create(const TextureViewDesc& textureViewDesc) {
     }
 
     return Result::SUCCESS;
-}
-
-WGPUTextureView DescriptorBindingWGPU::GetTextureView() {
-    if (!m_Texture)
-        return nullptr;
-
-    if (m_TextureView && m_TextureVersion == m_Texture->GetVersion())
-        return m_TextureView;
-
-    ReleaseTextureView();
-
-    const TextureDesc& textureDesc = m_Texture->GetDesc();
-    Format format = m_TextureViewDesc.format == Format::UNKNOWN ? textureDesc.format : m_TextureViewDesc.format;
-
-    WGPUTextureViewDescriptor desc = WGPU_TEXTURE_VIEW_DESCRIPTOR_INIT;
-    desc.aspect = GetTextureAspect(m_TextureViewDesc.planes);
-    desc.format = GetTextureViewFormat(format, desc.aspect);
-    desc.dimension = GetTextureViewDimension(m_TextureViewDesc.type, textureDesc);
-    desc.baseMipLevel = m_TextureViewDesc.mipOffset;
-    desc.mipLevelCount = m_TextureViewDesc.mipNum == REMAINING ? WGPU_MIP_LEVEL_COUNT_UNDEFINED : m_TextureViewDesc.mipNum;
-    desc.baseArrayLayer = m_TextureViewDesc.layerOffset;
-    desc.arrayLayerCount = m_TextureViewDesc.layerNum == REMAINING ? WGPU_ARRAY_LAYER_COUNT_UNDEFINED : m_TextureViewDesc.layerNum;
-
-    WGPUTextureComponentSwizzleDescriptor swizzleDesc = WGPU_TEXTURE_COMPONENT_SWIZZLE_DESCRIPTOR_INIT;
-    if (m_DescriptorType != DescriptorType::STORAGE_TEXTURE) {
-        swizzleDesc.swizzle.r = GetComponentSwizzle(m_TextureViewDesc.components.r);
-        swizzleDesc.swizzle.g = GetComponentSwizzle(m_TextureViewDesc.components.g);
-        swizzleDesc.swizzle.b = GetComponentSwizzle(m_TextureViewDesc.components.b);
-        swizzleDesc.swizzle.a = GetComponentSwizzle(m_TextureViewDesc.components.a);
-        if (swizzleDesc.swizzle.r || swizzleDesc.swizzle.g || swizzleDesc.swizzle.b || swizzleDesc.swizzle.a)
-            desc.nextInChain = &swizzleDesc.chain;
-    }
-
-    m_TextureView = wgpuTextureCreateView(*m_Texture, &desc);
-    m_TextureVersion = m_Texture->GetVersion();
-
-    return m_TextureView;
-}
-
-Format DescriptorBindingWGPU::GetFormat() const {
-    if (m_TextureViewDesc.format != Format::UNKNOWN)
-        return m_TextureViewDesc.format;
-
-    return m_Texture ? m_Texture->GetDesc().format : Format::UNKNOWN;
-}
-
-const TextureDesc* DescriptorBindingWGPU::GetTextureDesc() const {
-    return m_Texture ? &m_Texture->GetDesc() : nullptr;
 }

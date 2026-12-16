@@ -7,11 +7,6 @@ namespace nri {
 struct BufferVK;
 
 struct VideoSessionVK final : public DebugNameBase {
-    inline VideoSessionVK(DeviceVK& device)
-        : m_Device(device)
-        , m_Memory(device.GetStdAllocator()) {
-    }
-
     inline DeviceVK& GetDevice() const {
         return m_Device;
     }
@@ -137,29 +132,30 @@ struct VideoSessionVK final : public DebugNameBase {
         return m_EncodeFeedbackQueryPool;
     }
 
-    uint32_t FindEncodeFeedbackQuery(BufferVK* resolvedMetadata, uint64_t resolvedMetadataOffset) const;
-    uint32_t AllocateEncodeFeedbackQuery(BufferVK* resolvedMetadata, uint64_t resolvedMetadataOffset);
-
     inline void SetEncodeFeedbackQueryResolved(uint32_t queryIndex) {
         m_EncodeFeedbackPayloadReadbacks[queryIndex].resolvedByCommand = true;
     }
 
+    inline VideoSessionVK(DeviceVK& device)
+        : m_Memory(device.GetStdAllocator())
+        , m_Device(device) {
+    }
+
     ~VideoSessionVK();
 
-    //================================================================================================================
-    // DebugNameBase
-    //================================================================================================================
+    uint32_t FindEncodeFeedbackQuery(BufferVK* resolvedMetadata, uint64_t resolvedMetadataOffset) const;
+    uint32_t AllocateEncodeFeedbackQuery(BufferVK* resolvedMetadata, uint64_t resolvedMetadataOffset);
 
-    void SetDebugName(const char* name) NRI_DEBUG_NAME_OVERRIDE {
+    // DebugNameBase
+
+    inline void SetDebugName(const char* name) NRI_DEBUG_NAME_OVERRIDE {
         m_Device.SetDebugNameToTrivialObject(VK_OBJECT_TYPE_VIDEO_SESSION_KHR, (uint64_t)m_Handle, name);
     }
 
-    //================================================================================================================
     // NRI
-    //================================================================================================================
 
-    Result Create(const VideoSessionDesc& videoSessionDesc);
     void Reset();
+    Result Create(const VideoSessionDesc& videoSessionDesc);
     Result GetEncodeFeedback(BufferVK& resolvedMetadataReadback, uint64_t resolvedMetadataOffset, VideoEncodeFeedback& feedback);
     Result GetEncodeAV1DecodeInfo(BufferVK& resolvedMetadataReadback, uint64_t resolvedMetadataOffset, const VideoAV1EncodeDecodeInfoDesc& desc, VideoAV1EncodeDecodeInfo& info);
 
@@ -175,13 +171,17 @@ private:
         m_EncodeFeedbackPayloadReadbacks[queryIndex] = {};
     }
 
+private:
+    std::array<EncodeFeedbackPayloadReadback, VIDEO_ENCODE_FEEDBACK_QUERY_NUM> m_EncodeFeedbackPayloadReadbacks = {};
+    VideoEncodeRateControlDesc m_RateControl = {}; // recorded rate control state, valid if "m_ResetRecorded" is true
+    Vector<VkDeviceMemory> m_Memory;
     DeviceVK& m_Device;
     VkVideoSessionKHR m_Handle = VK_NULL_HANDLE;
     VkQueryPool m_EncodeFeedbackQueryPool = VK_NULL_HANDLE;
-    std::array<EncodeFeedbackPayloadReadback, VIDEO_ENCODE_FEEDBACK_QUERY_NUM> m_EncodeFeedbackPayloadReadbacks = {};
-    Vector<VkDeviceMemory> m_Memory;
     VideoSessionDesc m_Desc = {};
-    VideoEncodeRateControlDesc m_RateControl = {}; // recorded rate control state, valid if "m_ResetRecorded" is true
+    VkExtent2D m_AV1MaxTiles = {};
+    VkExtent2D m_AV1MinTileSize = {};
+    VkExtent2D m_AV1MaxTileSize = {};
     uint32_t m_BitstreamOffsetAlignment = 1;
     uint32_t m_BitstreamSizeAlignment = 1;
     uint32_t m_RateControlModes = 0;
@@ -192,20 +192,17 @@ private:
     uint32_t m_AV1UnidirectionalCompoundReferenceNameMask = 0;
     uint32_t m_AV1MaxBidirectionalCompoundReferenceCount = 0;
     uint32_t m_AV1BidirectionalCompoundReferenceNameMask = 0;
-    VkExtent2D m_AV1MaxTiles = {};
-    VkExtent2D m_AV1MinTileSize = {};
-    VkExtent2D m_AV1MaxTileSize = {};
     uint32_t m_AV1MinQIndex = 0;
     uint32_t m_AV1MaxQIndex = 255;
-    bool m_AV1RequiresGopRemainingFrames = false;
-    bool m_ResetRecorded = false;
-    bool m_UseInlineSessionParameters = false;
     int32_t m_EncodeQpMin = 0;
     int32_t m_EncodeQpMax = 51;
     uint32_t m_H264MaxBPictureL0ReferenceCount = 0;
     uint32_t m_H264MaxL1ReferenceCount = 0;
     uint32_t m_H265MaxBPictureL0ReferenceCount = 0;
     uint32_t m_H265MaxL1ReferenceCount = 0;
+    bool m_AV1RequiresGopRemainingFrames = false;
+    bool m_ResetRecorded = false;
+    bool m_UseInlineSessionParameters = false;
 };
 
 } // namespace nri

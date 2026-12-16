@@ -7,7 +7,15 @@
 namespace nri {
 
 struct DescriptorPoolVal final : public ObjectVal {
-    DescriptorPoolVal(DeviceVal& device, DescriptorPool* descriptorPool, uint32_t descriptorSetMaxNum)
+    inline DescriptorPool* GetImpl() const {
+        return (DescriptorPool*)m_Impl;
+    }
+
+    inline bool IsCopySource() const {
+        return m_Desc.flags & DescriptorPoolBits::COPY_SOURCE;
+    }
+
+    inline DescriptorPoolVal(DeviceVal& device, DescriptorPool* descriptorPool, uint32_t descriptorSetMaxNum)
         : ObjectVal(device, descriptorPool)
         , m_DescriptorSets(device.GetStdAllocator())
         , m_SkipValidation(true) // TODO: we have to request "DescriptorPoolDesc" in "DescriptorPoolVKDesc"
@@ -19,7 +27,7 @@ struct DescriptorPoolVal final : public ObjectVal {
             m_DescriptorSets.emplace_back(DescriptorSetVal(device));
     }
 
-    DescriptorPoolVal(DeviceVal& device, DescriptorPool* descriptorPool, const DescriptorPoolDesc& descriptorPoolDesc)
+    inline DescriptorPoolVal(DeviceVal& device, DescriptorPool* descriptorPool, const DescriptorPoolDesc& descriptorPoolDesc)
         : ObjectVal(device, descriptorPool)
         , m_Desc(descriptorPoolDesc)
         , m_DescriptorSets(device.GetStdAllocator()) {
@@ -29,17 +37,7 @@ struct DescriptorPoolVal final : public ObjectVal {
             m_DescriptorSets.emplace_back(DescriptorSetVal(device));
     }
 
-    inline DescriptorPool* GetImpl() const {
-        return (DescriptorPool*)m_Impl;
-    }
-
-    inline bool IsCopySource() const {
-        return m_Desc.flags & DescriptorPoolBits::COPY_SOURCE;
-    }
-
-    //================================================================================================================
     // NRI
-    //================================================================================================================
 
     void Reset();
     Result AllocateDescriptorSets(const PipelineLayout& pipelineLayout, uint32_t setIndex, DescriptorSet** descriptorSets, uint32_t instanceNum, uint32_t variableDescriptorNum);

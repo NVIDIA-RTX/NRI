@@ -5,9 +5,6 @@
 namespace nri {
 
 struct DescriptorSetVK final : public DebugNameBase {
-    inline DescriptorSetVK() {
-    }
-
     inline VkDescriptorSet GetHandle() const {
         return m_Handle;
     }
@@ -26,9 +23,10 @@ struct DescriptorSetVK final : public DebugNameBase {
         m_Desc = desc;
     }
 
-    //================================================================================================================
+    inline DescriptorSetVK() {
+    }
+
     // DebugNameBase
-    //================================================================================================================
 
     void SetDebugName(const char* name) NRI_DEBUG_NAME_OVERRIDE;
 

@@ -1078,10 +1078,6 @@ static_assert(offsetof(VideoEncodeFeedback, writtenSubregionNum) == offsetof(D3D
 
 #endif
 
-void CommandBufferD3D12::SetDebugName(const char* name) {
-    NRI_SET_D3D_DEBUG_OBJECT_NAME(m_CommandList.GetInterface(), name);
-}
-
 Result CommandBufferD3D12::Create(D3D12_COMMAND_LIST_TYPE commandListType, ID3D12CommandAllocator* commandAllocator) {
     if (commandListType == D3D12_COMMAND_LIST_TYPE_VIDEO_DECODE) {
         ComPtr<ID3D12VideoDecodeCommandList> commandList;
@@ -1161,49 +1157,1242 @@ Result CommandBufferD3D12::Create(const CommandBufferD3D12Desc& commandBufferD3D
     return Result::SUCCESS;
 }
 
-NRI_INLINE Result CommandBufferD3D12::Begin(const DescriptorPool* descriptorPool) {
-    if (m_CommandListType == D3D12_COMMAND_LIST_TYPE_VIDEO_DECODE) {
-        HRESULT hr = GetVideoDecodeCommandList()->Reset(m_CommandAllocator);
-        NRI_RETURN_ON_BAD_HRESULT(&m_Device, hr, "ID3D12VideoDecodeCommandList::Reset");
+void CommandBufferD3D12::SetDebugName(const char* name) {
+    NRI_SET_D3D_DEBUG_OBJECT_NAME(m_CommandList.GetInterface(), name);
+}
 
-        return Result::SUCCESS;
+NRI_INLINE void CommandBufferD3D12::SetViewports(const Viewport* viewports, uint32_t viewportNum) {
+    Scratch<D3D12_VIEWPORT> d3dViewports = NRI_ALLOCATE_SCRATCH(m_Device, D3D12_VIEWPORT, viewportNum);
+    for (uint32_t i = 0; i < viewportNum; i++) {
+        const Viewport& in = viewports[i];
+        D3D12_VIEWPORT& out = d3dViewports[i];
+        out.TopLeftX = in.x;
+        out.TopLeftY = in.y;
+        out.Width = in.width;
+        out.Height = in.height;
+        out.MinDepth = in.depthMin;
+        out.MaxDepth = in.depthMax;
+
+        // Origin bottom-left requires flipping
+        if (in.originBottomLeft) {
+            out.TopLeftY += in.height;
+            out.Height = -in.height;
+        }
     }
 
-    if (m_CommandListType == D3D12_COMMAND_LIST_TYPE_VIDEO_ENCODE) {
-        HRESULT hr = GetVideoEncodeCommandList()->Reset(m_CommandAllocator);
-        NRI_RETURN_ON_BAD_HRESULT(&m_Device, hr, "ID3D12VideoEncodeCommandList::Reset");
+    GetGraphicsCommandList()->RSSetViewports(viewportNum, d3dViewports);
+}
 
-        return Result::SUCCESS;
+NRI_INLINE void CommandBufferD3D12::SetScissors(const Rect* rects, uint32_t rectNum) {
+    Scratch<D3D12_RECT> d3dRects = NRI_ALLOCATE_SCRATCH(m_Device, D3D12_RECT, rectNum);
+    ConvertRects(rects, rectNum, d3dRects);
+
+    GetGraphicsCommandList()->RSSetScissorRects(rectNum, d3dRects);
+}
+
+NRI_INLINE void CommandBufferD3D12::SetDepthBounds(float boundsMin, float boundsMax) {
+    GetGraphicsCommandList()->OMSetDepthBounds(boundsMin, boundsMax);
+}
+
+NRI_INLINE void CommandBufferD3D12::SetStencilReference(uint8_t frontRef, uint8_t backRef) {
+    MaybeUnused(backRef);
+#if NRI_ENABLE_AGILITY_SDK_SUPPORT
+    if (m_Device.GetDesc().features.independentFrontAndBackStencilReferenceAndMasks && m_Device.GetVersion() >= 8)
+        GetGraphicsCommandList()->OMSetFrontAndBackStencilRef(frontRef, backRef);
+    else
+#endif
+        GetGraphicsCommandList()->OMSetStencilRef(frontRef);
+}
+
+NRI_INLINE void CommandBufferD3D12::SetSampleLocations(const SampleLocation* locations, Sample_t locationNum, Sample_t sampleNum) {
+    static_assert(sizeof(D3D12_SAMPLE_POSITION) == sizeof(SampleLocation));
+
+    uint32_t pixelNum = locationNum / sampleNum;
+    GetGraphicsCommandList()->SetSamplePositions(sampleNum, pixelNum, (D3D12_SAMPLE_POSITION*)locations);
+}
+
+NRI_INLINE void CommandBufferD3D12::SetBlendConstants(const Color32f& color) {
+    GetGraphicsCommandList()->OMSetBlendFactor(&color.x);
+}
+
+NRI_INLINE void CommandBufferD3D12::SetShadingRate(const ShadingRateDesc& shadingRateDesc) {
+    D3D12_SHADING_RATE shadingRate = GetShadingRate(shadingRateDesc.shadingRate);
+    D3D12_SHADING_RATE_COMBINER shadingRateCombiners[2] = {
+        GetShadingRateCombiner(shadingRateDesc.primitiveCombiner),
+        GetShadingRateCombiner(shadingRateDesc.attachmentCombiner),
+    };
+
+    GetGraphicsCommandList()->RSSetShadingRate(shadingRate, shadingRateCombiners);
+}
+
+NRI_INLINE void CommandBufferD3D12::SetDepthBias(const DepthBiasDesc& depthBiasDesc) {
+    MaybeUnused(depthBiasDesc);
+#if NRI_ENABLE_AGILITY_SDK_SUPPORT
+    if (m_Device.GetVersion() >= 9)
+        GetGraphicsCommandList()->RSSetDepthBias(depthBiasDesc.constant, depthBiasDesc.clamp, depthBiasDesc.slope);
+#endif
+}
+
+NRI_INLINE void CommandBufferD3D12::ClearAttachments(const ClearAttachmentDesc* clearAttachmentDescs, uint32_t clearAttachmentDescNum, const Rect* rects, uint32_t rectNum) {
+    Scratch<D3D12_RECT> d3dRects = NRI_ALLOCATE_SCRATCH(m_Device, D3D12_RECT, rectNum);
+    ConvertRects(rects, rectNum, d3dRects);
+
+    for (uint32_t i = 0; i < clearAttachmentDescNum; i++) {
+        const ClearAttachmentDesc& clearAttachmentDesc = clearAttachmentDescs[i];
+        if (clearAttachmentDescs[i].planes & PlaneBits::COLOR) {
+            const DescriptorD3D12* attachment = m_RenderTargets[clearAttachmentDesc.colorAttachmentIndex].attachment;
+            D3D12_CPU_DESCRIPTOR_HANDLE handle = {attachment->GetDescriptorHandleCPU()};
+            Color32f color = GetRenderTargetClearColorD3D(attachment->GetFormat(), clearAttachmentDesc.value.color);
+            GetGraphicsCommandList()->ClearRenderTargetView(handle, &color.x, rectNum, d3dRects);
+        } else {
+            D3D12_CLEAR_FLAGS clearFlags = (D3D12_CLEAR_FLAGS)0;
+            if (clearAttachmentDesc.planes & PlaneBits::DEPTH)
+                clearFlags |= D3D12_CLEAR_FLAG_DEPTH;
+            if (clearAttachmentDesc.planes & PlaneBits::STENCIL)
+                clearFlags |= D3D12_CLEAR_FLAG_STENCIL;
+
+            const DescriptorD3D12* depthStencil = m_Depth.attachment ? m_Depth.attachment : m_Stencil.attachment;
+            D3D12_CPU_DESCRIPTOR_HANDLE handle = {depthStencil->GetDescriptorHandleCPU()};
+            GetGraphicsCommandList()->ClearDepthStencilView(handle, clearFlags, clearAttachmentDesc.value.depthStencil.depth, clearAttachmentDesc.value.depthStencil.stencil, rectNum, d3dRects);
+        }
+    }
+}
+
+NRI_INLINE void CommandBufferD3D12::ClearStorage(const ClearStorageDesc& clearStorageDesc) {
+    DescriptorSetD3D12* descriptorSet = m_DescriptorSets[clearStorageDesc.setIndex];
+    const DescriptorD3D12& descriptorD3D12 = *(DescriptorD3D12*)clearStorageDesc.descriptor;
+
+    // TODO: typed buffers are currently cleared according to the format, it seems to be more reliable than using integers for all buffers
+    const FormatProps& formatProps = GetFormatProps(descriptorD3D12.GetFormat());
+    DescriptorHandleGPU handleGPU = descriptorSet->GetDescriptorHandleGPU(clearStorageDesc.rangeIndex, clearStorageDesc.descriptorIndex);
+    DescriptorHandleCPU handleCPU = descriptorD3D12.GetDescriptorHandleCPU();
+    if (formatProps.isInteger)
+        GetGraphicsCommandList()->ClearUnorderedAccessViewUint({handleGPU}, {handleCPU}, descriptorD3D12.GetResource(), &clearStorageDesc.value.ui.x, 0, nullptr);
+    else
+        GetGraphicsCommandList()->ClearUnorderedAccessViewFloat({handleGPU}, {handleCPU}, descriptorD3D12.GetResource(), &clearStorageDesc.value.f.x, 0, nullptr);
+}
+
+NRI_INLINE void CommandBufferD3D12::BeginRendering(const RenderingDesc& renderingDesc) {
+    ResetAttachments();
+
+    std::array<D3D12_CPU_DESCRIPTOR_HANDLE, D3D12_SIMULTANEOUS_RENDER_TARGET_COUNT> renderTargets = {};
+    for (uint32_t i = 0; i < renderingDesc.colorNum; i++) {
+        const AttachmentDesc& attachmentDesc = renderingDesc.colors[i];
+
+        m_RenderTargets[i].attachment = (DescriptorD3D12*)attachmentDesc.descriptor;
+        m_RenderTargets[i].resolveDst = (DescriptorD3D12*)attachmentDesc.resolveDst;
+        m_RenderTargets[i].resolveOp = attachmentDesc.resolveOp;
+
+        renderTargets[i].ptr = m_RenderTargets[i].attachment->GetDescriptorHandleCPU();
     }
 
-    HRESULT hr = GetGraphicsCommandList()->Reset(m_CommandAllocator, nullptr);
-    NRI_RETURN_ON_BAD_HRESULT(&m_Device, hr, "ID3D12GraphicsCommandList::Reset");
+    D3D12_CPU_DESCRIPTOR_HANDLE depthStencil = {};
+    if (renderingDesc.depth.descriptor) {
+        m_Depth.attachment = (DescriptorD3D12*)renderingDesc.depth.descriptor;
+        m_Depth.resolveDst = (DescriptorD3D12*)renderingDesc.depth.resolveDst;
+        m_Depth.resolveOp = renderingDesc.depth.resolveOp;
 
-    if (descriptorPool)
-        SetDescriptorPool(*descriptorPool);
+        depthStencil.ptr = m_Depth.attachment->GetDescriptorHandleCPU();
 
-    m_PipelineLayout = nullptr;
-    m_PipelineBindPoint = BindPoint::INHERIT;
+        const FormatProps& formatProps = GetFormatProps(m_Depth.attachment->GetFormat());
+        if (formatProps.isStencil)
+            m_Stencil = m_Depth;
+    }
+
+    if (renderingDesc.stencil.descriptor) { // it's safe to do it this way, since there are no "stencil-only" formats
+        m_Stencil.attachment = (DescriptorD3D12*)renderingDesc.stencil.descriptor;
+        m_Stencil.resolveDst = (DescriptorD3D12*)renderingDesc.stencil.resolveDst;
+        m_Stencil.resolveOp = renderingDesc.stencil.resolveOp;
+
+        depthStencil.ptr = m_Stencil.attachment->GetDescriptorHandleCPU();
+    }
+
+    GetGraphicsCommandList()->OMSetRenderTargets(renderingDesc.colorNum, renderTargets.data(), FALSE, depthStencil.ptr ? &depthStencil : nullptr);
+
+    for (uint32_t i = 0; i < renderingDesc.colorNum; i++) {
+        const AttachmentDesc& attachmentDesc = renderingDesc.colors[i];
+        if (attachmentDesc.loadOp == LoadOp::CLEAR) {
+            Color32f color = GetRenderTargetClearColorD3D(m_RenderTargets[i].attachment->GetFormat(), attachmentDesc.clearValue.color);
+            GetGraphicsCommandList()->ClearRenderTargetView(renderTargets[i], &color.x, 0, nullptr);
+        }
+    }
+
+    const AttachmentDesc& stencil = renderingDesc.stencil.descriptor ? renderingDesc.stencil : renderingDesc.depth;
+    D3D12_CLEAR_FLAGS clearFlags = (D3D12_CLEAR_FLAGS)0;
+
+    if (renderingDesc.depth.loadOp == LoadOp::CLEAR)
+        clearFlags |= D3D12_CLEAR_FLAG_DEPTH;
+
+    if (m_Stencil.attachment && stencil.loadOp == LoadOp::CLEAR)
+        clearFlags |= D3D12_CLEAR_FLAG_STENCIL;
+
+    if (clearFlags)
+        GetGraphicsCommandList()->ClearDepthStencilView(depthStencil, clearFlags, renderingDesc.depth.clearValue.depthStencil.depth, stencil.clearValue.depthStencil.stencil, 0, nullptr);
+
+    // Shading rate
+    if (m_Device.GetDesc().tiers.shadingRate >= 2) {
+        ID3D12Resource* shadingRateImage = nullptr;
+        if (renderingDesc.shadingRate) {
+            const DescriptorD3D12& descriptorD3D12 = *(DescriptorD3D12*)renderingDesc.shadingRate;
+            shadingRateImage = descriptorD3D12.GetResource();
+        }
+
+        GetGraphicsCommandList()->RSSetShadingRateImage(shadingRateImage);
+    }
+
+    // Multiview
+    if (m_Device.GetDesc().other.viewMaxNum > 1 && renderingDesc.viewMask)
+        GetGraphicsCommandList()->SetViewInstanceMask(renderingDesc.viewMask);
+
+    m_RenderPass = true;
+}
+
+NRI_INLINE void CommandBufferD3D12::EndRendering() {
+    uint32_t resourceBarrierNum = 0;
+    if (!m_Device.GetDesc().features.enhancedBarriers) {
+        for (const AttachmentDescD3D12& attachmentDesc : m_RenderTargets) {
+            if (attachmentDesc.resolveDst) {
+                const TexViewDesc& srcDesc = attachmentDesc.attachment->GetTexViewDesc();
+                resourceBarrierNum += srcDesc.layerNum;
+            }
+        }
+
+        if (m_Depth.resolveDst) {
+            const TexViewDesc& srcDesc = m_Depth.attachment->GetTexViewDesc();
+            resourceBarrierNum += srcDesc.layerNum;
+        }
+
+        if (m_Stencil.resolveDst) {
+            const TexViewDesc& srcDesc = m_Stencil.attachment->GetTexViewDesc();
+            resourceBarrierNum += srcDesc.layerNum;
+        }
+    }
+    Scratch<D3D12_RESOURCE_BARRIER> resourceBarriers = NRI_ALLOCATE_SCRATCH(m_Device, D3D12_RESOURCE_BARRIER, resourceBarrierNum * 2);
+    uint32_t barrierNum = 0;
+
+    constexpr uint32_t attachmentNum = D3D12_SIMULTANEOUS_RENDER_TARGET_COUNT + 2; // colors, depth and stencil
+#if NRI_ENABLE_AGILITY_SDK_SUPPORT
+    std::array<D3D12_TEXTURE_BARRIER, attachmentNum * 2> textureBarriers = {};
+
+    D3D12_BARRIER_GROUP barrierGroup = {};
+    barrierGroup.Type = D3D12_BARRIER_TYPE_TEXTURE;
+    barrierGroup.pTextureBarriers = textureBarriers.data();
+#endif
+
+    for (size_t i = 0; i < attachmentNum; i++) {
+        const AttachmentDescD3D12* attachmentDesc = &m_Stencil;
+        PlaneBits planeBits = PlaneBits::STENCIL;
+        if (i < m_RenderTargets.size()) {
+            attachmentDesc = &m_RenderTargets[i];
+            planeBits = PlaneBits::COLOR;
+        } else if (i == m_RenderTargets.size()) {
+            attachmentDesc = &m_Depth;
+            planeBits = PlaneBits::DEPTH;
+        }
+
+        if (!attachmentDesc->resolveDst)
+            continue;
+
+        DescriptorD3D12* resolveSrc = attachmentDesc->attachment;
+        DescriptorD3D12* resolveDst = attachmentDesc->resolveDst;
+#if NRI_ENABLE_AGILITY_SDK_SUPPORT
+        if (m_Device.GetDesc().features.enhancedBarriers) {
+            FillResolveBarrier(true, *resolveSrc, planeBits, textureBarriers[barrierNum++]);
+            FillResolveBarrier(false, *resolveDst, planeBits, textureBarriers[barrierNum++]);
+        } else
+#endif
+        {
+            const TexViewDesc& srcDesc = resolveSrc->GetTexViewDesc();
+            D3D12_RESOURCE_DESC srcResourceDesc = resolveSrc->GetResource()->GetDesc();
+
+            const TexViewDesc& dstDesc = resolveDst->GetTexViewDesc();
+            D3D12_RESOURCE_DESC dstResourceDesc = resolveDst->GetResource()->GetDesc();
+            for (uint32_t layer = 0; layer < srcDesc.layerNum; layer++) {
+                uint32_t srcSubresource = GetSubresourceIndex(srcDesc.layerOffset + layer, srcResourceDesc.DepthOrArraySize, srcDesc.mipOffset, srcResourceDesc.MipLevels, planeBits);
+                FillLegacyResolveBarrier(true, *resolveSrc, planeBits, srcSubresource, resourceBarriers[barrierNum++]);
+
+                uint32_t dstSubresource = GetSubresourceIndex(dstDesc.layerOffset + layer, dstResourceDesc.DepthOrArraySize, dstDesc.mipOffset, dstResourceDesc.MipLevels, planeBits);
+                FillLegacyResolveBarrier(false, *resolveDst, planeBits, dstSubresource, resourceBarriers[barrierNum++]);
+            }
+        }
+    }
+
+    if (barrierNum) {
+        // Barriers to "RESOLVE" state
+#if NRI_ENABLE_AGILITY_SDK_SUPPORT
+        barrierGroup.NumBarriers = barrierNum;
+        if (m_Device.GetDesc().features.enhancedBarriers)
+            GetGraphicsCommandList()->Barrier(1, &barrierGroup);
+        else
+#endif
+            GetGraphicsCommandList()->ResourceBarrier(barrierNum, resourceBarriers);
+
+        // Resolve
+        for (size_t i = 0; i < attachmentNum; i++) {
+            const AttachmentDescD3D12* attachmentDesc = &m_Stencil;
+            PlaneBits planeBits = PlaneBits::STENCIL;
+            if (i < m_RenderTargets.size()) {
+                attachmentDesc = &m_RenderTargets[i];
+                planeBits = PlaneBits::COLOR;
+            } else if (i == m_RenderTargets.size()) {
+                attachmentDesc = &m_Depth;
+                planeBits = PlaneBits::DEPTH;
+            }
+
+            if (!attachmentDesc->resolveDst)
+                continue;
+
+            D3D12_RESOLVE_MODE resolveMode = GetResolveOp(attachmentDesc->resolveOp);
+            const DxgiFormat& format = GetDxgiFormat(attachmentDesc->resolveDst->GetFormat());
+            ID3D12Resource* srcResource = attachmentDesc->attachment->GetResource();
+            D3D12_RESOURCE_DESC srcResourceDesc = srcResource->GetDesc();
+            const TexViewDesc& srcDesc = attachmentDesc->attachment->GetTexViewDesc();
+            uint32_t srcSubresource = GetSubresourceIndex(srcDesc.layerOffset, srcResourceDesc.DepthOrArraySize, srcDesc.mipOffset, srcResourceDesc.MipLevels, planeBits);
+
+            ID3D12Resource* dstResource = attachmentDesc->resolveDst->GetResource();
+            D3D12_RESOURCE_DESC dstResourceDesc = dstResource->GetDesc();
+            const TexViewDesc& dstDesc = attachmentDesc->resolveDst->GetTexViewDesc();
+            uint32_t dstSubresource = GetSubresourceIndex(dstDesc.layerOffset, dstResourceDesc.DepthOrArraySize, dstDesc.mipOffset, dstResourceDesc.MipLevels, planeBits);
+            for (uint32_t layer = 0; layer < srcDesc.layerNum; layer++) {
+                GetGraphicsCommandList()->ResolveSubresourceRegion(dstResource, dstSubresource, 0, 0, srcResource, srcSubresource, nullptr, format.typed, resolveMode);
+                srcSubresource += srcResourceDesc.MipLevels;
+                dstSubresource += dstResourceDesc.MipLevels;
+            }
+        }
+
+        // Restore state
+#if NRI_ENABLE_AGILITY_SDK_SUPPORT
+        if (m_Device.GetDesc().features.enhancedBarriers) {
+            for (uint32_t i = 0; i < barrierNum; i++) {
+                D3D12_TEXTURE_BARRIER& textureBarrier = textureBarriers[i];
+
+                std::swap(textureBarrier.SyncBefore, textureBarrier.SyncAfter);
+                std::swap(textureBarrier.AccessBefore, textureBarrier.AccessAfter);
+                std::swap(textureBarrier.LayoutBefore, textureBarrier.LayoutAfter);
+            }
+
+            GetGraphicsCommandList()->Barrier(1, &barrierGroup);
+        } else
+#endif
+        {
+            for (uint32_t i = 0; i < barrierNum; i++) {
+                D3D12_RESOURCE_BARRIER& resourceBarrier = resourceBarriers[i];
+
+                std::swap(resourceBarrier.Transition.StateAfter, resourceBarrier.Transition.StateBefore);
+            }
+
+            GetGraphicsCommandList()->ResourceBarrier(barrierNum, resourceBarriers);
+        }
+    }
 
     ResetAttachments();
 
-    return Result::SUCCESS;
+    m_RenderPass = false;
 }
 
-NRI_INLINE Result CommandBufferD3D12::End() {
-    HRESULT hr = S_OK;
-    if (m_CommandListType == D3D12_COMMAND_LIST_TYPE_VIDEO_DECODE) {
-        hr = GetVideoDecodeCommandList()->Close();
-        NRI_RETURN_ON_BAD_HRESULT(&m_Device, hr, "ID3D12VideoDecodeCommandList::Close");
-    } else if (m_CommandListType == D3D12_COMMAND_LIST_TYPE_VIDEO_ENCODE) {
-        hr = GetVideoEncodeCommandList()->Close();
-        NRI_RETURN_ON_BAD_HRESULT(&m_Device, hr, "ID3D12VideoEncodeCommandList::Close");
-    } else {
-        hr = GetGraphicsCommandList()->Close();
-        NRI_RETURN_ON_BAD_HRESULT(&m_Device, hr, "ID3D12GraphicsCommandList::Close");
+NRI_INLINE void CommandBufferD3D12::SetVertexBuffers(uint32_t baseSlot, const VertexBufferDesc* vertexBufferDescs, uint32_t vertexBufferNum) {
+    Scratch<D3D12_VERTEX_BUFFER_VIEW> vertexBufferViews = NRI_ALLOCATE_SCRATCH(m_Device, D3D12_VERTEX_BUFFER_VIEW, vertexBufferNum);
+    for (uint32_t i = 0; i < vertexBufferNum; i++) {
+        const VertexBufferDesc& vertexBufferDesc = vertexBufferDescs[i];
+        const BufferD3D12* bufferD3D12 = (BufferD3D12*)vertexBufferDesc.buffer;
+        if (bufferD3D12) {
+            vertexBufferViews[i].BufferLocation = bufferD3D12->GetDeviceAddress() + vertexBufferDesc.offset;
+            vertexBufferViews[i].SizeInBytes = (uint32_t)(bufferD3D12->GetDesc().size - vertexBufferDesc.offset);
+            vertexBufferViews[i].StrideInBytes = vertexBufferDesc.stride;
+        } else {
+            vertexBufferViews[i].BufferLocation = 0;
+            vertexBufferViews[i].SizeInBytes = 0;
+            vertexBufferViews[i].StrideInBytes = 0;
+        }
     }
 
-    return Result::SUCCESS;
+    GetGraphicsCommandList()->IASetVertexBuffers(baseSlot, vertexBufferNum, vertexBufferViews);
+}
+
+NRI_INLINE void CommandBufferD3D12::SetIndexBuffer(const Buffer& buffer, uint64_t offset, IndexType indexType) {
+    const BufferD3D12& bufferD3D12 = (BufferD3D12&)buffer;
+
+    D3D12_INDEX_BUFFER_VIEW indexBufferView;
+    indexBufferView.BufferLocation = bufferD3D12.GetDeviceAddress() + offset;
+    indexBufferView.SizeInBytes = (uint32_t)(bufferD3D12.GetDesc().size - offset);
+    indexBufferView.Format = indexType == IndexType::UINT16 ? DXGI_FORMAT_R16_UINT : DXGI_FORMAT_R32_UINT;
+
+    GetGraphicsCommandList()->IASetIndexBuffer(&indexBufferView);
+}
+
+NRI_INLINE void CommandBufferD3D12::SetPipelineLayout(BindPoint bindPoint, const PipelineLayout& pipelineLayout) {
+    const PipelineLayoutD3D12& pipelineLayoutD3D12 = (PipelineLayoutD3D12&)pipelineLayout;
+    if (bindPoint == BindPoint::GRAPHICS)
+        GetGraphicsCommandList()->SetGraphicsRootSignature(pipelineLayoutD3D12);
+    else
+        GetGraphicsCommandList()->SetComputeRootSignature(pipelineLayoutD3D12);
+
+    m_PipelineLayout = &pipelineLayoutD3D12;
+    m_PipelineBindPoint = bindPoint;
+}
+
+NRI_INLINE void CommandBufferD3D12::SetPipeline(const Pipeline& pipeline) {
+    PipelineD3D12* pipelineD3D12 = (PipelineD3D12*)&pipeline;
+    pipelineD3D12->Bind(GetGraphicsCommandList());
+}
+
+NRI_INLINE void CommandBufferD3D12::SetDescriptorPool(const DescriptorPool& descriptorPool) {
+    ((DescriptorPoolD3D12&)descriptorPool).Bind(GetGraphicsCommandList());
+}
+
+NRI_INLINE void CommandBufferD3D12::SetDescriptorSet(const SetDescriptorSetDesc& setDescriptorSetDesc) {
+    BindPoint bindPoint = setDescriptorSetDesc.bindPoint == BindPoint::INHERIT ? m_PipelineBindPoint : setDescriptorSetDesc.bindPoint;
+    m_PipelineLayout->SetDescriptorSet(GetGraphicsCommandList(), bindPoint, setDescriptorSetDesc);
+
+    m_DescriptorSets[setDescriptorSetDesc.setIndex] = (DescriptorSetD3D12*)setDescriptorSetDesc.descriptorSet;
+}
+
+NRI_INLINE void CommandBufferD3D12::SetRootConstants(const SetRootConstantsDesc& setRootConstantsDesc) {
+    BindPoint bindPoint = setRootConstantsDesc.bindPoint == BindPoint::INHERIT ? m_PipelineBindPoint : setRootConstantsDesc.bindPoint;
+    m_PipelineLayout->SetRootConstants(GetGraphicsCommandList(), bindPoint, setRootConstantsDesc);
+}
+
+NRI_INLINE void CommandBufferD3D12::SetRootDescriptor(const SetRootDescriptorDesc& setRootDescriptorDesc) {
+    BindPoint bindPoint = setRootDescriptorDesc.bindPoint == BindPoint::INHERIT ? m_PipelineBindPoint : setRootDescriptorDesc.bindPoint;
+    m_PipelineLayout->SetRootDescriptor(GetGraphicsCommandList(), bindPoint, setRootDescriptorDesc);
+}
+
+NRI_INLINE void CommandBufferD3D12::Draw(const DrawDesc& drawDesc) {
+    if (m_PipelineLayout && m_PipelineLayout->IsDrawParametersEmulationEnabled()) {
+        struct BaseVertexInstance {
+            uint32_t baseVertex;
+            uint32_t baseInstance;
+        } baseVertexInstance = {drawDesc.baseVertex, drawDesc.baseInstance};
+
+        GetGraphicsCommandList()->SetGraphicsRoot32BitConstants(m_PipelineLayout->GetDrawParametersRootConstantIndex(), 2, &baseVertexInstance, 0);
+    }
+
+    if (m_PipelineLayout && m_PipelineLayout->IsDrawIndexEmulationEnabled()) {
+        uint32_t drawIndex = 0;
+        GetGraphicsCommandList()->SetGraphicsRoot32BitConstants(m_PipelineLayout->GetDrawIndexRootConstantIndex(), 1, &drawIndex, 0);
+    }
+
+    GetGraphicsCommandList()->DrawInstanced(drawDesc.vertexNum, drawDesc.instanceNum, drawDesc.baseVertex, drawDesc.baseInstance);
+}
+
+NRI_INLINE void CommandBufferD3D12::DrawIndexed(const DrawIndexedDesc& drawIndexedDesc) {
+    if (m_PipelineLayout && m_PipelineLayout->IsDrawParametersEmulationEnabled()) {
+        struct BaseVertexInstance {
+            int32_t baseVertex;
+            uint32_t baseInstance;
+        } baseVertexInstance = {drawIndexedDesc.baseVertex, drawIndexedDesc.baseInstance};
+
+        GetGraphicsCommandList()->SetGraphicsRoot32BitConstants(m_PipelineLayout->GetDrawParametersRootConstantIndex(), 2, &baseVertexInstance, 0);
+    }
+
+    if (m_PipelineLayout && m_PipelineLayout->IsDrawIndexEmulationEnabled()) {
+        uint32_t drawIndex = 0;
+        GetGraphicsCommandList()->SetGraphicsRoot32BitConstants(m_PipelineLayout->GetDrawIndexRootConstantIndex(), 1, &drawIndex, 0);
+    }
+
+    GetGraphicsCommandList()->DrawIndexedInstanced(drawIndexedDesc.indexNum, drawIndexedDesc.instanceNum, drawIndexedDesc.baseIndex, drawIndexedDesc.baseVertex, drawIndexedDesc.baseInstance);
+}
+
+NRI_INLINE void CommandBufferD3D12::DrawIndirect(const Buffer& buffer, uint64_t offset, uint32_t drawNum, uint32_t stride, const Buffer* countBuffer, uint64_t countBufferOffset) {
+    ID3D12Resource* pCountBuffer = nullptr;
+    if (countBuffer)
+        pCountBuffer = *(BufferD3D12*)countBuffer;
+
+    GetGraphicsCommandList()->ExecuteIndirect(m_Device.GetDrawCommandSignature(m_PipelineLayout, stride), drawNum, (BufferD3D12&)buffer, offset, pCountBuffer, countBufferOffset);
+}
+
+NRI_INLINE void CommandBufferD3D12::DrawIndexedIndirect(const Buffer& buffer, uint64_t offset, uint32_t drawNum, uint32_t stride, const Buffer* countBuffer, uint64_t countBufferOffset) {
+    ID3D12Resource* pCountBuffer = nullptr;
+    if (countBuffer)
+        pCountBuffer = *(BufferD3D12*)countBuffer;
+
+    GetGraphicsCommandList()->ExecuteIndirect(m_Device.GetDrawIndexedCommandSignature(m_PipelineLayout, stride), drawNum, (BufferD3D12&)buffer, offset, pCountBuffer, countBufferOffset);
+}
+
+NRI_INLINE void CommandBufferD3D12::CopyBuffer(Buffer& dstBuffer, uint64_t dstOffset, const Buffer& srcBuffer, uint64_t srcOffset, uint64_t size) {
+    if (size == WHOLE_SIZE)
+        size = ((BufferD3D12&)srcBuffer).GetDesc().size;
+
+    GetGraphicsCommandList()->CopyBufferRegion((BufferD3D12&)dstBuffer, dstOffset, (BufferD3D12&)srcBuffer, srcOffset, size);
+}
+
+NRI_INLINE void CommandBufferD3D12::CopyTexture(Texture& dstTexture, const TextureRegionDesc* dstRegion, const Texture& srcTexture, const TextureRegionDesc* srcRegion) {
+    const TextureD3D12& dst = (TextureD3D12&)dstTexture;
+    const TextureD3D12& src = (TextureD3D12&)srcTexture;
+    bool isWholeResource = !dstRegion && !srcRegion;
+    if (isWholeResource)
+        GetGraphicsCommandList()->CopyResource(dst, src);
+    else {
+        TextureRegionDesc wholeResource = {};
+        if (!srcRegion)
+            srcRegion = &wholeResource;
+        if (!dstRegion)
+            dstRegion = &wholeResource;
+
+        const TextureDesc& dstDesc = dst.GetDesc();
+        D3D12_TEXTURE_COPY_LOCATION dstTextureCopyLocation = {dst, D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX};
+        dstTextureCopyLocation.SubresourceIndex = GetSubresourceIndex(dstRegion->layerOffset, dstDesc.layerNum, dstRegion->mipOffset, dstDesc.mipNum, dstRegion->planes);
+
+        const TextureDesc& srcDesc = src.GetDesc();
+        D3D12_TEXTURE_COPY_LOCATION srcTextureCopyLocation = {src, D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX};
+        srcTextureCopyLocation.SubresourceIndex = GetSubresourceIndex(srcRegion->layerOffset, srcDesc.layerNum, srcRegion->mipOffset, srcDesc.mipNum, srcRegion->planes);
+
+        uint32_t planeDivisor = GetPlaneDivisor(srcDesc.format, srcRegion->planes);
+        uint32_t w = srcRegion->width == WHOLE_SIZE ? (src.GetSize(0, srcRegion->mipOffset) + planeDivisor - 1) / planeDivisor : srcRegion->width;
+        uint32_t h = srcRegion->height == WHOLE_SIZE ? (src.GetSize(1, srcRegion->mipOffset) + planeDivisor - 1) / planeDivisor : srcRegion->height;
+        uint32_t d = srcRegion->depth == WHOLE_SIZE ? src.GetSize(2, srcRegion->mipOffset) : srcRegion->depth;
+
+        D3D12_BOX srcBox = {
+            srcRegion->x,
+            srcRegion->y,
+            srcRegion->z,
+            srcRegion->x + w,
+            srcRegion->y + h,
+            srcRegion->z + d,
+        };
+
+        GetGraphicsCommandList()->CopyTextureRegion(&dstTextureCopyLocation, dstRegion->x, dstRegion->y, dstRegion->z, &srcTextureCopyLocation, &srcBox);
+    }
+}
+
+NRI_INLINE void CommandBufferD3D12::UploadBufferToTexture(Texture& dstTexture, const TextureRegionDesc& dstRegion, const Buffer& srcBuffer, const TextureDataLayoutDesc& srcDataLayout) {
+    const TextureD3D12& dst = (TextureD3D12&)dstTexture;
+    const TextureDesc& dstDesc = dst.GetDesc();
+
+    D3D12_TEXTURE_COPY_LOCATION dstTextureCopyLocation = {dst, D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX};
+    dstTextureCopyLocation.SubresourceIndex = GetSubresourceIndex(dstRegion.layerOffset, dstDesc.layerNum, dstRegion.mipOffset, dstDesc.mipNum, dstRegion.planes);
+
+    uint32_t planeDivisor = GetPlaneDivisor(dstDesc.format, dstRegion.planes);
+    uint32_t size[3] = {
+        (dstRegion.width == WHOLE_SIZE ? dst.GetSize(0, dstRegion.mipOffset) : dstRegion.width) / planeDivisor,
+        (dstRegion.height == WHOLE_SIZE ? dst.GetSize(1, dstRegion.mipOffset) : dstRegion.height) / planeDivisor,
+        dstRegion.depth == WHOLE_SIZE ? dst.GetSize(2, dstRegion.mipOffset) : dstRegion.depth,
+    };
+    uint32_t x = dstRegion.x / planeDivisor;
+    uint32_t y = dstRegion.y / planeDivisor;
+
+    D3D12_TEXTURE_COPY_LOCATION srcTextureCopyLocation = {};
+    srcTextureCopyLocation.pResource = (BufferD3D12&)srcBuffer;
+    srcTextureCopyLocation.Type = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;
+    srcTextureCopyLocation.PlacedFootprint.Offset = srcDataLayout.offset;
+    srcTextureCopyLocation.PlacedFootprint.Footprint.Format = GetPlaneCompatibleFormat(dstDesc.format, dstRegion.planes);
+    srcTextureCopyLocation.PlacedFootprint.Footprint.Width = size[0];
+    srcTextureCopyLocation.PlacedFootprint.Footprint.Height = size[1];
+    srcTextureCopyLocation.PlacedFootprint.Footprint.Depth = size[2];
+    srcTextureCopyLocation.PlacedFootprint.Footprint.RowPitch = srcDataLayout.rowPitch;
+
+    GetGraphicsCommandList()->CopyTextureRegion(&dstTextureCopyLocation, x, y, dstRegion.z, &srcTextureCopyLocation, nullptr);
+}
+
+NRI_INLINE void CommandBufferD3D12::ReadbackTextureToBuffer(Buffer& dstBuffer, const TextureDataLayoutDesc& dstDataLayout, const Texture& srcTexture, const TextureRegionDesc& srcRegion) {
+    const TextureD3D12& src = (TextureD3D12&)srcTexture;
+    const TextureDesc& srcDesc = src.GetDesc();
+
+    D3D12_TEXTURE_COPY_LOCATION srcTextureCopyLocation = {src, D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX};
+    srcTextureCopyLocation.SubresourceIndex = GetSubresourceIndex(srcRegion.layerOffset, srcDesc.layerNum, srcRegion.mipOffset, srcDesc.mipNum, srcRegion.planes);
+
+    uint32_t planeDivisor = GetPlaneDivisor(srcDesc.format, srcRegion.planes);
+    uint32_t w = (srcRegion.width == WHOLE_SIZE ? src.GetSize(0, srcRegion.mipOffset) : srcRegion.width) / planeDivisor;
+    uint32_t h = (srcRegion.height == WHOLE_SIZE ? src.GetSize(1, srcRegion.mipOffset) : srcRegion.height) / planeDivisor;
+    uint32_t d = srcRegion.depth == WHOLE_SIZE ? src.GetSize(2, srcRegion.mipOffset) : srcRegion.depth;
+    uint32_t x = srcRegion.x / planeDivisor;
+    uint32_t y = srcRegion.y / planeDivisor;
+
+    D3D12_TEXTURE_COPY_LOCATION dstTextureCopyLocation = {};
+    dstTextureCopyLocation.pResource = (BufferD3D12&)dstBuffer;
+    dstTextureCopyLocation.Type = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;
+    dstTextureCopyLocation.PlacedFootprint.Offset = dstDataLayout.offset;
+    dstTextureCopyLocation.PlacedFootprint.Footprint.Format = GetPlaneCompatibleFormat(srcDesc.format, srcRegion.planes);
+    dstTextureCopyLocation.PlacedFootprint.Footprint.Width = w;
+    dstTextureCopyLocation.PlacedFootprint.Footprint.Height = h;
+    dstTextureCopyLocation.PlacedFootprint.Footprint.Depth = d;
+    dstTextureCopyLocation.PlacedFootprint.Footprint.RowPitch = dstDataLayout.rowPitch;
+
+    D3D12_BOX srcBox = {
+        x,
+        y,
+        srcRegion.z,
+        x + w,
+        y + h,
+        srcRegion.z + d,
+    };
+
+    GetGraphicsCommandList()->CopyTextureRegion(&dstTextureCopyLocation, 0, 0, 0, &srcTextureCopyLocation, &srcBox);
+}
+
+NRI_INLINE void CommandBufferD3D12::ZeroBuffer(Buffer& buffer, uint64_t offset, uint64_t size) {
+    const BufferD3D12& dst = (BufferD3D12&)buffer;
+    ID3D12Resource* zeroBuffer = m_Device.GetZeroBuffer();
+    D3D12_RESOURCE_DESC zeroBufferDesc = zeroBuffer->GetDesc();
+
+    if (size == WHOLE_SIZE)
+        size = dst.GetDesc().size;
+
+    // "Self" copies require COMMON to COMMON barrier in-between, making the implementation 2x slower
+    while (size) {
+        uint64_t blockSize = std::min(size, zeroBufferDesc.Width);
+
+        GetGraphicsCommandList()->CopyBufferRegion(dst, offset, zeroBuffer, 0, blockSize);
+
+        offset += blockSize;
+        size -= blockSize;
+    }
+}
+
+NRI_INLINE void CommandBufferD3D12::ResolveTexture(Texture& dstTexture, const TextureRegionDesc* dstRegion, const Texture& srcTexture, const TextureRegionDesc* srcRegion, ResolveOp resolveOp) {
+    const TextureD3D12& dst = (TextureD3D12&)dstTexture;
+    const TextureD3D12& src = (TextureD3D12&)srcTexture;
+    const TextureDesc& dstDesc = dst.GetDesc();
+    const TextureDesc& srcDesc = src.GetDesc();
+    const DxgiFormat& dstFormat = GetDxgiFormat(dstDesc.format);
+
+    bool isWholeResource = !dstRegion && !srcRegion && resolveOp == ResolveOp::AVERAGE; // old API supports only AVERAGE
+    if (isWholeResource) {
+        for (Dim_t layer = 0; layer < dstDesc.layerNum; layer++) {
+            for (Dim_t mip = 0; mip < dstDesc.mipNum; mip++) {
+                uint32_t subresource = GetSubresourceIndex(layer, dstDesc.layerNum, mip, dstDesc.mipNum, PlaneBits::ALL);
+                GetGraphicsCommandList()->ResolveSubresource(dst, subresource, src, subresource, dstFormat.typed);
+            }
+        }
+    } else {
+        TextureRegionDesc wholeResource = {};
+        if (!srcRegion)
+            srcRegion = &wholeResource;
+        if (!dstRegion)
+            dstRegion = &wholeResource;
+
+        uint32_t dstSubresource = GetSubresourceIndex(dstRegion->layerOffset, dstDesc.layerNum, dstRegion->mipOffset, dstDesc.mipNum, dstRegion->planes);
+        uint32_t srcSubresource = GetSubresourceIndex(srcRegion->layerOffset, srcDesc.layerNum, srcRegion->mipOffset, srcDesc.mipNum, srcRegion->planes);
+        Dim_t w = srcRegion->width == WHOLE_SIZE ? src.GetSize(0, srcRegion->mipOffset) : srcRegion->width;
+        Dim_t h = srcRegion->height == WHOLE_SIZE ? src.GetSize(1, srcRegion->mipOffset) : srcRegion->height;
+
+        D3D12_RECT srcRect = {
+            srcRegion->x,
+            srcRegion->y,
+            srcRegion->x + w,
+            srcRegion->y + h,
+        };
+
+        D3D12_RESOLVE_MODE resolveMode = GetResolveOp(resolveOp);
+
+        GetGraphicsCommandList()->ResolveSubresourceRegion(dst, dstSubresource, dstRegion->x, dstRegion->y, src, srcSubresource, &srcRect, dstFormat.typed, resolveMode);
+    }
+}
+
+NRI_INLINE void CommandBufferD3D12::Dispatch(const DispatchDesc& dispatchDesc) {
+    GetGraphicsCommandList()->Dispatch(dispatchDesc.workGroupNumX, dispatchDesc.workGroupNumY, dispatchDesc.workGroupNumZ);
+}
+
+NRI_INLINE void CommandBufferD3D12::DispatchIndirect(const Buffer& buffer, uint64_t offset) {
+    static_assert(sizeof(DispatchDesc) == sizeof(D3D12_DISPATCH_ARGUMENTS));
+
+    GetGraphicsCommandList()->ExecuteIndirect(m_Device.GetDispatchCommandSignature(), 1, (BufferD3D12&)buffer, offset, nullptr, 0);
+}
+
+NRI_INLINE void CommandBufferD3D12::Barrier(const BarrierDesc& barrierDesc) {
+#if NRI_ENABLE_AGILITY_SDK_SUPPORT
+    if (m_Device.GetDesc().features.enhancedBarriers) {
+        // Count
+        uint32_t barrierNum = barrierDesc.globalNum + barrierDesc.bufferNum + barrierDesc.textureNum;
+        if (!barrierNum)
+            return;
+
+        D3D12_BARRIER_GROUP barrierGroups[3] = {};
+        uint32_t barriersGroupsNum = 0;
+        Scratch<D3D12_RESOURCE_BARRIER> videoBufferResourceBarriers = NRI_ALLOCATE_SCRATCH(m_Device, D3D12_RESOURCE_BARRIER, barrierDesc.bufferNum * 2);
+        uint32_t videoBufferResourceBarrierNum = 0;
+
+        // Global
+        Scratch<D3D12_GLOBAL_BARRIER> globalBarriers = NRI_ALLOCATE_SCRATCH(m_Device, D3D12_GLOBAL_BARRIER, barrierDesc.globalNum);
+        uint32_t globalBarrierNum = 0;
+        for (uint32_t i = 0; i < barrierDesc.globalNum; i++) {
+            const GlobalBarrierDesc& in = barrierDesc.globals[i];
+
+            // An execution-only global barrier without a destination scope has no work to block
+            if ((in.before.access | in.after.access) == AccessBits::NONE && in.after.stages == StageBits::NONE)
+                continue;
+
+            D3D12_BARRIER_ACCESS accessBefore = GetBarrierAccessFlags(in.before, true);
+            // Global "COMMON" access before a barrier requires "COMMON" after it
+            D3D12_BARRIER_ACCESS accessAfter = accessBefore == D3D12_BARRIER_ACCESS_COMMON ? D3D12_BARRIER_ACCESS_COMMON : GetBarrierAccessFlags(in.after, true);
+
+            D3D12_GLOBAL_BARRIER& out = globalBarriers[globalBarrierNum++];
+            out.SyncBefore = FixClearBarrierSync(GetGlobalBarrierSyncFlags(in.before.stages, in.before.access), accessBefore);
+            out.SyncAfter = FixClearBarrierSync(GetGlobalBarrierSyncFlags(in.after.stages, in.after.access), accessAfter);
+            out.AccessBefore = accessBefore;
+            out.AccessAfter = accessAfter;
+        }
+
+        if (globalBarrierNum) {
+            D3D12_BARRIER_GROUP* barrierGroup = &barrierGroups[barriersGroupsNum++];
+            barrierGroup->Type = D3D12_BARRIER_TYPE_GLOBAL;
+            barrierGroup->NumBarriers = globalBarrierNum;
+            barrierGroup->pGlobalBarriers = globalBarriers;
+        }
+
+        // Buffer
+        Scratch<D3D12_BUFFER_BARRIER> bufferBarriers = NRI_ALLOCATE_SCRATCH(m_Device, D3D12_BUFFER_BARRIER, barrierDesc.bufferNum);
+        uint32_t bufferBarrierNum = 0;
+
+        for (uint32_t i = 0; i < barrierDesc.bufferNum; i++) {
+            const BufferBarrierDesc& in = barrierDesc.buffers[i];
+            const BufferD3D12& buffer = *(BufferD3D12*)in.buffer;
+
+            // D3D12 validation rejects VIDEO_* access flags in enhanced buffer barriers
+            if (HasVideoBufferUsage(buffer.GetDesc().usage)) {
+                videoBufferResourceBarriers[videoBufferResourceBarrierNum] = {};
+                videoBufferResourceBarrierNum += AddVideoBufferResourceBarriers(
+                    m_CommandListType,
+                    (ID3D12Resource*)buffer,
+                    in.before.access,
+                    in.after.access,
+                    &videoBufferResourceBarriers[videoBufferResourceBarrierNum],
+                    0);
+                continue;
+            }
+
+            bool needsResourceFlags = (in.before.access == AccessBits::NONE && in.before.stages != StageBits::NONE)
+                || (in.after.access == AccessBits::NONE && in.after.stages != StageBits::NONE);
+            D3D12_RESOURCE_FLAGS resourceFlags = needsResourceFlags ? ((ID3D12Resource*)buffer)->GetDesc().Flags : D3D12_RESOURCE_FLAG_NONE;
+            BufferBarrierScope before = GetBufferBarrierScope(resourceFlags, in.before, false);
+            BufferBarrierScope after = GetBufferBarrierScope(resourceFlags, in.after, true);
+
+            D3D12_BUFFER_BARRIER& out = bufferBarriers[bufferBarrierNum++];
+            out.SyncBefore = before.sync;
+            out.SyncAfter = after.sync;
+            out.AccessBefore = before.access;
+            out.AccessAfter = after.access;
+            out.pResource = buffer;
+            out.Offset = 0;
+            out.Size = UINT64_MAX;
+        }
+
+        if (bufferBarrierNum) {
+            D3D12_BARRIER_GROUP* barrierGroup = &barrierGroups[barriersGroupsNum++];
+            barrierGroup->Type = D3D12_BARRIER_TYPE_BUFFER;
+            barrierGroup->NumBarriers = bufferBarrierNum;
+            barrierGroup->pBufferBarriers = bufferBarriers;
+        }
+
+        // Texture
+        bool isCopyList = m_CommandListType == D3D12_COMMAND_LIST_TYPE_COPY;
+        Scratch<D3D12_TEXTURE_BARRIER> textureBarriers = NRI_ALLOCATE_SCRATCH(m_Device, D3D12_TEXTURE_BARRIER, barrierDesc.textureNum * 2);
+        if (barrierDesc.textureNum) {
+            D3D12_BARRIER_GROUP* barrierGroup = &barrierGroups[barriersGroupsNum++];
+            barrierGroup->Type = D3D12_BARRIER_TYPE_TEXTURE;
+            barrierGroup->NumBarriers = 0;
+            barrierGroup->pTextureBarriers = textureBarriers;
+
+            for (uint32_t i = 0; i < barrierDesc.textureNum; i++) {
+                const TextureBarrierDesc& in = barrierDesc.textures[i];
+                const TextureD3D12& texture = *(TextureD3D12*)in.texture;
+                const TextureDesc& textureDesc = texture.GetDesc();
+                Dim_t mipNum = in.mipNum == REMAINING ? (textureDesc.mipNum - in.mipOffset) : in.mipNum;
+                Dim_t layerNum = in.layerNum == REMAINING ? (textureDesc.layerNum - in.layerOffset) : in.layerNum;
+                const FormatProps& formatProps = GetFormatProps(textureDesc.format);
+
+                D3D12_TEXTURE_BARRIER out = {};
+                out.pResource = texture;
+                out.Subresources.IndexOrFirstMipLevel = in.mipOffset;
+                out.Subresources.NumMipLevels = mipNum;
+                out.Subresources.FirstArraySlice = in.layerOffset;
+                out.Subresources.NumArraySlices = layerNum;
+
+                if (textureDesc.format == Format::NV12_UNORM || textureDesc.format == Format::P010_UNORM || textureDesc.format == Format::P016_UNORM) {
+                    bool isAllPlanes = in.planes == PlaneBits::ALL || (in.planes & PlaneBits::COLOR);
+                    bool plane0 = isAllPlanes || (in.planes & PlaneBits::PLANE_0);
+                    bool plane1 = isAllPlanes || (in.planes & PlaneBits::PLANE_1);
+                    out.Subresources.FirstPlane = plane0 ? 0 : 1;
+                    out.Subresources.NumPlanes = (plane0 && plane1) ? 2 : 1;
+                } else {
+                    if (in.planes == PlaneBits::ALL || (in.planes & PlaneBits::STENCIL)) { // fallthrough
+                        out.Subresources.NumPlanes += formatProps.isStencil ? 1 : 0;
+                        out.Subresources.FirstPlane = 1;
+                    }
+                    if (in.planes == PlaneBits::ALL || (in.planes & PlaneBits::DEPTH)) { // fallthrough
+                        out.Subresources.NumPlanes += formatProps.isDepth ? 1 : 0;
+                        out.Subresources.FirstPlane = 0;
+                    }
+                    if (in.planes == PlaneBits::ALL || (in.planes & PlaneBits::COLOR)) { // fallthrough
+                        out.Subresources.NumPlanes += (!formatProps.isDepth && !formatProps.isStencil) ? 1 : 0;
+                        out.Subresources.FirstPlane = 0;
+                    }
+                }
+
+                // https://microsoft.github.io/DirectX-Specs/d3d/D3D12EnhancedBarriers.html#d3d12_texture_barrier_flags
+                out.Flags = in.before.layout == Layout::UNDEFINED ? D3D12_TEXTURE_BARRIER_FLAG_DISCARD : D3D12_TEXTURE_BARRIER_FLAG_NONE; // TODO: verify that it works
+
+                bool attachmentResolve = (in.before.access | in.after.access) & RESOLVE_ATTACHMENT_ACCESS;
+                bool shaderResource = attachmentResolve && !(((ID3D12Resource*)texture)->GetDesc().Flags & D3D12_RESOURCE_FLAG_DENY_SHADER_RESOURCE);
+                bool splitPlanes = attachmentResolve && (formatProps.isDepth || formatProps.isStencil);
+                uint32_t planeNum = splitPlanes ? out.Subresources.NumPlanes : 1;
+                for (uint32_t plane = 0; plane < planeNum; plane++) {
+                    D3D12_TEXTURE_BARRIER& dst = textureBarriers[barrierGroup->NumBarriers++];
+                    dst = out;
+                    if (splitPlanes) {
+                        dst.Subresources.FirstPlane += plane;
+                        dst.Subresources.NumPlanes = 1;
+                    }
+
+                    PlaneBits planes = dst.Subresources.FirstPlane ? PlaneBits::STENCIL : PlaneBits::DEPTH;
+                    AccessLayoutStage before = GetResolveAttachmentState(in.before, textureDesc.format, planes, shaderResource);
+                    AccessLayoutStage after = GetResolveAttachmentState(in.after, textureDesc.format, planes, shaderResource);
+                    D3D12_BARRIER_ACCESS accessBefore = GetTextureBarrierAccessFlags(before);
+                    D3D12_BARRIER_ACCESS accessAfter = GetTextureBarrierAccessFlags(after);
+                    dst.SyncBefore = FixClearBarrierSync(GetBarrierSyncFlags(before.stages, before.access), accessBefore);
+                    dst.SyncAfter = FixClearBarrierSync(GetBarrierSyncFlags(after.stages, after.access), accessAfter);
+                    dst.AccessBefore = accessBefore;
+                    dst.AccessAfter = accessAfter;
+                    dst.LayoutBefore = GetBarrierLayout(before.layout, before.access, isCopyList || IsCopyQueue(in.srcQueue));
+                    dst.LayoutAfter = GetBarrierLayout(after.layout, after.access, isCopyList || IsCopyQueue(in.dstQueue));
+                }
+            }
+        }
+
+        if (videoBufferResourceBarrierNum) {
+            if (m_CommandListType == D3D12_COMMAND_LIST_TYPE_VIDEO_DECODE)
+                GetVideoDecodeCommandList()->ResourceBarrier(videoBufferResourceBarrierNum, videoBufferResourceBarriers);
+            else if (m_CommandListType == D3D12_COMMAND_LIST_TYPE_VIDEO_ENCODE)
+                GetVideoEncodeCommandList()->ResourceBarrier(videoBufferResourceBarrierNum, videoBufferResourceBarriers);
+            else
+                GetGraphicsCommandList()->ResourceBarrier(videoBufferResourceBarrierNum, videoBufferResourceBarriers);
+        }
+
+        if (!barriersGroupsNum) {
+            return;
+        }
+
+        if (m_CommandListType == D3D12_COMMAND_LIST_TYPE_VIDEO_DECODE)
+            GetVideoDecodeCommandList()->Barrier(barriersGroupsNum, barrierGroups);
+        else if (m_CommandListType == D3D12_COMMAND_LIST_TYPE_VIDEO_ENCODE)
+            GetVideoEncodeCommandList()->Barrier(barriersGroupsNum, barrierGroups);
+        else
+            GetGraphicsCommandList()->Barrier(barriersGroupsNum, barrierGroups);
+    } else
+#endif
+    { // Legacy barriers
+        // Count
+        uint32_t barrierNum = barrierDesc.bufferNum;
+
+        for (uint32_t i = 0; i < barrierDesc.textureNum; i++) {
+            const TextureBarrierDesc& barrier = barrierDesc.textures[i];
+            const TextureD3D12& texture = *(TextureD3D12*)barrier.texture;
+            const TextureDesc& textureDesc = texture.GetDesc();
+            Dim_t mipNum = barrier.mipNum == REMAINING ? (textureDesc.mipNum - barrier.mipOffset) : barrier.mipNum;
+            Dim_t layerNum = barrier.layerNum == REMAINING ? (textureDesc.layerNum - barrier.layerOffset) : barrier.layerNum;
+            bool attachmentResolve = (barrier.before.access | barrier.after.access) & RESOLVE_ATTACHMENT_ACCESS;
+            if (attachmentResolve)
+                barrierNum += layerNum * mipNum * 2;
+            else if (layerNum == textureDesc.layerNum && mipNum == textureDesc.mipNum && barrier.planes == PlaneBits::ALL)
+                barrierNum++;
+            else
+                barrierNum += layerNum * mipNum * GetLegacyBarrierPlaneNum(textureDesc.format, barrier.planes);
+        }
+
+        bool isGlobalUavBarrierNeeded = false;
+        for (uint32_t i = 0; i < barrierDesc.globalNum && !isGlobalUavBarrierNeeded; i++) {
+            const GlobalBarrierDesc& barrier = barrierDesc.globals[i];
+            if ((barrier.before.access & AccessBits::SHADER_RESOURCE_STORAGE) && (barrier.after.access & AccessBits::SHADER_RESOURCE_STORAGE))
+                isGlobalUavBarrierNeeded = true;
+        }
+
+        if (isGlobalUavBarrierNeeded)
+            barrierNum++;
+
+        if (!barrierNum)
+            return;
+
+        // Gather
+        Scratch<D3D12_RESOURCE_BARRIER> barriers = NRI_ALLOCATE_SCRATCH(m_Device, D3D12_RESOURCE_BARRIER, barrierNum);
+        memset(barriers, 0, sizeof(D3D12_RESOURCE_BARRIER) * barrierNum);
+
+        D3D12_RESOURCE_BARRIER* ptr = barriers;
+        D3D12_COMMAND_LIST_TYPE commandListType = m_CommandListType;
+
+        for (uint32_t i = 0; i < barrierDesc.bufferNum; i++) {
+            const BufferBarrierDesc& barrier = barrierDesc.buffers[i];
+            ptr += AddResourceBarrier(commandListType, *((BufferD3D12*)barrier.buffer), barrier.before.access, barrier.after.access, *ptr, 0);
+        }
+
+        for (uint32_t i = 0; i < barrierDesc.textureNum; i++) {
+            const TextureBarrierDesc& barrier = barrierDesc.textures[i];
+            const TextureD3D12& texture = *(TextureD3D12*)barrier.texture;
+            const TextureDesc& textureDesc = texture.GetDesc();
+            Dim_t mipNum = barrier.mipNum == REMAINING ? (textureDesc.mipNum - barrier.mipOffset) : barrier.mipNum;
+            Dim_t layerNum = barrier.layerNum == REMAINING ? (textureDesc.layerNum - barrier.layerOffset) : barrier.layerNum;
+            bool attachmentResolve = (barrier.before.access | barrier.after.access) & RESOLVE_ATTACHMENT_ACCESS;
+            if (attachmentResolve) {
+                bool shaderResource = !(((ID3D12Resource*)texture)->GetDesc().Flags & D3D12_RESOURCE_FLAG_DENY_SHADER_RESOURCE);
+                const FormatProps& formatProps = GetFormatProps(textureDesc.format);
+                PlaneBits planes[] = {formatProps.isDepth ? PlaneBits::DEPTH : PlaneBits::COLOR, PlaneBits::STENCIL};
+                uint32_t planeNum = formatProps.isStencil ? 2 : 1;
+                for (uint32_t plane = 0; plane < planeNum; plane++) {
+                    if (barrier.planes != PlaneBits::ALL && !(barrier.planes & planes[plane]))
+                        continue;
+
+                    AccessLayoutStage before = GetResolveAttachmentState(barrier.before, textureDesc.format, planes[plane], shaderResource);
+                    AccessLayoutStage after = GetResolveAttachmentState(barrier.after, textureDesc.format, planes[plane], shaderResource);
+                    for (Dim_t layer = 0; layer < layerNum; layer++) {
+                        for (Dim_t mip = 0; mip < mipNum; mip++) {
+                            uint32_t subresource = GetSubresourceIndex(barrier.layerOffset + layer, textureDesc.layerNum, barrier.mipOffset + mip, textureDesc.mipNum, planes[plane]);
+                            ptr += AddResourceBarrier(commandListType, texture, before.access, after.access, *ptr, subresource);
+                        }
+                    }
+                }
+            } else if (layerNum == textureDesc.layerNum && mipNum == textureDesc.mipNum && barrier.planes == PlaneBits::ALL)
+                ptr += AddResourceBarrier(commandListType, texture, barrier.before.access, barrier.after.access, *ptr, D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES);
+            else {
+                uint32_t planeNum = GetLegacyBarrierPlaneNum(textureDesc.format, barrier.planes);
+                for (uint32_t plane = 0; plane < planeNum; plane++) {
+                    PlaneBits planes = planeNum == 1 ? barrier.planes : (plane ? PlaneBits::PLANE_1 : PlaneBits::PLANE_0);
+                    for (Dim_t layer = 0; layer < layerNum; layer++) {
+                        for (Dim_t mip = 0; mip < mipNum; mip++) {
+                            uint32_t subresource = GetSubresourceIndex(barrier.layerOffset + layer, textureDesc.layerNum, barrier.mipOffset + mip, textureDesc.mipNum, planes);
+                            ptr += AddResourceBarrier(commandListType, texture, barrier.before.access, barrier.after.access, *ptr, subresource);
+                        }
+                    }
+                }
+            }
+        }
+
+        if (isGlobalUavBarrierNeeded) {
+            ptr->Type = D3D12_RESOURCE_BARRIER_TYPE_UAV;
+            ptr->UAV.pResource = nullptr;
+            ptr++;
+        }
+
+        barrierNum = (uint32_t)(ptr - (D3D12_RESOURCE_BARRIER*)barriers);
+        if (!barrierNum)
+            return;
+
+        if (m_CommandListType == D3D12_COMMAND_LIST_TYPE_VIDEO_DECODE)
+            GetVideoDecodeCommandList()->ResourceBarrier(barrierNum, barriers);
+        else if (m_CommandListType == D3D12_COMMAND_LIST_TYPE_VIDEO_ENCODE)
+            GetVideoEncodeCommandList()->ResourceBarrier(barrierNum, barriers);
+        else
+            GetGraphicsCommandList()->ResourceBarrier(barrierNum, barriers);
+    }
+}
+
+NRI_INLINE void CommandBufferD3D12::ResetQueries(QueryPool& queryPool, uint32_t, uint32_t) {
+    QueryPoolD3D12& queryPoolD3D12 = (QueryPoolD3D12&)queryPool;
+    if (queryPoolD3D12.GetType() >= QUERY_TYPE_ACCELERATION_STRUCTURE_SIZE) {
+        // TODO: "bufferForAccelerationStructuresSizes" is completely hidden from a user, transition needs to be done under the hood.
+        // "ResetQueries" is a good indicator that next call will be "CmdWrite*Sizes" where UAV state is needed
+#if NRI_ENABLE_AGILITY_SDK_SUPPORT
+        if (m_Device.GetDesc().features.enhancedBarriers) {
+            D3D12_BUFFER_BARRIER barrier = {};
+            barrier.SyncBefore = D3D12_BARRIER_SYNC_COPY;
+            barrier.SyncAfter = D3D12_BARRIER_SYNC_EMIT_RAYTRACING_ACCELERATION_STRUCTURE_POSTBUILD_INFO;
+            barrier.AccessBefore = D3D12_BARRIER_ACCESS_COPY_SOURCE;
+            barrier.AccessAfter = D3D12_BARRIER_ACCESS_UNORDERED_ACCESS;
+            barrier.pResource = queryPoolD3D12.GetBufferForAccelerationStructuresSizes();
+            barrier.Offset = 0; // TODO: would be good to use "offset and "num", but API says "must be 0 and UINT64_MAX"
+            barrier.Size = UINT64_MAX;
+
+            D3D12_BARRIER_GROUP barrierGroup = {};
+            barrierGroup.Type = D3D12_BARRIER_TYPE_BUFFER;
+            barrierGroup.NumBarriers = 1;
+            barrierGroup.pBufferBarriers = &barrier;
+
+            GetGraphicsCommandList()->Barrier(1, &barrierGroup);
+        } else
+#endif
+        {
+            D3D12_RESOURCE_BARRIER resourceBarrier = {};
+            resourceBarrier.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
+            resourceBarrier.Transition.pResource = queryPoolD3D12.GetBufferForAccelerationStructuresSizes();
+            resourceBarrier.Transition.StateBefore = D3D12_RESOURCE_STATE_COPY_SOURCE;
+            resourceBarrier.Transition.StateAfter = D3D12_RESOURCE_STATE_UNORDERED_ACCESS;
+
+            GetGraphicsCommandList()->ResourceBarrier(1, &resourceBarrier);
+        }
+    }
+}
+
+NRI_INLINE void CommandBufferD3D12::BeginQuery(QueryPool& queryPool, uint32_t offset) {
+    QueryPoolD3D12& queryPoolD3D12 = (QueryPoolD3D12&)queryPool;
+    GetGraphicsCommandList()->BeginQuery(queryPoolD3D12, queryPoolD3D12.GetType(), offset);
+}
+
+NRI_INLINE void CommandBufferD3D12::EndQuery(QueryPool& queryPool, uint32_t offset) {
+    QueryPoolD3D12& queryPoolD3D12 = (QueryPoolD3D12&)queryPool;
+    GetGraphicsCommandList()->EndQuery(queryPoolD3D12, queryPoolD3D12.GetType(), offset);
+}
+
+NRI_INLINE void CommandBufferD3D12::CopyQueries(const QueryPool& queryPool, uint32_t offset, uint32_t num, Buffer& buffer, uint64_t alignedBufferOffset) {
+    QueryPoolD3D12& queryPoolD3D12 = (QueryPoolD3D12&)queryPool;
+    const BufferD3D12& bufferD3D12 = (BufferD3D12&)buffer;
+    if (queryPoolD3D12.GetType() >= QUERY_TYPE_ACCELERATION_STRUCTURE_SIZE) {
+        uint64_t srcOffset = offset * queryPoolD3D12.GetQuerySize();
+        uint64_t size = num * queryPoolD3D12.GetQuerySize();
+        ID3D12Resource* bufferSrc = queryPoolD3D12.GetBufferForAccelerationStructuresSizes();
+
+        // TODO: "bufferForAccelerationStructuresSizes" is completely hidden from a user, transition needs to be done under the hood.
+        // Let's naively assume that "CopyQueries" can be called only once after potentially multiple "CmdWrite*Sizes"
+#if NRI_ENABLE_AGILITY_SDK_SUPPORT
+        if (m_Device.GetDesc().features.enhancedBarriers) {
+            D3D12_BUFFER_BARRIER barrier = {};
+            barrier.SyncBefore = D3D12_BARRIER_SYNC_EMIT_RAYTRACING_ACCELERATION_STRUCTURE_POSTBUILD_INFO;
+            barrier.SyncAfter = D3D12_BARRIER_SYNC_COPY;
+            barrier.AccessBefore = D3D12_BARRIER_ACCESS_UNORDERED_ACCESS;
+            barrier.AccessAfter = D3D12_BARRIER_ACCESS_COPY_SOURCE;
+            barrier.pResource = queryPoolD3D12.GetBufferForAccelerationStructuresSizes();
+            barrier.Offset = 0; // TODO: would be good to use "offset and "num", but API says "must be 0 and UINT64_MAX"
+            barrier.Size = UINT64_MAX;
+
+            D3D12_BARRIER_GROUP barrierGroup = {};
+            barrierGroup.Type = D3D12_BARRIER_TYPE_BUFFER;
+            barrierGroup.NumBarriers = 1;
+            barrierGroup.pBufferBarriers = &barrier;
+
+            GetGraphicsCommandList()->Barrier(1, &barrierGroup);
+        } else
+#endif
+        {
+            D3D12_RESOURCE_BARRIER barrier = {};
+            barrier.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
+            barrier.Transition.pResource = bufferSrc;
+            barrier.Transition.StateBefore = D3D12_RESOURCE_STATE_UNORDERED_ACCESS;
+            barrier.Transition.StateAfter = D3D12_RESOURCE_STATE_COPY_SOURCE;
+
+            GetGraphicsCommandList()->ResourceBarrier(1, &barrier);
+        }
+
+        GetGraphicsCommandList()->CopyBufferRegion(bufferD3D12, alignedBufferOffset, bufferSrc, srcOffset, size);
+    } else
+        GetGraphicsCommandList()->ResolveQueryData(queryPoolD3D12, queryPoolD3D12.GetType(), offset, num, bufferD3D12, alignedBufferOffset);
+}
+
+NRI_INLINE void CommandBufferD3D12::BeginAnnotation(const char* name, uint32_t bgra) {
+    if (m_Device.HasPix())
+        m_Device.GetPix().BeginEventOnCommandList(GetGraphicsCommandList(), bgra, name);
+    else
+        PIXBeginEvent(GetGraphicsCommandList(), bgra, name);
+}
+
+NRI_INLINE void CommandBufferD3D12::EndAnnotation() {
+    if (m_Device.HasPix())
+        m_Device.GetPix().EndEventOnCommandList(GetGraphicsCommandList());
+    else
+        PIXEndEvent(GetGraphicsCommandList());
+}
+
+NRI_INLINE void CommandBufferD3D12::Annotation(const char* name, uint32_t bgra) {
+    if (m_Device.HasPix())
+        m_Device.GetPix().SetMarkerOnCommandList(GetGraphicsCommandList(), bgra, name);
+    else
+        PIXSetMarker(GetGraphicsCommandList(), bgra, name);
+}
+
+NRI_INLINE void CommandBufferD3D12::BuildTopLevelAccelerationStructures(const BuildTopLevelAccelerationStructureDesc* buildTopLevelAccelerationStructureDescs, uint32_t buildTopLevelAccelerationStructureDescNum) {
+    static_assert(sizeof(D3D12_RAYTRACING_INSTANCE_DESC) == sizeof(TopLevelInstance), "Mismatched sizeof");
+
+    for (uint32_t i = 0; i < buildTopLevelAccelerationStructureDescNum; i++) {
+        const BuildTopLevelAccelerationStructureDesc& in = buildTopLevelAccelerationStructureDescs[i];
+        AccelerationStructureD3D12* dst = (AccelerationStructureD3D12*)in.dst;
+        AccelerationStructureD3D12* src = (AccelerationStructureD3D12*)in.src;
+
+        D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_DESC out = {};
+        out.DestAccelerationStructureData = dst->GetHandle();
+        out.ScratchAccelerationStructureData = GetBufferAddress(in.scratchBuffer, in.scratchOffset);
+        out.Inputs.Type = D3D12_RAYTRACING_ACCELERATION_STRUCTURE_TYPE_TOP_LEVEL;
+        out.Inputs.Flags = GetAccelerationStructureFlags(dst->GetFlags());
+        out.Inputs.NumDescs = in.instanceNum;
+        out.Inputs.DescsLayout = D3D12_ELEMENTS_LAYOUT_ARRAY;
+        out.Inputs.InstanceDescs = GetBufferAddress(in.instanceBuffer, in.instanceOffset);
+
+        if (in.src) {
+            out.SourceAccelerationStructureData = src->GetHandle();
+            out.Inputs.Flags |= D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BUILD_FLAG_PERFORM_UPDATE;
+        }
+
+        GetGraphicsCommandList()->BuildRaytracingAccelerationStructure(&out, 0, nullptr);
+    }
+}
+
+NRI_INLINE void CommandBufferD3D12::BuildBottomLevelAccelerationStructures(const BuildBottomLevelAccelerationStructureDesc* buildBottomLevelAccelerationStructureDescs, uint32_t buildBottomLevelAccelerationStructureDescNum) {
+    // Scratch memory
+    uint32_t geometryMaxNum = 0;
+    uint32_t micromapMaxNum = 0;
+
+    for (uint32_t i = 0; i < buildBottomLevelAccelerationStructureDescNum; i++) {
+        const BuildBottomLevelAccelerationStructureDesc& desc = buildBottomLevelAccelerationStructureDescs[i];
+        uint32_t micromapNum = 0;
+        for (uint32_t j = 0; j < desc.geometryNum; j++) {
+            const BottomLevelGeometryDesc& geometryDesc = desc.geometries[j];
+            if (geometryDesc.type == BottomLevelGeometryType::TRIANGLES && geometryDesc.triangles.micromap)
+                micromapNum++;
+        }
+
+        geometryMaxNum = std::max(geometryMaxNum, desc.geometryNum);
+        micromapMaxNum = std::max(micromapMaxNum, micromapNum);
+    }
+
+    Scratch<D3D12_RAYTRACING_GEOMETRY_DESC> geometryDescs = NRI_ALLOCATE_SCRATCH(m_Device, D3D12_RAYTRACING_GEOMETRY_DESC, geometryMaxNum);
+    Scratch<D3D12_RAYTRACING_GEOMETRY_TRIANGLES_DESC> trianglesDescs = NRI_ALLOCATE_SCRATCH(m_Device, D3D12_RAYTRACING_GEOMETRY_TRIANGLES_DESC, micromapMaxNum);
+    Scratch<D3D12_RAYTRACING_GEOMETRY_OMM_LINKAGE_DESC> ommDescs = NRI_ALLOCATE_SCRATCH(m_Device, D3D12_RAYTRACING_GEOMETRY_OMM_LINKAGE_DESC, micromapMaxNum);
+
+    // 1 by 1
+    for (uint32_t i = 0; i < buildBottomLevelAccelerationStructureDescNum; i++) {
+        const BuildBottomLevelAccelerationStructureDesc& in = buildBottomLevelAccelerationStructureDescs[i];
+        AccelerationStructureD3D12* dst = (AccelerationStructureD3D12*)in.dst;
+        AccelerationStructureD3D12* src = (AccelerationStructureD3D12*)in.src;
+
+        D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_DESC out = {};
+        out.DestAccelerationStructureData = dst->GetHandle();
+        out.ScratchAccelerationStructureData = GetBufferAddress(in.scratchBuffer, in.scratchOffset);
+        out.Inputs.Type = D3D12_RAYTRACING_ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL;
+        out.Inputs.Flags = GetAccelerationStructureFlags(dst->GetFlags());
+        out.Inputs.NumDescs = in.geometryNum;
+        out.Inputs.DescsLayout = D3D12_ELEMENTS_LAYOUT_ARRAY;
+        out.Inputs.pGeometryDescs = geometryDescs;
+
+        if (in.src) {
+            out.SourceAccelerationStructureData = src->GetHandle();
+            out.Inputs.Flags |= D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BUILD_FLAG_PERFORM_UPDATE;
+        }
+
+        ConvertBottomLevelGeometries(in.geometries, in.geometryNum, geometryDescs, trianglesDescs, ommDescs);
+
+        GetGraphicsCommandList()->BuildRaytracingAccelerationStructure(&out, 0, nullptr);
+    }
+}
+
+NRI_INLINE void CommandBufferD3D12::BuildMicromaps(const BuildMicromapDesc* buildMicromapDescs, uint32_t buildMicromapDescNum) {
+#if NRI_ENABLE_AGILITY_SDK_SUPPORT
+    static_assert(sizeof(MicromapTriangle) == sizeof(D3D12_RAYTRACING_OPACITY_MICROMAP_DESC), "Type mismatch");
+
+    uint32_t usageMaxNum = 0;
+    for (uint32_t i = 0; i < buildMicromapDescNum; i++)
+        usageMaxNum = std::max(usageMaxNum, ((MicromapD3D12*)buildMicromapDescs[i].dst)->GetUsageNum());
+
+    Scratch<D3D12_RAYTRACING_OPACITY_MICROMAP_HISTOGRAM_ENTRY> usages = NRI_ALLOCATE_SCRATCH(m_Device, D3D12_RAYTRACING_OPACITY_MICROMAP_HISTOGRAM_ENTRY, usageMaxNum);
+    for (uint32_t i = 0; i < buildMicromapDescNum; i++) {
+        const BuildMicromapDesc& in = buildMicromapDescs[i];
+        MicromapD3D12* dst = (MicromapD3D12*)in.dst;
+
+        for (uint32_t j = 0; j < dst->GetUsageNum(); j++)
+            usages[j] = dst->GetUsages()[j];
+
+        D3D12_RAYTRACING_OPACITY_MICROMAP_ARRAY_DESC opacityMicromapArrayDesc = {};
+        opacityMicromapArrayDesc.NumOmmHistogramEntries = dst->GetUsageNum();
+        opacityMicromapArrayDesc.pOmmHistogram = usages;
+        opacityMicromapArrayDesc.InputBuffer = GetBufferAddress(in.dataBuffer, in.dataOffset);
+        opacityMicromapArrayDesc.PerOmmDescs.StartAddress = GetBufferAddress(in.triangleBuffer, in.triangleOffset);
+        opacityMicromapArrayDesc.PerOmmDescs.StrideInBytes = sizeof(MicromapTriangle);
+
+        D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_DESC out = {};
+        out.DestAccelerationStructureData = dst->GetHandle();
+        out.ScratchAccelerationStructureData = GetBufferAddress(in.scratchBuffer, in.scratchOffset);
+        out.Inputs.Type = D3D12_RAYTRACING_ACCELERATION_STRUCTURE_TYPE_OPACITY_MICROMAP_ARRAY;
+        out.Inputs.Flags = GetMicromapFlags(dst->GetFlags());
+        out.Inputs.NumDescs = 1;
+        out.Inputs.DescsLayout = D3D12_ELEMENTS_LAYOUT_ARRAY; // TODO: "D3D12_ELEMENTS_LAYOUT_ARRAY_OF_POINTERS" support?
+        out.Inputs.pOpacityMicromapArrayDesc = &opacityMicromapArrayDesc;
+
+        GetGraphicsCommandList()->BuildRaytracingAccelerationStructure(&out, 0, nullptr);
+    }
+#else
+    MaybeUnused(buildMicromapDescs, buildMicromapDescNum);
+#endif
+}
+
+NRI_INLINE void CommandBufferD3D12::CopyAccelerationStructure(AccelerationStructure& dst, const AccelerationStructure& src, CopyMode copyMode) {
+    GetGraphicsCommandList()->CopyRaytracingAccelerationStructure(((AccelerationStructureD3D12&)dst).GetHandle(), ((AccelerationStructureD3D12&)src).GetHandle(), GetCopyMode(copyMode));
+}
+
+NRI_INLINE void CommandBufferD3D12::CopyMicromap(Micromap& dst, const Micromap& src, CopyMode copyMode) {
+    GetGraphicsCommandList()->CopyRaytracingAccelerationStructure(((MicromapD3D12&)dst).GetHandle(), ((MicromapD3D12&)src).GetHandle(), GetCopyMode(copyMode));
+}
+
+NRI_INLINE void CommandBufferD3D12::WriteAccelerationStructureSizes(const AccelerationStructure* const* accelerationStructures, uint32_t accelerationStructureNum, QueryPool& queryPool, uint32_t queryPoolOffset) {
+    Scratch<D3D12_GPU_VIRTUAL_ADDRESS> virtualAddresses = NRI_ALLOCATE_SCRATCH(m_Device, D3D12_GPU_VIRTUAL_ADDRESS, accelerationStructureNum);
+    for (uint32_t i = 0; i < accelerationStructureNum; i++)
+        virtualAddresses[i] = ((AccelerationStructureD3D12*)accelerationStructures[i])->GetHandle();
+
+    QueryPoolD3D12& queryPoolD3D12 = (QueryPoolD3D12&)queryPool;
+    ID3D12Resource* buffer = queryPoolD3D12.GetBufferForAccelerationStructuresSizes();
+
+    D3D12_RAYTRACING_ACCELERATION_STRUCTURE_POSTBUILD_INFO_DESC postbuildInfo = {};
+    postbuildInfo.DestBuffer = buffer->GetGPUVirtualAddress() + (uint64_t)queryPoolOffset * queryPoolD3D12.GetQuerySize();
+
+    if (queryPoolD3D12.GetType() == QUERY_TYPE_ACCELERATION_STRUCTURE_SIZE)
+        postbuildInfo.InfoType = D3D12_RAYTRACING_ACCELERATION_STRUCTURE_POSTBUILD_INFO_CURRENT_SIZE;
+    else
+        postbuildInfo.InfoType = D3D12_RAYTRACING_ACCELERATION_STRUCTURE_POSTBUILD_INFO_COMPACTED_SIZE;
+
+    GetGraphicsCommandList()->EmitRaytracingAccelerationStructurePostbuildInfo(&postbuildInfo, accelerationStructureNum, virtualAddresses);
+}
+
+NRI_INLINE void CommandBufferD3D12::WriteMicromapSizes(const Micromap* const* micromaps, uint32_t micromapNum, QueryPool& queryPool, uint32_t queryPoolOffset) {
+    Scratch<D3D12_GPU_VIRTUAL_ADDRESS> virtualAddresses = NRI_ALLOCATE_SCRATCH(m_Device, D3D12_GPU_VIRTUAL_ADDRESS, micromapNum);
+    for (uint32_t i = 0; i < micromapNum; i++)
+        virtualAddresses[i] = ((MicromapD3D12*)micromaps[i])->GetHandle();
+
+    QueryPoolD3D12& queryPoolD3D12 = (QueryPoolD3D12&)queryPool;
+    ID3D12Resource* buffer = queryPoolD3D12.GetBufferForAccelerationStructuresSizes();
+
+    D3D12_RAYTRACING_ACCELERATION_STRUCTURE_POSTBUILD_INFO_DESC postbuildInfo = {};
+    postbuildInfo.DestBuffer = buffer->GetGPUVirtualAddress() + (uint64_t)queryPoolOffset * queryPoolD3D12.GetQuerySize();
+
+    if (queryPoolD3D12.GetType() == QUERY_TYPE_ACCELERATION_STRUCTURE_SIZE)
+        postbuildInfo.InfoType = D3D12_RAYTRACING_ACCELERATION_STRUCTURE_POSTBUILD_INFO_CURRENT_SIZE;
+    else
+        postbuildInfo.InfoType = D3D12_RAYTRACING_ACCELERATION_STRUCTURE_POSTBUILD_INFO_COMPACTED_SIZE;
+
+    GetGraphicsCommandList()->EmitRaytracingAccelerationStructurePostbuildInfo(&postbuildInfo, micromapNum, virtualAddresses);
+}
+
+NRI_INLINE void CommandBufferD3D12::DispatchRays(const DispatchRaysDesc& dispatchRaysDesc) {
+    D3D12_DISPATCH_RAYS_DESC desc = {};
+
+    desc.RayGenerationShaderRecord.StartAddress = (*(BufferD3D12*)dispatchRaysDesc.raygenShaderRecord.buffer).GetDeviceAddress() + dispatchRaysDesc.raygenShaderRecord.offset;
+    desc.RayGenerationShaderRecord.SizeInBytes = dispatchRaysDesc.raygenShaderRecord.size;
+
+    if (dispatchRaysDesc.missShaderBindingTable.buffer) {
+        desc.MissShaderTable.StartAddress = (*(BufferD3D12*)dispatchRaysDesc.missShaderBindingTable.buffer).GetDeviceAddress() + dispatchRaysDesc.missShaderBindingTable.offset;
+        desc.MissShaderTable.SizeInBytes = dispatchRaysDesc.missShaderBindingTable.size;
+        desc.MissShaderTable.StrideInBytes = dispatchRaysDesc.missShaderBindingTable.stride;
+    }
+
+    if (dispatchRaysDesc.hitShaderBindingTable.buffer) {
+        desc.HitGroupTable.StartAddress = (*(BufferD3D12*)dispatchRaysDesc.hitShaderBindingTable.buffer).GetDeviceAddress() + dispatchRaysDesc.hitShaderBindingTable.offset;
+        desc.HitGroupTable.SizeInBytes = dispatchRaysDesc.hitShaderBindingTable.size;
+        desc.HitGroupTable.StrideInBytes = dispatchRaysDesc.hitShaderBindingTable.stride;
+    }
+
+    if (dispatchRaysDesc.callableShaderBindingTable.buffer) {
+        desc.CallableShaderTable.StartAddress = (*(BufferD3D12*)dispatchRaysDesc.callableShaderBindingTable.buffer).GetDeviceAddress() + dispatchRaysDesc.callableShaderBindingTable.offset;
+        desc.CallableShaderTable.SizeInBytes = dispatchRaysDesc.callableShaderBindingTable.size;
+        desc.CallableShaderTable.StrideInBytes = dispatchRaysDesc.callableShaderBindingTable.stride;
+    }
+
+    desc.Width = dispatchRaysDesc.width;
+    desc.Height = dispatchRaysDesc.height;
+    desc.Depth = dispatchRaysDesc.depth;
+
+    GetGraphicsCommandList()->DispatchRays(&desc);
+}
+
+NRI_INLINE void CommandBufferD3D12::DispatchRaysIndirect(const Buffer& buffer, uint64_t offset) {
+    static_assert(sizeof(DispatchRaysIndirectDesc) == sizeof(D3D12_DISPATCH_RAYS_DESC));
+
+    GetGraphicsCommandList()->ExecuteIndirect(m_Device.GetDispatchRaysCommandSignature(), 1, (BufferD3D12&)buffer, offset, nullptr, 0);
+}
+
+NRI_INLINE void CommandBufferD3D12::DrawMeshTasks(const DrawMeshTasksDesc& drawMeshTasksDesc) {
+    GetGraphicsCommandList()->DispatchMesh(drawMeshTasksDesc.x, drawMeshTasksDesc.y, drawMeshTasksDesc.z);
+}
+
+NRI_INLINE void CommandBufferD3D12::DrawMeshTasksIndirect(const Buffer& buffer, uint64_t offset, uint32_t drawNum, uint32_t stride, const Buffer* countBuffer, uint64_t countBufferOffset) {
+    static_assert(sizeof(DrawMeshTasksDesc) == sizeof(D3D12_DISPATCH_MESH_ARGUMENTS));
+
+    ID3D12Resource* pCountBuffer = nullptr;
+    if (countBuffer)
+        pCountBuffer = *(BufferD3D12*)countBuffer;
+
+    GetGraphicsCommandList()->ExecuteIndirect(m_Device.GetDrawMeshCommandSignature(stride), drawNum, (BufferD3D12&)buffer, offset, pCountBuffer, countBufferOffset);
 }
 
 NRI_INLINE void CommandBufferD3D12::DecodeVideo(const VideoDecodeDesc& videoDecodeDesc) {
@@ -2076,1236 +3265,47 @@ NRI_INLINE void CommandBufferD3D12::EncodeVideo(const VideoEncodeDesc& videoEnco
 #endif
 }
 
-NRI_INLINE void CommandBufferD3D12::SetViewports(const Viewport* viewports, uint32_t viewportNum) {
-    Scratch<D3D12_VIEWPORT> d3dViewports = NRI_ALLOCATE_SCRATCH(m_Device, D3D12_VIEWPORT, viewportNum);
-    for (uint32_t i = 0; i < viewportNum; i++) {
-        const Viewport& in = viewports[i];
-        D3D12_VIEWPORT& out = d3dViewports[i];
-        out.TopLeftX = in.x;
-        out.TopLeftY = in.y;
-        out.Width = in.width;
-        out.Height = in.height;
-        out.MinDepth = in.depthMin;
-        out.MaxDepth = in.depthMax;
+NRI_INLINE Result CommandBufferD3D12::Begin(const DescriptorPool* descriptorPool) {
+    if (m_CommandListType == D3D12_COMMAND_LIST_TYPE_VIDEO_DECODE) {
+        HRESULT hr = GetVideoDecodeCommandList()->Reset(m_CommandAllocator);
+        NRI_RETURN_ON_BAD_HRESULT(&m_Device, hr, "ID3D12VideoDecodeCommandList::Reset");
 
-        // Origin bottom-left requires flipping
-        if (in.originBottomLeft) {
-            out.TopLeftY += in.height;
-            out.Height = -in.height;
-        }
+        return Result::SUCCESS;
     }
 
-    GetGraphicsCommandList()->RSSetViewports(viewportNum, d3dViewports);
-}
+    if (m_CommandListType == D3D12_COMMAND_LIST_TYPE_VIDEO_ENCODE) {
+        HRESULT hr = GetVideoEncodeCommandList()->Reset(m_CommandAllocator);
+        NRI_RETURN_ON_BAD_HRESULT(&m_Device, hr, "ID3D12VideoEncodeCommandList::Reset");
 
-NRI_INLINE void CommandBufferD3D12::SetScissors(const Rect* rects, uint32_t rectNum) {
-    Scratch<D3D12_RECT> d3dRects = NRI_ALLOCATE_SCRATCH(m_Device, D3D12_RECT, rectNum);
-    ConvertRects(rects, rectNum, d3dRects);
-
-    GetGraphicsCommandList()->RSSetScissorRects(rectNum, d3dRects);
-}
-
-NRI_INLINE void CommandBufferD3D12::SetDepthBounds(float boundsMin, float boundsMax) {
-    GetGraphicsCommandList()->OMSetDepthBounds(boundsMin, boundsMax);
-}
-
-NRI_INLINE void CommandBufferD3D12::SetStencilReference(uint8_t frontRef, uint8_t backRef) {
-    MaybeUnused(backRef);
-#if NRI_ENABLE_AGILITY_SDK_SUPPORT
-    if (m_Device.GetDesc().features.independentFrontAndBackStencilReferenceAndMasks && m_Device.GetVersion() >= 8)
-        GetGraphicsCommandList()->OMSetFrontAndBackStencilRef(frontRef, backRef);
-    else
-#endif
-        GetGraphicsCommandList()->OMSetStencilRef(frontRef);
-}
-
-NRI_INLINE void CommandBufferD3D12::SetSampleLocations(const SampleLocation* locations, Sample_t locationNum, Sample_t sampleNum) {
-    static_assert(sizeof(D3D12_SAMPLE_POSITION) == sizeof(SampleLocation));
-
-    uint32_t pixelNum = locationNum / sampleNum;
-    GetGraphicsCommandList()->SetSamplePositions(sampleNum, pixelNum, (D3D12_SAMPLE_POSITION*)locations);
-}
-
-NRI_INLINE void CommandBufferD3D12::SetBlendConstants(const Color32f& color) {
-    GetGraphicsCommandList()->OMSetBlendFactor(&color.x);
-}
-
-NRI_INLINE void CommandBufferD3D12::SetShadingRate(const ShadingRateDesc& shadingRateDesc) {
-    D3D12_SHADING_RATE shadingRate = GetShadingRate(shadingRateDesc.shadingRate);
-    D3D12_SHADING_RATE_COMBINER shadingRateCombiners[2] = {
-        GetShadingRateCombiner(shadingRateDesc.primitiveCombiner),
-        GetShadingRateCombiner(shadingRateDesc.attachmentCombiner),
-    };
-
-    GetGraphicsCommandList()->RSSetShadingRate(shadingRate, shadingRateCombiners);
-}
-
-NRI_INLINE void CommandBufferD3D12::SetDepthBias(const DepthBiasDesc& depthBiasDesc) {
-    MaybeUnused(depthBiasDesc);
-#if NRI_ENABLE_AGILITY_SDK_SUPPORT
-    if (m_Device.GetVersion() >= 9)
-        GetGraphicsCommandList()->RSSetDepthBias(depthBiasDesc.constant, depthBiasDesc.clamp, depthBiasDesc.slope);
-#endif
-}
-
-NRI_INLINE void CommandBufferD3D12::ClearAttachments(const ClearAttachmentDesc* clearAttachmentDescs, uint32_t clearAttachmentDescNum, const Rect* rects, uint32_t rectNum) {
-    Scratch<D3D12_RECT> d3dRects = NRI_ALLOCATE_SCRATCH(m_Device, D3D12_RECT, rectNum);
-    ConvertRects(rects, rectNum, d3dRects);
-
-    for (uint32_t i = 0; i < clearAttachmentDescNum; i++) {
-        const ClearAttachmentDesc& clearAttachmentDesc = clearAttachmentDescs[i];
-        if (clearAttachmentDescs[i].planes & PlaneBits::COLOR) {
-            const DescriptorD3D12* attachment = m_RenderTargets[clearAttachmentDesc.colorAttachmentIndex].attachment;
-            D3D12_CPU_DESCRIPTOR_HANDLE handle = {attachment->GetDescriptorHandleCPU()};
-            Color32f color = GetRenderTargetClearColorD3D(attachment->GetFormat(), clearAttachmentDesc.value.color);
-            GetGraphicsCommandList()->ClearRenderTargetView(handle, &color.x, rectNum, d3dRects);
-        } else {
-            D3D12_CLEAR_FLAGS clearFlags = (D3D12_CLEAR_FLAGS)0;
-            if (clearAttachmentDesc.planes & PlaneBits::DEPTH)
-                clearFlags |= D3D12_CLEAR_FLAG_DEPTH;
-            if (clearAttachmentDesc.planes & PlaneBits::STENCIL)
-                clearFlags |= D3D12_CLEAR_FLAG_STENCIL;
-
-            const DescriptorD3D12* depthStencil = m_Depth.attachment ? m_Depth.attachment : m_Stencil.attachment;
-            D3D12_CPU_DESCRIPTOR_HANDLE handle = {depthStencil->GetDescriptorHandleCPU()};
-            GetGraphicsCommandList()->ClearDepthStencilView(handle, clearFlags, clearAttachmentDesc.value.depthStencil.depth, clearAttachmentDesc.value.depthStencil.stencil, rectNum, d3dRects);
-        }
-    }
-}
-
-NRI_INLINE void CommandBufferD3D12::ClearStorage(const ClearStorageDesc& clearStorageDesc) {
-    DescriptorSetD3D12* descriptorSet = m_DescriptorSets[clearStorageDesc.setIndex];
-    const DescriptorD3D12& descriptorD3D12 = *(DescriptorD3D12*)clearStorageDesc.descriptor;
-
-    // TODO: typed buffers are currently cleared according to the format, it seems to be more reliable than using integers for all buffers
-    const FormatProps& formatProps = GetFormatProps(descriptorD3D12.GetFormat());
-    DescriptorHandleGPU handleGPU = descriptorSet->GetDescriptorHandleGPU(clearStorageDesc.rangeIndex, clearStorageDesc.descriptorIndex);
-    DescriptorHandleCPU handleCPU = descriptorD3D12.GetDescriptorHandleCPU();
-    if (formatProps.isInteger)
-        GetGraphicsCommandList()->ClearUnorderedAccessViewUint({handleGPU}, {handleCPU}, descriptorD3D12.GetResource(), &clearStorageDesc.value.ui.x, 0, nullptr);
-    else
-        GetGraphicsCommandList()->ClearUnorderedAccessViewFloat({handleGPU}, {handleCPU}, descriptorD3D12.GetResource(), &clearStorageDesc.value.f.x, 0, nullptr);
-}
-
-NRI_INLINE void CommandBufferD3D12::BeginRendering(const RenderingDesc& renderingDesc) {
-    ResetAttachments();
-
-    std::array<D3D12_CPU_DESCRIPTOR_HANDLE, D3D12_SIMULTANEOUS_RENDER_TARGET_COUNT> renderTargets = {};
-    for (uint32_t i = 0; i < renderingDesc.colorNum; i++) {
-        const AttachmentDesc& attachmentDesc = renderingDesc.colors[i];
-
-        m_RenderTargets[i].attachment = (DescriptorD3D12*)attachmentDesc.descriptor;
-        m_RenderTargets[i].resolveDst = (DescriptorD3D12*)attachmentDesc.resolveDst;
-        m_RenderTargets[i].resolveOp = attachmentDesc.resolveOp;
-
-        renderTargets[i].ptr = m_RenderTargets[i].attachment->GetDescriptorHandleCPU();
+        return Result::SUCCESS;
     }
 
-    D3D12_CPU_DESCRIPTOR_HANDLE depthStencil = {};
-    if (renderingDesc.depth.descriptor) {
-        m_Depth.attachment = (DescriptorD3D12*)renderingDesc.depth.descriptor;
-        m_Depth.resolveDst = (DescriptorD3D12*)renderingDesc.depth.resolveDst;
-        m_Depth.resolveOp = renderingDesc.depth.resolveOp;
+    HRESULT hr = GetGraphicsCommandList()->Reset(m_CommandAllocator, nullptr);
+    NRI_RETURN_ON_BAD_HRESULT(&m_Device, hr, "ID3D12GraphicsCommandList::Reset");
 
-        depthStencil.ptr = m_Depth.attachment->GetDescriptorHandleCPU();
+    if (descriptorPool)
+        SetDescriptorPool(*descriptorPool);
 
-        const FormatProps& formatProps = GetFormatProps(m_Depth.attachment->GetFormat());
-        if (formatProps.isStencil)
-            m_Stencil = m_Depth;
-    }
-
-    if (renderingDesc.stencil.descriptor) { // it's safe to do it this way, since there are no "stencil-only" formats
-        m_Stencil.attachment = (DescriptorD3D12*)renderingDesc.stencil.descriptor;
-        m_Stencil.resolveDst = (DescriptorD3D12*)renderingDesc.stencil.resolveDst;
-        m_Stencil.resolveOp = renderingDesc.stencil.resolveOp;
-
-        depthStencil.ptr = m_Stencil.attachment->GetDescriptorHandleCPU();
-    }
-
-    GetGraphicsCommandList()->OMSetRenderTargets(renderingDesc.colorNum, renderTargets.data(), FALSE, depthStencil.ptr ? &depthStencil : nullptr);
-
-    for (uint32_t i = 0; i < renderingDesc.colorNum; i++) {
-        const AttachmentDesc& attachmentDesc = renderingDesc.colors[i];
-        if (attachmentDesc.loadOp == LoadOp::CLEAR) {
-            Color32f color = GetRenderTargetClearColorD3D(m_RenderTargets[i].attachment->GetFormat(), attachmentDesc.clearValue.color);
-            GetGraphicsCommandList()->ClearRenderTargetView(renderTargets[i], &color.x, 0, nullptr);
-        }
-    }
-
-    const AttachmentDesc& stencil = renderingDesc.stencil.descriptor ? renderingDesc.stencil : renderingDesc.depth;
-    D3D12_CLEAR_FLAGS clearFlags = (D3D12_CLEAR_FLAGS)0;
-
-    if (renderingDesc.depth.loadOp == LoadOp::CLEAR)
-        clearFlags |= D3D12_CLEAR_FLAG_DEPTH;
-
-    if (m_Stencil.attachment && stencil.loadOp == LoadOp::CLEAR)
-        clearFlags |= D3D12_CLEAR_FLAG_STENCIL;
-
-    if (clearFlags)
-        GetGraphicsCommandList()->ClearDepthStencilView(depthStencil, clearFlags, renderingDesc.depth.clearValue.depthStencil.depth, stencil.clearValue.depthStencil.stencil, 0, nullptr);
-
-    // Shading rate
-    if (m_Device.GetDesc().tiers.shadingRate >= 2) {
-        ID3D12Resource* shadingRateImage = nullptr;
-        if (renderingDesc.shadingRate) {
-            const DescriptorD3D12& descriptorD3D12 = *(DescriptorD3D12*)renderingDesc.shadingRate;
-            shadingRateImage = descriptorD3D12.GetResource();
-        }
-
-        GetGraphicsCommandList()->RSSetShadingRateImage(shadingRateImage);
-    }
-
-    // Multiview
-    if (m_Device.GetDesc().other.viewMaxNum > 1 && renderingDesc.viewMask)
-        GetGraphicsCommandList()->SetViewInstanceMask(renderingDesc.viewMask);
-
-    m_RenderPass = true;
-}
-
-NRI_INLINE void CommandBufferD3D12::EndRendering() {
-    uint32_t resourceBarrierNum = 0;
-    if (!m_Device.GetDesc().features.enhancedBarriers) {
-        for (const AttachmentDescD3D12& attachmentDesc : m_RenderTargets) {
-            if (attachmentDesc.resolveDst) {
-                const TexViewDesc& srcDesc = attachmentDesc.attachment->GetTexViewDesc();
-                resourceBarrierNum += srcDesc.layerNum;
-            }
-        }
-
-        if (m_Depth.resolveDst) {
-            const TexViewDesc& srcDesc = m_Depth.attachment->GetTexViewDesc();
-            resourceBarrierNum += srcDesc.layerNum;
-        }
-
-        if (m_Stencil.resolveDst) {
-            const TexViewDesc& srcDesc = m_Stencil.attachment->GetTexViewDesc();
-            resourceBarrierNum += srcDesc.layerNum;
-        }
-    }
-    Scratch<D3D12_RESOURCE_BARRIER> resourceBarriers = NRI_ALLOCATE_SCRATCH(m_Device, D3D12_RESOURCE_BARRIER, resourceBarrierNum * 2);
-    uint32_t barrierNum = 0;
-
-    constexpr uint32_t attachmentNum = D3D12_SIMULTANEOUS_RENDER_TARGET_COUNT + 2; // colors, depth and stencil
-#if NRI_ENABLE_AGILITY_SDK_SUPPORT
-    std::array<D3D12_TEXTURE_BARRIER, attachmentNum * 2> textureBarriers = {};
-
-    D3D12_BARRIER_GROUP barrierGroup = {};
-    barrierGroup.Type = D3D12_BARRIER_TYPE_TEXTURE;
-    barrierGroup.pTextureBarriers = textureBarriers.data();
-#endif
-
-    for (size_t i = 0; i < attachmentNum; i++) {
-        const AttachmentDescD3D12* attachmentDesc = &m_Stencil;
-        PlaneBits planeBits = PlaneBits::STENCIL;
-        if (i < m_RenderTargets.size()) {
-            attachmentDesc = &m_RenderTargets[i];
-            planeBits = PlaneBits::COLOR;
-        } else if (i == m_RenderTargets.size()) {
-            attachmentDesc = &m_Depth;
-            planeBits = PlaneBits::DEPTH;
-        }
-
-        if (!attachmentDesc->resolveDst)
-            continue;
-
-        DescriptorD3D12* resolveSrc = attachmentDesc->attachment;
-        DescriptorD3D12* resolveDst = attachmentDesc->resolveDst;
-#if NRI_ENABLE_AGILITY_SDK_SUPPORT
-        if (m_Device.GetDesc().features.enhancedBarriers) {
-            FillResolveBarrier(true, *resolveSrc, planeBits, textureBarriers[barrierNum++]);
-            FillResolveBarrier(false, *resolveDst, planeBits, textureBarriers[barrierNum++]);
-        } else
-#endif
-        {
-            const TexViewDesc& srcDesc = resolveSrc->GetTexViewDesc();
-            D3D12_RESOURCE_DESC srcResourceDesc = resolveSrc->GetResource()->GetDesc();
-
-            const TexViewDesc& dstDesc = resolveDst->GetTexViewDesc();
-            D3D12_RESOURCE_DESC dstResourceDesc = resolveDst->GetResource()->GetDesc();
-            for (uint32_t layer = 0; layer < srcDesc.layerNum; layer++) {
-                uint32_t srcSubresource = GetSubresourceIndex(srcDesc.layerOffset + layer, srcResourceDesc.DepthOrArraySize, srcDesc.mipOffset, srcResourceDesc.MipLevels, planeBits);
-                FillLegacyResolveBarrier(true, *resolveSrc, planeBits, srcSubresource, resourceBarriers[barrierNum++]);
-
-                uint32_t dstSubresource = GetSubresourceIndex(dstDesc.layerOffset + layer, dstResourceDesc.DepthOrArraySize, dstDesc.mipOffset, dstResourceDesc.MipLevels, planeBits);
-                FillLegacyResolveBarrier(false, *resolveDst, planeBits, dstSubresource, resourceBarriers[barrierNum++]);
-            }
-        }
-    }
-
-    if (barrierNum) {
-        // Barriers to "RESOLVE" state
-#if NRI_ENABLE_AGILITY_SDK_SUPPORT
-        barrierGroup.NumBarriers = barrierNum;
-        if (m_Device.GetDesc().features.enhancedBarriers)
-            GetGraphicsCommandList()->Barrier(1, &barrierGroup);
-        else
-#endif
-            GetGraphicsCommandList()->ResourceBarrier(barrierNum, resourceBarriers);
-
-        // Resolve
-        for (size_t i = 0; i < attachmentNum; i++) {
-            const AttachmentDescD3D12* attachmentDesc = &m_Stencil;
-            PlaneBits planeBits = PlaneBits::STENCIL;
-            if (i < m_RenderTargets.size()) {
-                attachmentDesc = &m_RenderTargets[i];
-                planeBits = PlaneBits::COLOR;
-            } else if (i == m_RenderTargets.size()) {
-                attachmentDesc = &m_Depth;
-                planeBits = PlaneBits::DEPTH;
-            }
-
-            if (!attachmentDesc->resolveDst)
-                continue;
-
-            D3D12_RESOLVE_MODE resolveMode = GetResolveOp(attachmentDesc->resolveOp);
-            const DxgiFormat& format = GetDxgiFormat(attachmentDesc->resolveDst->GetFormat());
-            ID3D12Resource* srcResource = attachmentDesc->attachment->GetResource();
-            D3D12_RESOURCE_DESC srcResourceDesc = srcResource->GetDesc();
-            const TexViewDesc& srcDesc = attachmentDesc->attachment->GetTexViewDesc();
-            uint32_t srcSubresource = GetSubresourceIndex(srcDesc.layerOffset, srcResourceDesc.DepthOrArraySize, srcDesc.mipOffset, srcResourceDesc.MipLevels, planeBits);
-
-            ID3D12Resource* dstResource = attachmentDesc->resolveDst->GetResource();
-            D3D12_RESOURCE_DESC dstResourceDesc = dstResource->GetDesc();
-            const TexViewDesc& dstDesc = attachmentDesc->resolveDst->GetTexViewDesc();
-            uint32_t dstSubresource = GetSubresourceIndex(dstDesc.layerOffset, dstResourceDesc.DepthOrArraySize, dstDesc.mipOffset, dstResourceDesc.MipLevels, planeBits);
-            for (uint32_t layer = 0; layer < srcDesc.layerNum; layer++) {
-                GetGraphicsCommandList()->ResolveSubresourceRegion(dstResource, dstSubresource, 0, 0, srcResource, srcSubresource, nullptr, format.typed, resolveMode);
-                srcSubresource += srcResourceDesc.MipLevels;
-                dstSubresource += dstResourceDesc.MipLevels;
-            }
-        }
-
-        // Restore state
-#if NRI_ENABLE_AGILITY_SDK_SUPPORT
-        if (m_Device.GetDesc().features.enhancedBarriers) {
-            for (uint32_t i = 0; i < barrierNum; i++) {
-                D3D12_TEXTURE_BARRIER& textureBarrier = textureBarriers[i];
-
-                std::swap(textureBarrier.SyncBefore, textureBarrier.SyncAfter);
-                std::swap(textureBarrier.AccessBefore, textureBarrier.AccessAfter);
-                std::swap(textureBarrier.LayoutBefore, textureBarrier.LayoutAfter);
-            }
-
-            GetGraphicsCommandList()->Barrier(1, &barrierGroup);
-        } else
-#endif
-        {
-            for (uint32_t i = 0; i < barrierNum; i++) {
-                D3D12_RESOURCE_BARRIER& resourceBarrier = resourceBarriers[i];
-
-                std::swap(resourceBarrier.Transition.StateAfter, resourceBarrier.Transition.StateBefore);
-            }
-
-            GetGraphicsCommandList()->ResourceBarrier(barrierNum, resourceBarriers);
-        }
-    }
+    m_PipelineLayout = nullptr;
+    m_PipelineBindPoint = BindPoint::INHERIT;
 
     ResetAttachments();
 
-    m_RenderPass = false;
+    return Result::SUCCESS;
 }
 
-NRI_INLINE void CommandBufferD3D12::SetVertexBuffers(uint32_t baseSlot, const VertexBufferDesc* vertexBufferDescs, uint32_t vertexBufferNum) {
-    Scratch<D3D12_VERTEX_BUFFER_VIEW> vertexBufferViews = NRI_ALLOCATE_SCRATCH(m_Device, D3D12_VERTEX_BUFFER_VIEW, vertexBufferNum);
-    for (uint32_t i = 0; i < vertexBufferNum; i++) {
-        const VertexBufferDesc& vertexBufferDesc = vertexBufferDescs[i];
-        const BufferD3D12* bufferD3D12 = (BufferD3D12*)vertexBufferDesc.buffer;
-        if (bufferD3D12) {
-            vertexBufferViews[i].BufferLocation = bufferD3D12->GetDeviceAddress() + vertexBufferDesc.offset;
-            vertexBufferViews[i].SizeInBytes = (uint32_t)(bufferD3D12->GetDesc().size - vertexBufferDesc.offset);
-            vertexBufferViews[i].StrideInBytes = vertexBufferDesc.stride;
-        } else {
-            vertexBufferViews[i].BufferLocation = 0;
-            vertexBufferViews[i].SizeInBytes = 0;
-            vertexBufferViews[i].StrideInBytes = 0;
-        }
-    }
-
-    GetGraphicsCommandList()->IASetVertexBuffers(baseSlot, vertexBufferNum, vertexBufferViews);
-}
-
-NRI_INLINE void CommandBufferD3D12::SetIndexBuffer(const Buffer& buffer, uint64_t offset, IndexType indexType) {
-    const BufferD3D12& bufferD3D12 = (BufferD3D12&)buffer;
-
-    D3D12_INDEX_BUFFER_VIEW indexBufferView;
-    indexBufferView.BufferLocation = bufferD3D12.GetDeviceAddress() + offset;
-    indexBufferView.SizeInBytes = (uint32_t)(bufferD3D12.GetDesc().size - offset);
-    indexBufferView.Format = indexType == IndexType::UINT16 ? DXGI_FORMAT_R16_UINT : DXGI_FORMAT_R32_UINT;
-
-    GetGraphicsCommandList()->IASetIndexBuffer(&indexBufferView);
-}
-
-NRI_INLINE void CommandBufferD3D12::SetPipelineLayout(BindPoint bindPoint, const PipelineLayout& pipelineLayout) {
-    const PipelineLayoutD3D12& pipelineLayoutD3D12 = (PipelineLayoutD3D12&)pipelineLayout;
-    if (bindPoint == BindPoint::GRAPHICS)
-        GetGraphicsCommandList()->SetGraphicsRootSignature(pipelineLayoutD3D12);
-    else
-        GetGraphicsCommandList()->SetComputeRootSignature(pipelineLayoutD3D12);
-
-    m_PipelineLayout = &pipelineLayoutD3D12;
-    m_PipelineBindPoint = bindPoint;
-}
-
-NRI_INLINE void CommandBufferD3D12::SetPipeline(const Pipeline& pipeline) {
-    PipelineD3D12* pipelineD3D12 = (PipelineD3D12*)&pipeline;
-    pipelineD3D12->Bind(GetGraphicsCommandList());
-}
-
-NRI_INLINE void CommandBufferD3D12::SetDescriptorPool(const DescriptorPool& descriptorPool) {
-    ((DescriptorPoolD3D12&)descriptorPool).Bind(GetGraphicsCommandList());
-}
-
-NRI_INLINE void CommandBufferD3D12::SetDescriptorSet(const SetDescriptorSetDesc& setDescriptorSetDesc) {
-    BindPoint bindPoint = setDescriptorSetDesc.bindPoint == BindPoint::INHERIT ? m_PipelineBindPoint : setDescriptorSetDesc.bindPoint;
-    m_PipelineLayout->SetDescriptorSet(GetGraphicsCommandList(), bindPoint, setDescriptorSetDesc);
-
-    m_DescriptorSets[setDescriptorSetDesc.setIndex] = (DescriptorSetD3D12*)setDescriptorSetDesc.descriptorSet;
-}
-
-NRI_INLINE void CommandBufferD3D12::SetRootConstants(const SetRootConstantsDesc& setRootConstantsDesc) {
-    BindPoint bindPoint = setRootConstantsDesc.bindPoint == BindPoint::INHERIT ? m_PipelineBindPoint : setRootConstantsDesc.bindPoint;
-    m_PipelineLayout->SetRootConstants(GetGraphicsCommandList(), bindPoint, setRootConstantsDesc);
-}
-
-NRI_INLINE void CommandBufferD3D12::SetRootDescriptor(const SetRootDescriptorDesc& setRootDescriptorDesc) {
-    BindPoint bindPoint = setRootDescriptorDesc.bindPoint == BindPoint::INHERIT ? m_PipelineBindPoint : setRootDescriptorDesc.bindPoint;
-    m_PipelineLayout->SetRootDescriptor(GetGraphicsCommandList(), bindPoint, setRootDescriptorDesc);
-}
-
-NRI_INLINE void CommandBufferD3D12::Draw(const DrawDesc& drawDesc) {
-    if (m_PipelineLayout && m_PipelineLayout->IsDrawParametersEmulationEnabled()) {
-        struct BaseVertexInstance {
-            uint32_t baseVertex;
-            uint32_t baseInstance;
-        } baseVertexInstance = {drawDesc.baseVertex, drawDesc.baseInstance};
-
-        GetGraphicsCommandList()->SetGraphicsRoot32BitConstants(m_PipelineLayout->GetDrawParametersRootConstantIndex(), 2, &baseVertexInstance, 0);
-    }
-
-    if (m_PipelineLayout && m_PipelineLayout->IsDrawIndexEmulationEnabled()) {
-        uint32_t drawIndex = 0;
-        GetGraphicsCommandList()->SetGraphicsRoot32BitConstants(m_PipelineLayout->GetDrawIndexRootConstantIndex(), 1, &drawIndex, 0);
-    }
-
-    GetGraphicsCommandList()->DrawInstanced(drawDesc.vertexNum, drawDesc.instanceNum, drawDesc.baseVertex, drawDesc.baseInstance);
-}
-
-NRI_INLINE void CommandBufferD3D12::DrawIndexed(const DrawIndexedDesc& drawIndexedDesc) {
-    if (m_PipelineLayout && m_PipelineLayout->IsDrawParametersEmulationEnabled()) {
-        struct BaseVertexInstance {
-            int32_t baseVertex;
-            uint32_t baseInstance;
-        } baseVertexInstance = {drawIndexedDesc.baseVertex, drawIndexedDesc.baseInstance};
-
-        GetGraphicsCommandList()->SetGraphicsRoot32BitConstants(m_PipelineLayout->GetDrawParametersRootConstantIndex(), 2, &baseVertexInstance, 0);
-    }
-
-    if (m_PipelineLayout && m_PipelineLayout->IsDrawIndexEmulationEnabled()) {
-        uint32_t drawIndex = 0;
-        GetGraphicsCommandList()->SetGraphicsRoot32BitConstants(m_PipelineLayout->GetDrawIndexRootConstantIndex(), 1, &drawIndex, 0);
-    }
-
-    GetGraphicsCommandList()->DrawIndexedInstanced(drawIndexedDesc.indexNum, drawIndexedDesc.instanceNum, drawIndexedDesc.baseIndex, drawIndexedDesc.baseVertex, drawIndexedDesc.baseInstance);
-}
-
-NRI_INLINE void CommandBufferD3D12::DrawIndirect(const Buffer& buffer, uint64_t offset, uint32_t drawNum, uint32_t stride, const Buffer* countBuffer, uint64_t countBufferOffset) {
-    ID3D12Resource* pCountBuffer = nullptr;
-    if (countBuffer)
-        pCountBuffer = *(BufferD3D12*)countBuffer;
-
-    GetGraphicsCommandList()->ExecuteIndirect(m_Device.GetDrawCommandSignature(m_PipelineLayout, stride), drawNum, (BufferD3D12&)buffer, offset, pCountBuffer, countBufferOffset);
-}
-
-NRI_INLINE void CommandBufferD3D12::DrawIndexedIndirect(const Buffer& buffer, uint64_t offset, uint32_t drawNum, uint32_t stride, const Buffer* countBuffer, uint64_t countBufferOffset) {
-    ID3D12Resource* pCountBuffer = nullptr;
-    if (countBuffer)
-        pCountBuffer = *(BufferD3D12*)countBuffer;
-
-    GetGraphicsCommandList()->ExecuteIndirect(m_Device.GetDrawIndexedCommandSignature(m_PipelineLayout, stride), drawNum, (BufferD3D12&)buffer, offset, pCountBuffer, countBufferOffset);
-}
-
-NRI_INLINE void CommandBufferD3D12::CopyBuffer(Buffer& dstBuffer, uint64_t dstOffset, const Buffer& srcBuffer, uint64_t srcOffset, uint64_t size) {
-    if (size == WHOLE_SIZE)
-        size = ((BufferD3D12&)srcBuffer).GetDesc().size;
-
-    GetGraphicsCommandList()->CopyBufferRegion((BufferD3D12&)dstBuffer, dstOffset, (BufferD3D12&)srcBuffer, srcOffset, size);
-}
-
-NRI_INLINE void CommandBufferD3D12::CopyTexture(Texture& dstTexture, const TextureRegionDesc* dstRegion, const Texture& srcTexture, const TextureRegionDesc* srcRegion) {
-    const TextureD3D12& dst = (TextureD3D12&)dstTexture;
-    const TextureD3D12& src = (TextureD3D12&)srcTexture;
-    bool isWholeResource = !dstRegion && !srcRegion;
-    if (isWholeResource)
-        GetGraphicsCommandList()->CopyResource(dst, src);
-    else {
-        TextureRegionDesc wholeResource = {};
-        if (!srcRegion)
-            srcRegion = &wholeResource;
-        if (!dstRegion)
-            dstRegion = &wholeResource;
-
-        const TextureDesc& dstDesc = dst.GetDesc();
-        D3D12_TEXTURE_COPY_LOCATION dstTextureCopyLocation = {dst, D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX};
-        dstTextureCopyLocation.SubresourceIndex = GetSubresourceIndex(dstRegion->layerOffset, dstDesc.layerNum, dstRegion->mipOffset, dstDesc.mipNum, dstRegion->planes);
-
-        const TextureDesc& srcDesc = src.GetDesc();
-        D3D12_TEXTURE_COPY_LOCATION srcTextureCopyLocation = {src, D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX};
-        srcTextureCopyLocation.SubresourceIndex = GetSubresourceIndex(srcRegion->layerOffset, srcDesc.layerNum, srcRegion->mipOffset, srcDesc.mipNum, srcRegion->planes);
-
-        uint32_t planeDivisor = GetPlaneDivisor(srcDesc.format, srcRegion->planes);
-        uint32_t w = srcRegion->width == WHOLE_SIZE ? (src.GetSize(0, srcRegion->mipOffset) + planeDivisor - 1) / planeDivisor : srcRegion->width;
-        uint32_t h = srcRegion->height == WHOLE_SIZE ? (src.GetSize(1, srcRegion->mipOffset) + planeDivisor - 1) / planeDivisor : srcRegion->height;
-        uint32_t d = srcRegion->depth == WHOLE_SIZE ? src.GetSize(2, srcRegion->mipOffset) : srcRegion->depth;
-
-        D3D12_BOX srcBox = {
-            srcRegion->x,
-            srcRegion->y,
-            srcRegion->z,
-            srcRegion->x + w,
-            srcRegion->y + h,
-            srcRegion->z + d,
-        };
-
-        GetGraphicsCommandList()->CopyTextureRegion(&dstTextureCopyLocation, dstRegion->x, dstRegion->y, dstRegion->z, &srcTextureCopyLocation, &srcBox);
-    }
-}
-
-NRI_INLINE void CommandBufferD3D12::ZeroBuffer(Buffer& buffer, uint64_t offset, uint64_t size) {
-    const BufferD3D12& dst = (BufferD3D12&)buffer;
-    ID3D12Resource* zeroBuffer = m_Device.GetZeroBuffer();
-    D3D12_RESOURCE_DESC zeroBufferDesc = zeroBuffer->GetDesc();
-
-    if (size == WHOLE_SIZE)
-        size = dst.GetDesc().size;
-
-    // "Self" copies require COMMON to COMMON barrier in-between, making the implementation 2x slower
-    while (size) {
-        uint64_t blockSize = std::min(size, zeroBufferDesc.Width);
-
-        GetGraphicsCommandList()->CopyBufferRegion(dst, offset, zeroBuffer, 0, blockSize);
-
-        offset += blockSize;
-        size -= blockSize;
-    }
-}
-
-NRI_INLINE void CommandBufferD3D12::ResolveTexture(Texture& dstTexture, const TextureRegionDesc* dstRegion, const Texture& srcTexture, const TextureRegionDesc* srcRegion, ResolveOp resolveOp) {
-    const TextureD3D12& dst = (TextureD3D12&)dstTexture;
-    const TextureD3D12& src = (TextureD3D12&)srcTexture;
-    const TextureDesc& dstDesc = dst.GetDesc();
-    const TextureDesc& srcDesc = src.GetDesc();
-    const DxgiFormat& dstFormat = GetDxgiFormat(dstDesc.format);
-
-    bool isWholeResource = !dstRegion && !srcRegion && resolveOp == ResolveOp::AVERAGE; // old API supports only AVERAGE
-    if (isWholeResource) {
-        for (Dim_t layer = 0; layer < dstDesc.layerNum; layer++) {
-            for (Dim_t mip = 0; mip < dstDesc.mipNum; mip++) {
-                uint32_t subresource = GetSubresourceIndex(layer, dstDesc.layerNum, mip, dstDesc.mipNum, PlaneBits::ALL);
-                GetGraphicsCommandList()->ResolveSubresource(dst, subresource, src, subresource, dstFormat.typed);
-            }
-        }
+NRI_INLINE Result CommandBufferD3D12::End() {
+    HRESULT hr = S_OK;
+    if (m_CommandListType == D3D12_COMMAND_LIST_TYPE_VIDEO_DECODE) {
+        hr = GetVideoDecodeCommandList()->Close();
+        NRI_RETURN_ON_BAD_HRESULT(&m_Device, hr, "ID3D12VideoDecodeCommandList::Close");
+    } else if (m_CommandListType == D3D12_COMMAND_LIST_TYPE_VIDEO_ENCODE) {
+        hr = GetVideoEncodeCommandList()->Close();
+        NRI_RETURN_ON_BAD_HRESULT(&m_Device, hr, "ID3D12VideoEncodeCommandList::Close");
     } else {
-        TextureRegionDesc wholeResource = {};
-        if (!srcRegion)
-            srcRegion = &wholeResource;
-        if (!dstRegion)
-            dstRegion = &wholeResource;
-
-        uint32_t dstSubresource = GetSubresourceIndex(dstRegion->layerOffset, dstDesc.layerNum, dstRegion->mipOffset, dstDesc.mipNum, dstRegion->planes);
-        uint32_t srcSubresource = GetSubresourceIndex(srcRegion->layerOffset, srcDesc.layerNum, srcRegion->mipOffset, srcDesc.mipNum, srcRegion->planes);
-        Dim_t w = srcRegion->width == WHOLE_SIZE ? src.GetSize(0, srcRegion->mipOffset) : srcRegion->width;
-        Dim_t h = srcRegion->height == WHOLE_SIZE ? src.GetSize(1, srcRegion->mipOffset) : srcRegion->height;
-
-        D3D12_RECT srcRect = {
-            srcRegion->x,
-            srcRegion->y,
-            srcRegion->x + w,
-            srcRegion->y + h,
-        };
-
-        D3D12_RESOLVE_MODE resolveMode = GetResolveOp(resolveOp);
-
-        GetGraphicsCommandList()->ResolveSubresourceRegion(dst, dstSubresource, dstRegion->x, dstRegion->y, src, srcSubresource, &srcRect, dstFormat.typed, resolveMode);
-    }
-}
-
-NRI_INLINE void CommandBufferD3D12::UploadBufferToTexture(Texture& dstTexture, const TextureRegionDesc& dstRegion, const Buffer& srcBuffer, const TextureDataLayoutDesc& srcDataLayout) {
-    const TextureD3D12& dst = (TextureD3D12&)dstTexture;
-    const TextureDesc& dstDesc = dst.GetDesc();
-
-    D3D12_TEXTURE_COPY_LOCATION dstTextureCopyLocation = {dst, D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX};
-    dstTextureCopyLocation.SubresourceIndex = GetSubresourceIndex(dstRegion.layerOffset, dstDesc.layerNum, dstRegion.mipOffset, dstDesc.mipNum, dstRegion.planes);
-
-    uint32_t planeDivisor = GetPlaneDivisor(dstDesc.format, dstRegion.planes);
-    uint32_t size[3] = {
-        (dstRegion.width == WHOLE_SIZE ? dst.GetSize(0, dstRegion.mipOffset) : dstRegion.width) / planeDivisor,
-        (dstRegion.height == WHOLE_SIZE ? dst.GetSize(1, dstRegion.mipOffset) : dstRegion.height) / planeDivisor,
-        dstRegion.depth == WHOLE_SIZE ? dst.GetSize(2, dstRegion.mipOffset) : dstRegion.depth,
-    };
-    uint32_t x = dstRegion.x / planeDivisor;
-    uint32_t y = dstRegion.y / planeDivisor;
-
-    D3D12_TEXTURE_COPY_LOCATION srcTextureCopyLocation = {};
-    srcTextureCopyLocation.pResource = (BufferD3D12&)srcBuffer;
-    srcTextureCopyLocation.Type = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;
-    srcTextureCopyLocation.PlacedFootprint.Offset = srcDataLayout.offset;
-    srcTextureCopyLocation.PlacedFootprint.Footprint.Format = GetPlaneCompatibleFormat(dstDesc.format, dstRegion.planes);
-    srcTextureCopyLocation.PlacedFootprint.Footprint.Width = size[0];
-    srcTextureCopyLocation.PlacedFootprint.Footprint.Height = size[1];
-    srcTextureCopyLocation.PlacedFootprint.Footprint.Depth = size[2];
-    srcTextureCopyLocation.PlacedFootprint.Footprint.RowPitch = srcDataLayout.rowPitch;
-
-    GetGraphicsCommandList()->CopyTextureRegion(&dstTextureCopyLocation, x, y, dstRegion.z, &srcTextureCopyLocation, nullptr);
-}
-
-NRI_INLINE void CommandBufferD3D12::ReadbackTextureToBuffer(Buffer& dstBuffer, const TextureDataLayoutDesc& dstDataLayout, const Texture& srcTexture, const TextureRegionDesc& srcRegion) {
-    const TextureD3D12& src = (TextureD3D12&)srcTexture;
-    const TextureDesc& srcDesc = src.GetDesc();
-
-    D3D12_TEXTURE_COPY_LOCATION srcTextureCopyLocation = {src, D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX};
-    srcTextureCopyLocation.SubresourceIndex = GetSubresourceIndex(srcRegion.layerOffset, srcDesc.layerNum, srcRegion.mipOffset, srcDesc.mipNum, srcRegion.planes);
-
-    uint32_t planeDivisor = GetPlaneDivisor(srcDesc.format, srcRegion.planes);
-    uint32_t w = (srcRegion.width == WHOLE_SIZE ? src.GetSize(0, srcRegion.mipOffset) : srcRegion.width) / planeDivisor;
-    uint32_t h = (srcRegion.height == WHOLE_SIZE ? src.GetSize(1, srcRegion.mipOffset) : srcRegion.height) / planeDivisor;
-    uint32_t d = srcRegion.depth == WHOLE_SIZE ? src.GetSize(2, srcRegion.mipOffset) : srcRegion.depth;
-    uint32_t x = srcRegion.x / planeDivisor;
-    uint32_t y = srcRegion.y / planeDivisor;
-
-    D3D12_TEXTURE_COPY_LOCATION dstTextureCopyLocation = {};
-    dstTextureCopyLocation.pResource = (BufferD3D12&)dstBuffer;
-    dstTextureCopyLocation.Type = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;
-    dstTextureCopyLocation.PlacedFootprint.Offset = dstDataLayout.offset;
-    dstTextureCopyLocation.PlacedFootprint.Footprint.Format = GetPlaneCompatibleFormat(srcDesc.format, srcRegion.planes);
-    dstTextureCopyLocation.PlacedFootprint.Footprint.Width = w;
-    dstTextureCopyLocation.PlacedFootprint.Footprint.Height = h;
-    dstTextureCopyLocation.PlacedFootprint.Footprint.Depth = d;
-    dstTextureCopyLocation.PlacedFootprint.Footprint.RowPitch = dstDataLayout.rowPitch;
-
-    D3D12_BOX srcBox = {
-        x,
-        y,
-        srcRegion.z,
-        x + w,
-        y + h,
-        srcRegion.z + d,
-    };
-
-    GetGraphicsCommandList()->CopyTextureRegion(&dstTextureCopyLocation, 0, 0, 0, &srcTextureCopyLocation, &srcBox);
-}
-
-NRI_INLINE void CommandBufferD3D12::Dispatch(const DispatchDesc& dispatchDesc) {
-    GetGraphicsCommandList()->Dispatch(dispatchDesc.workGroupNumX, dispatchDesc.workGroupNumY, dispatchDesc.workGroupNumZ);
-}
-
-NRI_INLINE void CommandBufferD3D12::DispatchIndirect(const Buffer& buffer, uint64_t offset) {
-    static_assert(sizeof(DispatchDesc) == sizeof(D3D12_DISPATCH_ARGUMENTS));
-
-    GetGraphicsCommandList()->ExecuteIndirect(m_Device.GetDispatchCommandSignature(), 1, (BufferD3D12&)buffer, offset, nullptr, 0);
-}
-
-NRI_INLINE void CommandBufferD3D12::Barrier(const BarrierDesc& barrierDesc) {
-#if NRI_ENABLE_AGILITY_SDK_SUPPORT
-    if (m_Device.GetDesc().features.enhancedBarriers) {
-        // Count
-        uint32_t barrierNum = barrierDesc.globalNum + barrierDesc.bufferNum + barrierDesc.textureNum;
-        if (!barrierNum)
-            return;
-
-        D3D12_BARRIER_GROUP barrierGroups[3] = {};
-        uint32_t barriersGroupsNum = 0;
-        Scratch<D3D12_RESOURCE_BARRIER> videoBufferResourceBarriers = NRI_ALLOCATE_SCRATCH(m_Device, D3D12_RESOURCE_BARRIER, barrierDesc.bufferNum * 2);
-        uint32_t videoBufferResourceBarrierNum = 0;
-
-        // Global
-        Scratch<D3D12_GLOBAL_BARRIER> globalBarriers = NRI_ALLOCATE_SCRATCH(m_Device, D3D12_GLOBAL_BARRIER, barrierDesc.globalNum);
-        uint32_t globalBarrierNum = 0;
-        for (uint32_t i = 0; i < barrierDesc.globalNum; i++) {
-            const GlobalBarrierDesc& in = barrierDesc.globals[i];
-
-            // An execution-only global barrier without a destination scope has no work to block
-            if ((in.before.access | in.after.access) == AccessBits::NONE && in.after.stages == StageBits::NONE)
-                continue;
-
-            D3D12_BARRIER_ACCESS accessBefore = GetBarrierAccessFlags(in.before, true);
-            // Global "COMMON" access before a barrier requires "COMMON" after it
-            D3D12_BARRIER_ACCESS accessAfter = accessBefore == D3D12_BARRIER_ACCESS_COMMON ? D3D12_BARRIER_ACCESS_COMMON : GetBarrierAccessFlags(in.after, true);
-
-            D3D12_GLOBAL_BARRIER& out = globalBarriers[globalBarrierNum++];
-            out.SyncBefore = FixClearBarrierSync(GetGlobalBarrierSyncFlags(in.before.stages, in.before.access), accessBefore);
-            out.SyncAfter = FixClearBarrierSync(GetGlobalBarrierSyncFlags(in.after.stages, in.after.access), accessAfter);
-            out.AccessBefore = accessBefore;
-            out.AccessAfter = accessAfter;
-        }
-
-        if (globalBarrierNum) {
-            D3D12_BARRIER_GROUP* barrierGroup = &barrierGroups[barriersGroupsNum++];
-            barrierGroup->Type = D3D12_BARRIER_TYPE_GLOBAL;
-            barrierGroup->NumBarriers = globalBarrierNum;
-            barrierGroup->pGlobalBarriers = globalBarriers;
-        }
-
-        // Buffer
-        Scratch<D3D12_BUFFER_BARRIER> bufferBarriers = NRI_ALLOCATE_SCRATCH(m_Device, D3D12_BUFFER_BARRIER, barrierDesc.bufferNum);
-        uint32_t bufferBarrierNum = 0;
-
-        for (uint32_t i = 0; i < barrierDesc.bufferNum; i++) {
-            const BufferBarrierDesc& in = barrierDesc.buffers[i];
-            const BufferD3D12& buffer = *(BufferD3D12*)in.buffer;
-
-            // D3D12 validation rejects VIDEO_* access flags in enhanced buffer barriers
-            if (HasVideoBufferUsage(buffer.GetDesc().usage)) {
-                videoBufferResourceBarriers[videoBufferResourceBarrierNum] = {};
-                videoBufferResourceBarrierNum += AddVideoBufferResourceBarriers(
-                    m_CommandListType,
-                    (ID3D12Resource*)buffer,
-                    in.before.access,
-                    in.after.access,
-                    &videoBufferResourceBarriers[videoBufferResourceBarrierNum],
-                    0);
-                continue;
-            }
-
-            bool needsResourceFlags = (in.before.access == AccessBits::NONE && in.before.stages != StageBits::NONE)
-                || (in.after.access == AccessBits::NONE && in.after.stages != StageBits::NONE);
-            D3D12_RESOURCE_FLAGS resourceFlags = needsResourceFlags ? ((ID3D12Resource*)buffer)->GetDesc().Flags : D3D12_RESOURCE_FLAG_NONE;
-            BufferBarrierScope before = GetBufferBarrierScope(resourceFlags, in.before, false);
-            BufferBarrierScope after = GetBufferBarrierScope(resourceFlags, in.after, true);
-
-            D3D12_BUFFER_BARRIER& out = bufferBarriers[bufferBarrierNum++];
-            out.SyncBefore = before.sync;
-            out.SyncAfter = after.sync;
-            out.AccessBefore = before.access;
-            out.AccessAfter = after.access;
-            out.pResource = buffer;
-            out.Offset = 0;
-            out.Size = UINT64_MAX;
-        }
-
-        if (bufferBarrierNum) {
-            D3D12_BARRIER_GROUP* barrierGroup = &barrierGroups[barriersGroupsNum++];
-            barrierGroup->Type = D3D12_BARRIER_TYPE_BUFFER;
-            barrierGroup->NumBarriers = bufferBarrierNum;
-            barrierGroup->pBufferBarriers = bufferBarriers;
-        }
-
-        // Texture
-        bool isCopyList = m_CommandListType == D3D12_COMMAND_LIST_TYPE_COPY;
-        Scratch<D3D12_TEXTURE_BARRIER> textureBarriers = NRI_ALLOCATE_SCRATCH(m_Device, D3D12_TEXTURE_BARRIER, barrierDesc.textureNum * 2);
-        if (barrierDesc.textureNum) {
-            D3D12_BARRIER_GROUP* barrierGroup = &barrierGroups[barriersGroupsNum++];
-            barrierGroup->Type = D3D12_BARRIER_TYPE_TEXTURE;
-            barrierGroup->NumBarriers = 0;
-            barrierGroup->pTextureBarriers = textureBarriers;
-
-            for (uint32_t i = 0; i < barrierDesc.textureNum; i++) {
-                const TextureBarrierDesc& in = barrierDesc.textures[i];
-                const TextureD3D12& texture = *(TextureD3D12*)in.texture;
-                const TextureDesc& textureDesc = texture.GetDesc();
-                Dim_t mipNum = in.mipNum == REMAINING ? (textureDesc.mipNum - in.mipOffset) : in.mipNum;
-                Dim_t layerNum = in.layerNum == REMAINING ? (textureDesc.layerNum - in.layerOffset) : in.layerNum;
-                const FormatProps& formatProps = GetFormatProps(textureDesc.format);
-
-                D3D12_TEXTURE_BARRIER out = {};
-                out.pResource = texture;
-                out.Subresources.IndexOrFirstMipLevel = in.mipOffset;
-                out.Subresources.NumMipLevels = mipNum;
-                out.Subresources.FirstArraySlice = in.layerOffset;
-                out.Subresources.NumArraySlices = layerNum;
-
-                if (textureDesc.format == Format::NV12_UNORM || textureDesc.format == Format::P010_UNORM || textureDesc.format == Format::P016_UNORM) {
-                    bool isAllPlanes = in.planes == PlaneBits::ALL || (in.planes & PlaneBits::COLOR);
-                    bool plane0 = isAllPlanes || (in.planes & PlaneBits::PLANE_0);
-                    bool plane1 = isAllPlanes || (in.planes & PlaneBits::PLANE_1);
-                    out.Subresources.FirstPlane = plane0 ? 0 : 1;
-                    out.Subresources.NumPlanes = (plane0 && plane1) ? 2 : 1;
-                } else {
-                    if (in.planes == PlaneBits::ALL || (in.planes & PlaneBits::STENCIL)) { // fallthrough
-                        out.Subresources.NumPlanes += formatProps.isStencil ? 1 : 0;
-                        out.Subresources.FirstPlane = 1;
-                    }
-                    if (in.planes == PlaneBits::ALL || (in.planes & PlaneBits::DEPTH)) { // fallthrough
-                        out.Subresources.NumPlanes += formatProps.isDepth ? 1 : 0;
-                        out.Subresources.FirstPlane = 0;
-                    }
-                    if (in.planes == PlaneBits::ALL || (in.planes & PlaneBits::COLOR)) { // fallthrough
-                        out.Subresources.NumPlanes += (!formatProps.isDepth && !formatProps.isStencil) ? 1 : 0;
-                        out.Subresources.FirstPlane = 0;
-                    }
-                }
-
-                // https://microsoft.github.io/DirectX-Specs/d3d/D3D12EnhancedBarriers.html#d3d12_texture_barrier_flags
-                out.Flags = in.before.layout == Layout::UNDEFINED ? D3D12_TEXTURE_BARRIER_FLAG_DISCARD : D3D12_TEXTURE_BARRIER_FLAG_NONE; // TODO: verify that it works
-
-                bool attachmentResolve = (in.before.access | in.after.access) & RESOLVE_ATTACHMENT_ACCESS;
-                bool shaderResource = attachmentResolve && !(((ID3D12Resource*)texture)->GetDesc().Flags & D3D12_RESOURCE_FLAG_DENY_SHADER_RESOURCE);
-                bool splitPlanes = attachmentResolve && (formatProps.isDepth || formatProps.isStencil);
-                uint32_t planeNum = splitPlanes ? out.Subresources.NumPlanes : 1;
-                for (uint32_t plane = 0; plane < planeNum; plane++) {
-                    D3D12_TEXTURE_BARRIER& dst = textureBarriers[barrierGroup->NumBarriers++];
-                    dst = out;
-                    if (splitPlanes) {
-                        dst.Subresources.FirstPlane += plane;
-                        dst.Subresources.NumPlanes = 1;
-                    }
-
-                    PlaneBits planes = dst.Subresources.FirstPlane ? PlaneBits::STENCIL : PlaneBits::DEPTH;
-                    AccessLayoutStage before = GetResolveAttachmentState(in.before, textureDesc.format, planes, shaderResource);
-                    AccessLayoutStage after = GetResolveAttachmentState(in.after, textureDesc.format, planes, shaderResource);
-                    D3D12_BARRIER_ACCESS accessBefore = GetTextureBarrierAccessFlags(before);
-                    D3D12_BARRIER_ACCESS accessAfter = GetTextureBarrierAccessFlags(after);
-                    dst.SyncBefore = FixClearBarrierSync(GetBarrierSyncFlags(before.stages, before.access), accessBefore);
-                    dst.SyncAfter = FixClearBarrierSync(GetBarrierSyncFlags(after.stages, after.access), accessAfter);
-                    dst.AccessBefore = accessBefore;
-                    dst.AccessAfter = accessAfter;
-                    dst.LayoutBefore = GetBarrierLayout(before.layout, before.access, isCopyList || IsCopyQueue(in.srcQueue));
-                    dst.LayoutAfter = GetBarrierLayout(after.layout, after.access, isCopyList || IsCopyQueue(in.dstQueue));
-                }
-            }
-        }
-
-        if (videoBufferResourceBarrierNum) {
-            if (m_CommandListType == D3D12_COMMAND_LIST_TYPE_VIDEO_DECODE)
-                GetVideoDecodeCommandList()->ResourceBarrier(videoBufferResourceBarrierNum, videoBufferResourceBarriers);
-            else if (m_CommandListType == D3D12_COMMAND_LIST_TYPE_VIDEO_ENCODE)
-                GetVideoEncodeCommandList()->ResourceBarrier(videoBufferResourceBarrierNum, videoBufferResourceBarriers);
-            else
-                GetGraphicsCommandList()->ResourceBarrier(videoBufferResourceBarrierNum, videoBufferResourceBarriers);
-        }
-
-        if (!barriersGroupsNum) {
-            return;
-        }
-
-        if (m_CommandListType == D3D12_COMMAND_LIST_TYPE_VIDEO_DECODE)
-            GetVideoDecodeCommandList()->Barrier(barriersGroupsNum, barrierGroups);
-        else if (m_CommandListType == D3D12_COMMAND_LIST_TYPE_VIDEO_ENCODE)
-            GetVideoEncodeCommandList()->Barrier(barriersGroupsNum, barrierGroups);
-        else
-            GetGraphicsCommandList()->Barrier(barriersGroupsNum, barrierGroups);
-    } else
-#endif
-    { // Legacy barriers
-        // Count
-        uint32_t barrierNum = barrierDesc.bufferNum;
-
-        for (uint32_t i = 0; i < barrierDesc.textureNum; i++) {
-            const TextureBarrierDesc& barrier = barrierDesc.textures[i];
-            const TextureD3D12& texture = *(TextureD3D12*)barrier.texture;
-            const TextureDesc& textureDesc = texture.GetDesc();
-            Dim_t mipNum = barrier.mipNum == REMAINING ? (textureDesc.mipNum - barrier.mipOffset) : barrier.mipNum;
-            Dim_t layerNum = barrier.layerNum == REMAINING ? (textureDesc.layerNum - barrier.layerOffset) : barrier.layerNum;
-            bool attachmentResolve = (barrier.before.access | barrier.after.access) & RESOLVE_ATTACHMENT_ACCESS;
-            if (attachmentResolve)
-                barrierNum += layerNum * mipNum * 2;
-            else if (layerNum == textureDesc.layerNum && mipNum == textureDesc.mipNum && barrier.planes == PlaneBits::ALL)
-                barrierNum++;
-            else
-                barrierNum += layerNum * mipNum * GetLegacyBarrierPlaneNum(textureDesc.format, barrier.planes);
-        }
-
-        bool isGlobalUavBarrierNeeded = false;
-        for (uint32_t i = 0; i < barrierDesc.globalNum && !isGlobalUavBarrierNeeded; i++) {
-            const GlobalBarrierDesc& barrier = barrierDesc.globals[i];
-            if ((barrier.before.access & AccessBits::SHADER_RESOURCE_STORAGE) && (barrier.after.access & AccessBits::SHADER_RESOURCE_STORAGE))
-                isGlobalUavBarrierNeeded = true;
-        }
-
-        if (isGlobalUavBarrierNeeded)
-            barrierNum++;
-
-        if (!barrierNum)
-            return;
-
-        // Gather
-        Scratch<D3D12_RESOURCE_BARRIER> barriers = NRI_ALLOCATE_SCRATCH(m_Device, D3D12_RESOURCE_BARRIER, barrierNum);
-        memset(barriers, 0, sizeof(D3D12_RESOURCE_BARRIER) * barrierNum);
-
-        D3D12_RESOURCE_BARRIER* ptr = barriers;
-        D3D12_COMMAND_LIST_TYPE commandListType = m_CommandListType;
-
-        for (uint32_t i = 0; i < barrierDesc.bufferNum; i++) {
-            const BufferBarrierDesc& barrier = barrierDesc.buffers[i];
-            ptr += AddResourceBarrier(commandListType, *((BufferD3D12*)barrier.buffer), barrier.before.access, barrier.after.access, *ptr, 0);
-        }
-
-        for (uint32_t i = 0; i < barrierDesc.textureNum; i++) {
-            const TextureBarrierDesc& barrier = barrierDesc.textures[i];
-            const TextureD3D12& texture = *(TextureD3D12*)barrier.texture;
-            const TextureDesc& textureDesc = texture.GetDesc();
-            Dim_t mipNum = barrier.mipNum == REMAINING ? (textureDesc.mipNum - barrier.mipOffset) : barrier.mipNum;
-            Dim_t layerNum = barrier.layerNum == REMAINING ? (textureDesc.layerNum - barrier.layerOffset) : barrier.layerNum;
-            bool attachmentResolve = (barrier.before.access | barrier.after.access) & RESOLVE_ATTACHMENT_ACCESS;
-            if (attachmentResolve) {
-                bool shaderResource = !(((ID3D12Resource*)texture)->GetDesc().Flags & D3D12_RESOURCE_FLAG_DENY_SHADER_RESOURCE);
-                const FormatProps& formatProps = GetFormatProps(textureDesc.format);
-                PlaneBits planes[] = {formatProps.isDepth ? PlaneBits::DEPTH : PlaneBits::COLOR, PlaneBits::STENCIL};
-                uint32_t planeNum = formatProps.isStencil ? 2 : 1;
-                for (uint32_t plane = 0; plane < planeNum; plane++) {
-                    if (barrier.planes != PlaneBits::ALL && !(barrier.planes & planes[plane]))
-                        continue;
-
-                    AccessLayoutStage before = GetResolveAttachmentState(barrier.before, textureDesc.format, planes[plane], shaderResource);
-                    AccessLayoutStage after = GetResolveAttachmentState(barrier.after, textureDesc.format, planes[plane], shaderResource);
-                    for (Dim_t layer = 0; layer < layerNum; layer++) {
-                        for (Dim_t mip = 0; mip < mipNum; mip++) {
-                            uint32_t subresource = GetSubresourceIndex(barrier.layerOffset + layer, textureDesc.layerNum, barrier.mipOffset + mip, textureDesc.mipNum, planes[plane]);
-                            ptr += AddResourceBarrier(commandListType, texture, before.access, after.access, *ptr, subresource);
-                        }
-                    }
-                }
-            } else if (layerNum == textureDesc.layerNum && mipNum == textureDesc.mipNum && barrier.planes == PlaneBits::ALL)
-                ptr += AddResourceBarrier(commandListType, texture, barrier.before.access, barrier.after.access, *ptr, D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES);
-            else {
-                uint32_t planeNum = GetLegacyBarrierPlaneNum(textureDesc.format, barrier.planes);
-                for (uint32_t plane = 0; plane < planeNum; plane++) {
-                    PlaneBits planes = planeNum == 1 ? barrier.planes : (plane ? PlaneBits::PLANE_1 : PlaneBits::PLANE_0);
-                    for (Dim_t layer = 0; layer < layerNum; layer++) {
-                        for (Dim_t mip = 0; mip < mipNum; mip++) {
-                            uint32_t subresource = GetSubresourceIndex(barrier.layerOffset + layer, textureDesc.layerNum, barrier.mipOffset + mip, textureDesc.mipNum, planes);
-                            ptr += AddResourceBarrier(commandListType, texture, barrier.before.access, barrier.after.access, *ptr, subresource);
-                        }
-                    }
-                }
-            }
-        }
-
-        if (isGlobalUavBarrierNeeded) {
-            ptr->Type = D3D12_RESOURCE_BARRIER_TYPE_UAV;
-            ptr->UAV.pResource = nullptr;
-            ptr++;
-        }
-
-        barrierNum = (uint32_t)(ptr - (D3D12_RESOURCE_BARRIER*)barriers);
-        if (!barrierNum)
-            return;
-
-        if (m_CommandListType == D3D12_COMMAND_LIST_TYPE_VIDEO_DECODE)
-            GetVideoDecodeCommandList()->ResourceBarrier(barrierNum, barriers);
-        else if (m_CommandListType == D3D12_COMMAND_LIST_TYPE_VIDEO_ENCODE)
-            GetVideoEncodeCommandList()->ResourceBarrier(barrierNum, barriers);
-        else
-            GetGraphicsCommandList()->ResourceBarrier(barrierNum, barriers);
-    }
-}
-
-NRI_INLINE void CommandBufferD3D12::ResetQueries(QueryPool& queryPool, uint32_t, uint32_t) {
-    QueryPoolD3D12& queryPoolD3D12 = (QueryPoolD3D12&)queryPool;
-    if (queryPoolD3D12.GetType() >= QUERY_TYPE_ACCELERATION_STRUCTURE_SIZE) {
-        // TODO: "bufferForAccelerationStructuresSizes" is completely hidden from a user, transition needs to be done under the hood.
-        // "ResetQueries" is a good indicator that next call will be "CmdWrite*Sizes" where UAV state is needed
-#if NRI_ENABLE_AGILITY_SDK_SUPPORT
-        if (m_Device.GetDesc().features.enhancedBarriers) {
-            D3D12_BUFFER_BARRIER barrier = {};
-            barrier.SyncBefore = D3D12_BARRIER_SYNC_COPY;
-            barrier.SyncAfter = D3D12_BARRIER_SYNC_EMIT_RAYTRACING_ACCELERATION_STRUCTURE_POSTBUILD_INFO;
-            barrier.AccessBefore = D3D12_BARRIER_ACCESS_COPY_SOURCE;
-            barrier.AccessAfter = D3D12_BARRIER_ACCESS_UNORDERED_ACCESS;
-            barrier.pResource = queryPoolD3D12.GetBufferForAccelerationStructuresSizes();
-            barrier.Offset = 0; // TODO: would be good to use "offset and "num", but API says "must be 0 and UINT64_MAX"
-            barrier.Size = UINT64_MAX;
-
-            D3D12_BARRIER_GROUP barrierGroup = {};
-            barrierGroup.Type = D3D12_BARRIER_TYPE_BUFFER;
-            barrierGroup.NumBarriers = 1;
-            barrierGroup.pBufferBarriers = &barrier;
-
-            GetGraphicsCommandList()->Barrier(1, &barrierGroup);
-        } else
-#endif
-        {
-            D3D12_RESOURCE_BARRIER resourceBarrier = {};
-            resourceBarrier.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
-            resourceBarrier.Transition.pResource = queryPoolD3D12.GetBufferForAccelerationStructuresSizes();
-            resourceBarrier.Transition.StateBefore = D3D12_RESOURCE_STATE_COPY_SOURCE;
-            resourceBarrier.Transition.StateAfter = D3D12_RESOURCE_STATE_UNORDERED_ACCESS;
-
-            GetGraphicsCommandList()->ResourceBarrier(1, &resourceBarrier);
-        }
-    }
-}
-
-NRI_INLINE void CommandBufferD3D12::BeginQuery(QueryPool& queryPool, uint32_t offset) {
-    QueryPoolD3D12& queryPoolD3D12 = (QueryPoolD3D12&)queryPool;
-    GetGraphicsCommandList()->BeginQuery(queryPoolD3D12, queryPoolD3D12.GetType(), offset);
-}
-
-NRI_INLINE void CommandBufferD3D12::EndQuery(QueryPool& queryPool, uint32_t offset) {
-    QueryPoolD3D12& queryPoolD3D12 = (QueryPoolD3D12&)queryPool;
-    GetGraphicsCommandList()->EndQuery(queryPoolD3D12, queryPoolD3D12.GetType(), offset);
-}
-
-NRI_INLINE void CommandBufferD3D12::CopyQueries(const QueryPool& queryPool, uint32_t offset, uint32_t num, Buffer& buffer, uint64_t alignedBufferOffset) {
-    QueryPoolD3D12& queryPoolD3D12 = (QueryPoolD3D12&)queryPool;
-    const BufferD3D12& bufferD3D12 = (BufferD3D12&)buffer;
-    if (queryPoolD3D12.GetType() >= QUERY_TYPE_ACCELERATION_STRUCTURE_SIZE) {
-        uint64_t srcOffset = offset * queryPoolD3D12.GetQuerySize();
-        uint64_t size = num * queryPoolD3D12.GetQuerySize();
-        ID3D12Resource* bufferSrc = queryPoolD3D12.GetBufferForAccelerationStructuresSizes();
-
-        // TODO: "bufferForAccelerationStructuresSizes" is completely hidden from a user, transition needs to be done under the hood.
-        // Let's naively assume that "CopyQueries" can be called only once after potentially multiple "CmdWrite*Sizes"
-#if NRI_ENABLE_AGILITY_SDK_SUPPORT
-        if (m_Device.GetDesc().features.enhancedBarriers) {
-            D3D12_BUFFER_BARRIER barrier = {};
-            barrier.SyncBefore = D3D12_BARRIER_SYNC_EMIT_RAYTRACING_ACCELERATION_STRUCTURE_POSTBUILD_INFO;
-            barrier.SyncAfter = D3D12_BARRIER_SYNC_COPY;
-            barrier.AccessBefore = D3D12_BARRIER_ACCESS_UNORDERED_ACCESS;
-            barrier.AccessAfter = D3D12_BARRIER_ACCESS_COPY_SOURCE;
-            barrier.pResource = queryPoolD3D12.GetBufferForAccelerationStructuresSizes();
-            barrier.Offset = 0; // TODO: would be good to use "offset and "num", but API says "must be 0 and UINT64_MAX"
-            barrier.Size = UINT64_MAX;
-
-            D3D12_BARRIER_GROUP barrierGroup = {};
-            barrierGroup.Type = D3D12_BARRIER_TYPE_BUFFER;
-            barrierGroup.NumBarriers = 1;
-            barrierGroup.pBufferBarriers = &barrier;
-
-            GetGraphicsCommandList()->Barrier(1, &barrierGroup);
-        } else
-#endif
-        {
-            D3D12_RESOURCE_BARRIER barrier = {};
-            barrier.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
-            barrier.Transition.pResource = bufferSrc;
-            barrier.Transition.StateBefore = D3D12_RESOURCE_STATE_UNORDERED_ACCESS;
-            barrier.Transition.StateAfter = D3D12_RESOURCE_STATE_COPY_SOURCE;
-
-            GetGraphicsCommandList()->ResourceBarrier(1, &barrier);
-        }
-
-        GetGraphicsCommandList()->CopyBufferRegion(bufferD3D12, alignedBufferOffset, bufferSrc, srcOffset, size);
-    } else
-        GetGraphicsCommandList()->ResolveQueryData(queryPoolD3D12, queryPoolD3D12.GetType(), offset, num, bufferD3D12, alignedBufferOffset);
-}
-
-NRI_INLINE void CommandBufferD3D12::BeginAnnotation(const char* name, uint32_t bgra) {
-    if (m_Device.HasPix())
-        m_Device.GetPix().BeginEventOnCommandList(GetGraphicsCommandList(), bgra, name);
-    else
-        PIXBeginEvent(GetGraphicsCommandList(), bgra, name);
-}
-
-NRI_INLINE void CommandBufferD3D12::EndAnnotation() {
-    if (m_Device.HasPix())
-        m_Device.GetPix().EndEventOnCommandList(GetGraphicsCommandList());
-    else
-        PIXEndEvent(GetGraphicsCommandList());
-}
-
-NRI_INLINE void CommandBufferD3D12::Annotation(const char* name, uint32_t bgra) {
-    if (m_Device.HasPix())
-        m_Device.GetPix().SetMarkerOnCommandList(GetGraphicsCommandList(), bgra, name);
-    else
-        PIXSetMarker(GetGraphicsCommandList(), bgra, name);
-}
-
-NRI_INLINE void CommandBufferD3D12::BuildTopLevelAccelerationStructures(const BuildTopLevelAccelerationStructureDesc* buildTopLevelAccelerationStructureDescs, uint32_t buildTopLevelAccelerationStructureDescNum) {
-    static_assert(sizeof(D3D12_RAYTRACING_INSTANCE_DESC) == sizeof(TopLevelInstance), "Mismatched sizeof");
-
-    for (uint32_t i = 0; i < buildTopLevelAccelerationStructureDescNum; i++) {
-        const BuildTopLevelAccelerationStructureDesc& in = buildTopLevelAccelerationStructureDescs[i];
-        AccelerationStructureD3D12* dst = (AccelerationStructureD3D12*)in.dst;
-        AccelerationStructureD3D12* src = (AccelerationStructureD3D12*)in.src;
-
-        D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_DESC out = {};
-        out.DestAccelerationStructureData = dst->GetHandle();
-        out.ScratchAccelerationStructureData = GetBufferAddress(in.scratchBuffer, in.scratchOffset);
-        out.Inputs.Type = D3D12_RAYTRACING_ACCELERATION_STRUCTURE_TYPE_TOP_LEVEL;
-        out.Inputs.Flags = GetAccelerationStructureFlags(dst->GetFlags());
-        out.Inputs.NumDescs = in.instanceNum;
-        out.Inputs.DescsLayout = D3D12_ELEMENTS_LAYOUT_ARRAY;
-        out.Inputs.InstanceDescs = GetBufferAddress(in.instanceBuffer, in.instanceOffset);
-
-        if (in.src) {
-            out.SourceAccelerationStructureData = src->GetHandle();
-            out.Inputs.Flags |= D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BUILD_FLAG_PERFORM_UPDATE;
-        }
-
-        GetGraphicsCommandList()->BuildRaytracingAccelerationStructure(&out, 0, nullptr);
-    }
-}
-
-NRI_INLINE void CommandBufferD3D12::BuildBottomLevelAccelerationStructures(const BuildBottomLevelAccelerationStructureDesc* buildBottomLevelAccelerationStructureDescs, uint32_t buildBottomLevelAccelerationStructureDescNum) {
-    // Scratch memory
-    uint32_t geometryMaxNum = 0;
-    uint32_t micromapMaxNum = 0;
-
-    for (uint32_t i = 0; i < buildBottomLevelAccelerationStructureDescNum; i++) {
-        const BuildBottomLevelAccelerationStructureDesc& desc = buildBottomLevelAccelerationStructureDescs[i];
-        uint32_t micromapNum = 0;
-        for (uint32_t j = 0; j < desc.geometryNum; j++) {
-            const BottomLevelGeometryDesc& geometryDesc = desc.geometries[j];
-            if (geometryDesc.type == BottomLevelGeometryType::TRIANGLES && geometryDesc.triangles.micromap)
-                micromapNum++;
-        }
-
-        geometryMaxNum = std::max(geometryMaxNum, desc.geometryNum);
-        micromapMaxNum = std::max(micromapMaxNum, micromapNum);
+        hr = GetGraphicsCommandList()->Close();
+        NRI_RETURN_ON_BAD_HRESULT(&m_Device, hr, "ID3D12GraphicsCommandList::Close");
     }
 
-    Scratch<D3D12_RAYTRACING_GEOMETRY_DESC> geometryDescs = NRI_ALLOCATE_SCRATCH(m_Device, D3D12_RAYTRACING_GEOMETRY_DESC, geometryMaxNum);
-    Scratch<D3D12_RAYTRACING_GEOMETRY_TRIANGLES_DESC> trianglesDescs = NRI_ALLOCATE_SCRATCH(m_Device, D3D12_RAYTRACING_GEOMETRY_TRIANGLES_DESC, micromapMaxNum);
-    Scratch<D3D12_RAYTRACING_GEOMETRY_OMM_LINKAGE_DESC> ommDescs = NRI_ALLOCATE_SCRATCH(m_Device, D3D12_RAYTRACING_GEOMETRY_OMM_LINKAGE_DESC, micromapMaxNum);
-
-    // 1 by 1
-    for (uint32_t i = 0; i < buildBottomLevelAccelerationStructureDescNum; i++) {
-        const BuildBottomLevelAccelerationStructureDesc& in = buildBottomLevelAccelerationStructureDescs[i];
-        AccelerationStructureD3D12* dst = (AccelerationStructureD3D12*)in.dst;
-        AccelerationStructureD3D12* src = (AccelerationStructureD3D12*)in.src;
-
-        D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_DESC out = {};
-        out.DestAccelerationStructureData = dst->GetHandle();
-        out.ScratchAccelerationStructureData = GetBufferAddress(in.scratchBuffer, in.scratchOffset);
-        out.Inputs.Type = D3D12_RAYTRACING_ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL;
-        out.Inputs.Flags = GetAccelerationStructureFlags(dst->GetFlags());
-        out.Inputs.NumDescs = in.geometryNum;
-        out.Inputs.DescsLayout = D3D12_ELEMENTS_LAYOUT_ARRAY;
-        out.Inputs.pGeometryDescs = geometryDescs;
-
-        if (in.src) {
-            out.SourceAccelerationStructureData = src->GetHandle();
-            out.Inputs.Flags |= D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BUILD_FLAG_PERFORM_UPDATE;
-        }
-
-        ConvertBottomLevelGeometries(in.geometries, in.geometryNum, geometryDescs, trianglesDescs, ommDescs);
-
-        GetGraphicsCommandList()->BuildRaytracingAccelerationStructure(&out, 0, nullptr);
-    }
-}
-
-NRI_INLINE void CommandBufferD3D12::BuildMicromaps(const BuildMicromapDesc* buildMicromapDescs, uint32_t buildMicromapDescNum) {
-#if NRI_ENABLE_AGILITY_SDK_SUPPORT
-    static_assert(sizeof(MicromapTriangle) == sizeof(D3D12_RAYTRACING_OPACITY_MICROMAP_DESC), "Type mismatch");
-
-    uint32_t usageMaxNum = 0;
-    for (uint32_t i = 0; i < buildMicromapDescNum; i++)
-        usageMaxNum = std::max(usageMaxNum, ((MicromapD3D12*)buildMicromapDescs[i].dst)->GetUsageNum());
-
-    Scratch<D3D12_RAYTRACING_OPACITY_MICROMAP_HISTOGRAM_ENTRY> usages = NRI_ALLOCATE_SCRATCH(m_Device, D3D12_RAYTRACING_OPACITY_MICROMAP_HISTOGRAM_ENTRY, usageMaxNum);
-    for (uint32_t i = 0; i < buildMicromapDescNum; i++) {
-        const BuildMicromapDesc& in = buildMicromapDescs[i];
-        MicromapD3D12* dst = (MicromapD3D12*)in.dst;
-
-        for (uint32_t j = 0; j < dst->GetUsageNum(); j++)
-            usages[j] = dst->GetUsages()[j];
-
-        D3D12_RAYTRACING_OPACITY_MICROMAP_ARRAY_DESC opacityMicromapArrayDesc = {};
-        opacityMicromapArrayDesc.NumOmmHistogramEntries = dst->GetUsageNum();
-        opacityMicromapArrayDesc.pOmmHistogram = usages;
-        opacityMicromapArrayDesc.InputBuffer = GetBufferAddress(in.dataBuffer, in.dataOffset);
-        opacityMicromapArrayDesc.PerOmmDescs.StartAddress = GetBufferAddress(in.triangleBuffer, in.triangleOffset);
-        opacityMicromapArrayDesc.PerOmmDescs.StrideInBytes = sizeof(MicromapTriangle);
-
-        D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_DESC out = {};
-        out.DestAccelerationStructureData = dst->GetHandle();
-        out.ScratchAccelerationStructureData = GetBufferAddress(in.scratchBuffer, in.scratchOffset);
-        out.Inputs.Type = D3D12_RAYTRACING_ACCELERATION_STRUCTURE_TYPE_OPACITY_MICROMAP_ARRAY;
-        out.Inputs.Flags = GetMicromapFlags(dst->GetFlags());
-        out.Inputs.NumDescs = 1;
-        out.Inputs.DescsLayout = D3D12_ELEMENTS_LAYOUT_ARRAY; // TODO: "D3D12_ELEMENTS_LAYOUT_ARRAY_OF_POINTERS" support?
-        out.Inputs.pOpacityMicromapArrayDesc = &opacityMicromapArrayDesc;
-
-        GetGraphicsCommandList()->BuildRaytracingAccelerationStructure(&out, 0, nullptr);
-    }
-#else
-    MaybeUnused(buildMicromapDescs, buildMicromapDescNum);
-#endif
-}
-
-NRI_INLINE void CommandBufferD3D12::CopyAccelerationStructure(AccelerationStructure& dst, const AccelerationStructure& src, CopyMode copyMode) {
-    GetGraphicsCommandList()->CopyRaytracingAccelerationStructure(((AccelerationStructureD3D12&)dst).GetHandle(), ((AccelerationStructureD3D12&)src).GetHandle(), GetCopyMode(copyMode));
-}
-
-NRI_INLINE void CommandBufferD3D12::CopyMicromap(Micromap& dst, const Micromap& src, CopyMode copyMode) {
-    GetGraphicsCommandList()->CopyRaytracingAccelerationStructure(((MicromapD3D12&)dst).GetHandle(), ((MicromapD3D12&)src).GetHandle(), GetCopyMode(copyMode));
-}
-
-NRI_INLINE void CommandBufferD3D12::WriteAccelerationStructureSizes(const AccelerationStructure* const* accelerationStructures, uint32_t accelerationStructureNum, QueryPool& queryPool, uint32_t queryPoolOffset) {
-    Scratch<D3D12_GPU_VIRTUAL_ADDRESS> virtualAddresses = NRI_ALLOCATE_SCRATCH(m_Device, D3D12_GPU_VIRTUAL_ADDRESS, accelerationStructureNum);
-    for (uint32_t i = 0; i < accelerationStructureNum; i++)
-        virtualAddresses[i] = ((AccelerationStructureD3D12*)accelerationStructures[i])->GetHandle();
-
-    QueryPoolD3D12& queryPoolD3D12 = (QueryPoolD3D12&)queryPool;
-    ID3D12Resource* buffer = queryPoolD3D12.GetBufferForAccelerationStructuresSizes();
-
-    D3D12_RAYTRACING_ACCELERATION_STRUCTURE_POSTBUILD_INFO_DESC postbuildInfo = {};
-    postbuildInfo.DestBuffer = buffer->GetGPUVirtualAddress() + (uint64_t)queryPoolOffset * queryPoolD3D12.GetQuerySize();
-
-    if (queryPoolD3D12.GetType() == QUERY_TYPE_ACCELERATION_STRUCTURE_SIZE)
-        postbuildInfo.InfoType = D3D12_RAYTRACING_ACCELERATION_STRUCTURE_POSTBUILD_INFO_CURRENT_SIZE;
-    else
-        postbuildInfo.InfoType = D3D12_RAYTRACING_ACCELERATION_STRUCTURE_POSTBUILD_INFO_COMPACTED_SIZE;
-
-    GetGraphicsCommandList()->EmitRaytracingAccelerationStructurePostbuildInfo(&postbuildInfo, accelerationStructureNum, virtualAddresses);
-}
-
-NRI_INLINE void CommandBufferD3D12::WriteMicromapSizes(const Micromap* const* micromaps, uint32_t micromapNum, QueryPool& queryPool, uint32_t queryPoolOffset) {
-    Scratch<D3D12_GPU_VIRTUAL_ADDRESS> virtualAddresses = NRI_ALLOCATE_SCRATCH(m_Device, D3D12_GPU_VIRTUAL_ADDRESS, micromapNum);
-    for (uint32_t i = 0; i < micromapNum; i++)
-        virtualAddresses[i] = ((MicromapD3D12*)micromaps[i])->GetHandle();
-
-    QueryPoolD3D12& queryPoolD3D12 = (QueryPoolD3D12&)queryPool;
-    ID3D12Resource* buffer = queryPoolD3D12.GetBufferForAccelerationStructuresSizes();
-
-    D3D12_RAYTRACING_ACCELERATION_STRUCTURE_POSTBUILD_INFO_DESC postbuildInfo = {};
-    postbuildInfo.DestBuffer = buffer->GetGPUVirtualAddress() + (uint64_t)queryPoolOffset * queryPoolD3D12.GetQuerySize();
-
-    if (queryPoolD3D12.GetType() == QUERY_TYPE_ACCELERATION_STRUCTURE_SIZE)
-        postbuildInfo.InfoType = D3D12_RAYTRACING_ACCELERATION_STRUCTURE_POSTBUILD_INFO_CURRENT_SIZE;
-    else
-        postbuildInfo.InfoType = D3D12_RAYTRACING_ACCELERATION_STRUCTURE_POSTBUILD_INFO_COMPACTED_SIZE;
-
-    GetGraphicsCommandList()->EmitRaytracingAccelerationStructurePostbuildInfo(&postbuildInfo, micromapNum, virtualAddresses);
-}
-
-NRI_INLINE void CommandBufferD3D12::DispatchRays(const DispatchRaysDesc& dispatchRaysDesc) {
-    D3D12_DISPATCH_RAYS_DESC desc = {};
-
-    desc.RayGenerationShaderRecord.StartAddress = (*(BufferD3D12*)dispatchRaysDesc.raygenShaderRecord.buffer).GetDeviceAddress() + dispatchRaysDesc.raygenShaderRecord.offset;
-    desc.RayGenerationShaderRecord.SizeInBytes = dispatchRaysDesc.raygenShaderRecord.size;
-
-    if (dispatchRaysDesc.missShaderBindingTable.buffer) {
-        desc.MissShaderTable.StartAddress = (*(BufferD3D12*)dispatchRaysDesc.missShaderBindingTable.buffer).GetDeviceAddress() + dispatchRaysDesc.missShaderBindingTable.offset;
-        desc.MissShaderTable.SizeInBytes = dispatchRaysDesc.missShaderBindingTable.size;
-        desc.MissShaderTable.StrideInBytes = dispatchRaysDesc.missShaderBindingTable.stride;
-    }
-
-    if (dispatchRaysDesc.hitShaderBindingTable.buffer) {
-        desc.HitGroupTable.StartAddress = (*(BufferD3D12*)dispatchRaysDesc.hitShaderBindingTable.buffer).GetDeviceAddress() + dispatchRaysDesc.hitShaderBindingTable.offset;
-        desc.HitGroupTable.SizeInBytes = dispatchRaysDesc.hitShaderBindingTable.size;
-        desc.HitGroupTable.StrideInBytes = dispatchRaysDesc.hitShaderBindingTable.stride;
-    }
-
-    if (dispatchRaysDesc.callableShaderBindingTable.buffer) {
-        desc.CallableShaderTable.StartAddress = (*(BufferD3D12*)dispatchRaysDesc.callableShaderBindingTable.buffer).GetDeviceAddress() + dispatchRaysDesc.callableShaderBindingTable.offset;
-        desc.CallableShaderTable.SizeInBytes = dispatchRaysDesc.callableShaderBindingTable.size;
-        desc.CallableShaderTable.StrideInBytes = dispatchRaysDesc.callableShaderBindingTable.stride;
-    }
-
-    desc.Width = dispatchRaysDesc.width;
-    desc.Height = dispatchRaysDesc.height;
-    desc.Depth = dispatchRaysDesc.depth;
-
-    GetGraphicsCommandList()->DispatchRays(&desc);
-}
-
-NRI_INLINE void CommandBufferD3D12::DispatchRaysIndirect(const Buffer& buffer, uint64_t offset) {
-    static_assert(sizeof(DispatchRaysIndirectDesc) == sizeof(D3D12_DISPATCH_RAYS_DESC));
-
-    GetGraphicsCommandList()->ExecuteIndirect(m_Device.GetDispatchRaysCommandSignature(), 1, (BufferD3D12&)buffer, offset, nullptr, 0);
-}
-
-NRI_INLINE void CommandBufferD3D12::DrawMeshTasks(const DrawMeshTasksDesc& drawMeshTasksDesc) {
-    GetGraphicsCommandList()->DispatchMesh(drawMeshTasksDesc.x, drawMeshTasksDesc.y, drawMeshTasksDesc.z);
-}
-
-NRI_INLINE void CommandBufferD3D12::DrawMeshTasksIndirect(const Buffer& buffer, uint64_t offset, uint32_t drawNum, uint32_t stride, const Buffer* countBuffer, uint64_t countBufferOffset) {
-    static_assert(sizeof(DrawMeshTasksDesc) == sizeof(D3D12_DISPATCH_MESH_ARGUMENTS));
-
-    ID3D12Resource* pCountBuffer = nullptr;
-    if (countBuffer)
-        pCountBuffer = *(BufferD3D12*)countBuffer;
-
-    GetGraphicsCommandList()->ExecuteIndirect(m_Device.GetDrawMeshCommandSignature(stride), drawNum, (BufferD3D12&)buffer, offset, pCountBuffer, countBufferOffset);
+    return Result::SUCCESS;
 }

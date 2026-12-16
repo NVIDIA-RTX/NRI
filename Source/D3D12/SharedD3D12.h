@@ -129,13 +129,13 @@ enum DescriptorHeapType : uint8_t {
 #define NO_CASTABLE_FORMATS 0, nullptr
 
 struct DescriptorHandle {
-    uint32_t heapType : DESCRIPTOR_HANDLE_HEAP_TYPE_BIT_NUM;
-    uint32_t heapIndex : DESCRIPTOR_HANDLE_HEAP_INDEX_BIT_NUM;
-    uint32_t heapOffsetPlusOne : DESCRIPTOR_HANDLE_HEAP_OFFSET_BIT_NUM; // 0 is reserved for an invalid handle
-
     inline bool IsAllocated() const {
         return heapOffsetPlusOne != 0;
     }
+
+    uint32_t heapType : DESCRIPTOR_HANDLE_HEAP_TYPE_BIT_NUM;
+    uint32_t heapIndex : DESCRIPTOR_HANDLE_HEAP_INDEX_BIT_NUM;
+    uint32_t heapOffsetPlusOne : DESCRIPTOR_HANDLE_HEAP_OFFSET_BIT_NUM; // 0 is reserved for an invalid handle
 };
 
 constexpr uint32_t DESCRIPTORS_BATCH_SIZE = 1024;
@@ -214,6 +214,14 @@ D3D12_FILTER GetFilter(const SamplerDesc& samplerDesc);
 #    include "amd_ags.h"
 
 struct AmdExtD3D12 {
+    inline ~AmdExtD3D12() {
+        if (context && !isWrapped)
+            Deinitialize(context);
+
+        if (library)
+            UnloadSharedLibrary(*library);
+    }
+
     // Funcs first
     AGS_INITIALIZE Initialize;
     AGS_DEINITIALIZE Deinitialize;
@@ -222,14 +230,6 @@ struct AmdExtD3D12 {
     nri::Library* library;
     AGSContext* context;
     bool isWrapped;
-
-    ~AmdExtD3D12() {
-        if (context && !isWrapped)
-            Deinitialize(context);
-
-        if (library)
-            UnloadSharedLibrary(*library);
-    }
 };
 
 #endif
@@ -239,12 +239,12 @@ struct AmdExtD3D12 {
 #    include "nvapi.h"
 
 struct NvExt {
-    bool available;
-
-    ~NvExt() {
+    inline ~NvExt() {
         if (available)
             NvAPI_Unload();
     }
+
+    bool available;
 };
 
 #endif
@@ -257,6 +257,11 @@ typedef HRESULT(WINAPI* PIX_ENDEVENTONCOMMANDQUEUE)(ID3D12CommandQueue* queue);
 typedef HRESULT(WINAPI* PIX_SETMARKERONCOMMANDQUEUE)(ID3D12CommandQueue* queue, UINT64 color, _In_ PCSTR formatString);
 
 struct PixExt {
+    inline ~PixExt() {
+        if (library)
+            UnloadSharedLibrary(*library);
+    }
+
     // Funcs first
     PIX_BEGINEVENTONCOMMANDLIST BeginEventOnCommandList;
     PIX_ENDEVENTONCOMMANDLIST EndEventOnCommandList;
@@ -265,11 +270,6 @@ struct PixExt {
     PIX_ENDEVENTONCOMMANDQUEUE EndEventOnQueue;
     PIX_SETMARKERONCOMMANDQUEUE SetMarkerOnQueue;
     nri::Library* library;
-
-    ~PixExt() {
-        if (library)
-            UnloadSharedLibrary(*library);
-    }
 };
 
 #include "DeviceD3D12.h"

@@ -26,11 +26,6 @@ struct DescriptorSetMapping {
 };
 
 struct PipelineLayoutD3D12 final : public DebugNameBase {
-    inline PipelineLayoutD3D12(DeviceD3D12& device)
-        : m_Device(device)
-        , m_DescriptorSetMappings(device.GetStdAllocator()) {
-    }
-
     inline operator ID3D12RootSignature*() const {
         return m_RootSignature.GetInterface();
     }
@@ -63,23 +58,26 @@ struct PipelineLayoutD3D12 final : public DebugNameBase {
         return m_DescriptorSetMappings[setIndex];
     }
 
-    Result Create(const PipelineLayoutDesc& pipelineLayoutDesc);
+    inline PipelineLayoutD3D12(DeviceD3D12& device)
+        : m_DescriptorSetMappings(device.GetStdAllocator())
+        , m_Device(device) {
+    }
+
     void SetDescriptorSet(ID3D12GraphicsCommandList* graphicsCommandList, BindPoint bindPoint, const SetDescriptorSetDesc& setDescriptorSetDesc) const;
     void SetRootConstants(ID3D12GraphicsCommandList* graphicsCommandList, BindPoint bindPoint, const SetRootConstantsDesc& setRootConstantsDesc) const;
     void SetRootDescriptor(ID3D12GraphicsCommandList* graphicsCommandList, BindPoint bindPoint, const SetRootDescriptorDesc& setRootDescriptorDesc) const;
+    Result Create(const PipelineLayoutDesc& pipelineLayoutDesc);
 
-    //================================================================================================================
     // DebugNameBase
-    //================================================================================================================
 
-    void SetDebugName(const char* name) NRI_DEBUG_NAME_OVERRIDE {
+    inline void SetDebugName(const char* name) NRI_DEBUG_NAME_OVERRIDE {
         NRI_SET_D3D_DEBUG_OBJECT_NAME(m_RootSignature, name);
     }
 
 private:
+    Vector<DescriptorSetMapping> m_DescriptorSetMappings;
     DeviceD3D12& m_Device;
     ComPtr<ID3D12RootSignature> m_RootSignature;
-    Vector<DescriptorSetMapping> m_DescriptorSetMappings;
     uint64_t m_RootSignatureHash = 0; // part of the pipeline cache key
     uint32_t m_BaseRootConstant = 0;
     uint32_t m_BaseRootDescriptor = 0;

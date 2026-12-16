@@ -194,12 +194,7 @@ struct DeviceNONE final : public DeviceBase {
         m_Desc.resolve.independentDepthStencilNone = true;
     }
 
-    inline ~DeviceNONE() {
-    }
-
-    //================================================================================================================
     // DeviceBase
-    //================================================================================================================
 
     inline const DeviceDesc& GetDesc() const override {
         return m_Desc;

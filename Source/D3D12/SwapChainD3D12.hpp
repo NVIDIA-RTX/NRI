@@ -1,14 +1,5 @@
 // © 2021 NVIDIA Corporation
 
-NRI_INLINE Result SwapChainD3D12::GetDisplayRefreshInfo(DisplayRefreshInfo& info) const {
-#if NRI_ENABLE_AMDAGS
-    const auto& amdExt = m_Device.GetAmdExt();
-    return QueryDisplayRefreshInfoD3D(m_Device, m_Hwnd, info, m_Device.HasNvExt(), amdExt.context, amdExt.library);
-#else
-    return QueryDisplayRefreshInfoD3D(m_Device, m_Hwnd, info, m_Device.HasNvExt());
-#endif
-}
-
 constexpr std::array<DXGI_FORMAT, (size_t)SwapChainFormat::MAX_NUM> g_swapChainFormat = {
     DXGI_FORMAT_R16G16B16A16_FLOAT, // BT709_G10_16BIT
     DXGI_FORMAT_R8G8B8A8_UNORM,     // BT709_G22_8BIT
@@ -193,32 +184,13 @@ Result SwapChainD3D12::Create(const SwapChainD3D12Desc& swapChainDesc) {
     return Result::SUCCESS;
 }
 
-Result SwapChainD3D12::CreateTextures(uint32_t textureNum) {
-    m_Textures.reserve(textureNum);
-
-    for (uint32_t i = 0; i < textureNum; i++) {
-        ComPtr<ID3D12Resource> textureNative;
-        HRESULT hr = m_SwapChain->GetBuffer(i, IID_PPV_ARGS(&textureNative));
-        NRI_RETURN_ON_BAD_HRESULT(&m_Device, hr, "IDXGISwapChain::GetBuffer");
-
-        TextureD3D12Desc textureDesc = {};
-        textureDesc.d3d12Resource = textureNative;
-
-        TextureD3D12* texture = nullptr;
-        Result result = m_Device.CreateImplementation<TextureD3D12>(texture, textureDesc);
-        if (result != Result::SUCCESS)
-            return result;
-
-        m_Textures.push_back(texture);
-    }
-
-    return Result::SUCCESS;
-}
-
-NRI_INLINE Texture* const* SwapChainD3D12::GetTextures(uint32_t& textureNum) const {
-    textureNum = (uint32_t)m_Textures.size();
-
-    return (Texture**)m_Textures.data();
+NRI_INLINE Result SwapChainD3D12::GetDisplayRefreshInfo(DisplayRefreshInfo& info) const {
+#if NRI_ENABLE_AMDAGS
+    const auto& amdExt = m_Device.GetAmdExt();
+    return QueryDisplayRefreshInfoD3D(m_Device, m_Hwnd, info, m_Device.HasNvExt(), amdExt.context, amdExt.library);
+#else
+    return QueryDisplayRefreshInfoD3D(m_Device, m_Hwnd, info, m_Device.HasNvExt());
+#endif
 }
 
 NRI_INLINE Result SwapChainD3D12::AcquireNextTexture(uint32_t& textureIndex) {
@@ -440,4 +412,32 @@ NRI_INLINE Result SwapChainD3D12::GetLatencyReport(LatencyReport& latencyReport)
 #else
     return Result::UNSUPPORTED;
 #endif
+}
+
+NRI_INLINE Texture* const* SwapChainD3D12::GetTextures(uint32_t& textureNum) const {
+    textureNum = (uint32_t)m_Textures.size();
+
+    return (Texture**)m_Textures.data();
+}
+
+Result SwapChainD3D12::CreateTextures(uint32_t textureNum) {
+    m_Textures.reserve(textureNum);
+
+    for (uint32_t i = 0; i < textureNum; i++) {
+        ComPtr<ID3D12Resource> textureNative;
+        HRESULT hr = m_SwapChain->GetBuffer(i, IID_PPV_ARGS(&textureNative));
+        NRI_RETURN_ON_BAD_HRESULT(&m_Device, hr, "IDXGISwapChain::GetBuffer");
+
+        TextureD3D12Desc textureDesc = {};
+        textureDesc.d3d12Resource = textureNative;
+
+        TextureD3D12* texture = nullptr;
+        Result result = m_Device.CreateImplementation<TextureD3D12>(texture, textureDesc);
+        if (result != Result::SUCCESS)
+            return result;
+
+        m_Textures.push_back(texture);
+    }
+
+    return Result::SUCCESS;
 }

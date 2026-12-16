@@ -38,7 +38,16 @@ Start backend-specific notes with `GAPI: note`, using the NRI backend name. Grou
 ## Source Organization
 
 - Keep declarations and entity layout in `.h`, non-trivial method bodies in the corresponding `.hpp`, and `Impl*.cpp` focused on interface wiring, dispatch, and short entry points.
-- Functions that do not use class state are file-local `static inline` helpers in the helper section near the top of the file.
+- Implementation structs: own inline operators first (preserving their order), then named inline helpers, then inline constructors/destructors; followed by non-inline constructors/destructors, own methods, base override groups, and the NRI group. Sort ordinary methods by ascending written return-type length, group obvious overloads, and preserve remaining equal-length order.
+- Group implemented base overrides and NRI entry points under `// BaseName` and `// NRI` labels; keep inline overrides in their groups. Sort within each group and feature guard. Use single-line labels without separator banners or empty sections.
+- Explicitly mark every in-class function definition `inline`, including constructors, destructors, operators, and overrides.
+- Prefer implicit destructors when no cleanup or explicit destruction contract is needed. Use `= default` for destructors required for virtual dispatch or access control; check ownership and move/copy use before removing an explicit destructor.
+- Match out-of-line definition order in the corresponding `.hpp` to the header. Preserve helper dependencies, feature guards, and macro scope.
+- Use separate `private:` sections for private functions and data when both exist.
+- Order instance data by descending storage size, accounting for alignment to minimize padding and total `sizeof`. Preserve layout contracts and initialization/destruction dependencies; verify sizes before and after.
+- Mark debugger layout fields with `// .natvis` at the end of their declaration line. Keep them first in Validation data storage, preserve shared debug-signature slots, and keep `nri.natvis` offsets in sync. Document required last-member placement with "must be last", specifying declaration or destruction order.
+- Apply member ordering only to implementation types under `Source`; do not change public NRI API headers or function-table layouts.
+- Functions needing neither class state nor a member/interface contract are file-local `static inline` helpers near the top of the file.
 - Backend interface implementations called by wrappers in `Impl*.cpp` are not ordinary helpers: keep their GAPI suffixes and define them with `NRI_INLINE`.
 - Wrapper-interface entry points defined directly in `Impl*.cpp` also keep GAPI suffixes to match the corresponding wrapper API function-table members; keep them file-local with `static` and `NRI_CALL`.
 - Omit redundant GAPI suffixes from ordinary file-local helpers in single-GAPI files.

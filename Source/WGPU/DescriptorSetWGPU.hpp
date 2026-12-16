@@ -25,9 +25,9 @@ static bool IsDescriptorCompatibleWithRange(const DescriptorRangeMappingWGPU& ra
 }
 
 DescriptorSetWGPU::DescriptorSetWGPU(DeviceWGPU& device, const DescriptorSetMappingWGPU& mapping, bool isCopySource)
-    : m_Device(device)
+    : m_Descriptors(device.GetStdAllocator())
+    , m_Device(device)
     , m_Mapping(mapping)
-    , m_Descriptors(device.GetStdAllocator())
     , m_BindGroups(device.GetStdAllocator())
     , m_IsCopySource(isCopySource) {
     uint32_t descriptorNum = 0;
@@ -92,6 +92,12 @@ WGPUBindGroup DescriptorSetWGPU::GetBindGroup(const DescriptorSetMappingWGPU& ma
         return nullptr;
 
     return cache.bindGroup;
+}
+
+void DescriptorSetWGPU::GetOffsets(uint32_t& resourceHeapOffset, uint32_t& samplerHeapOffset) const {
+    // WebGPU has no application-visible descriptor heap
+    resourceHeapOffset = 0;
+    samplerHeapOffset = 0;
 }
 
 bool DescriptorSetWGPU::RecreateBindGroup(const DescriptorSetMappingWGPU& mapping, DescriptorSetBindGroupWGPU& cache) {
@@ -227,10 +233,4 @@ bool DescriptorSetWGPU::RecreateBindGroup(const DescriptorSetMappingWGPU& mappin
     cache.updateVersion = m_UpdateVersion;
 
     return true;
-}
-
-void DescriptorSetWGPU::GetOffsets(uint32_t& resourceHeapOffset, uint32_t& samplerHeapOffset) const {
-    // WebGPU has no application-visible descriptor heap
-    resourceHeapOffset = 0;
-    samplerHeapOffset = 0;
 }

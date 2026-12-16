@@ -5,14 +5,6 @@
 namespace nri {
 
 struct BufferVal final : public ObjectVal {
-    BufferVal(DeviceVal& device, Buffer* buffer, bool isBoundToMemory)
-        : ObjectVal(device, buffer)
-        , m_IsBoundToMemory(isBoundToMemory) {
-        m_Desc = GetCoreInterfaceImpl().GetBufferDesc(*buffer);
-    }
-
-    ~BufferVal();
-
     inline Buffer* GetImpl() const {
         return (Buffer*)m_Impl;
     }
@@ -42,12 +34,18 @@ struct BufferVal final : public ObjectVal {
         return m_IsBoundToMemory && m_MemoryLocation != MemoryLocation::DEVICE; // "MAX_NUM" = unknown (wrapped)
     }
 
-    //================================================================================================================
-    // NRI
-    //================================================================================================================
+    inline BufferVal(DeviceVal& device, Buffer* buffer, bool isBoundToMemory)
+        : ObjectVal(device, buffer)
+        , m_IsBoundToMemory(isBoundToMemory) {
+        m_Desc = GetCoreInterfaceImpl().GetBufferDesc(*buffer);
+    }
 
-    void* Map(uint64_t offset, uint64_t size);
+    ~BufferVal();
+
+    // NRI
+
     void Unmap();
+    void* Map(uint64_t offset, uint64_t size);
     uint64_t GetDeviceAddress() const;
 
 private:

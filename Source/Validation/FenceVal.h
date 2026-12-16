@@ -5,15 +5,6 @@
 namespace nri {
 
 struct FenceVal final : public ObjectVal {
-    inline FenceVal(DeviceVal& device, Fence* fence, bool isSwapChainSemaphore = false, bool isShared = false)
-        : ObjectVal(device, fence)
-        , m_IsSwapChainSemaphore(isSwapChainSemaphore)
-        , m_IsShared(isShared) {
-    }
-
-    inline ~FenceVal() {
-    }
-
     inline Fence* GetImpl() const {
         return (Fence*)m_Impl;
     }
@@ -26,12 +17,16 @@ struct FenceVal final : public ObjectVal {
         return m_IsShared;
     }
 
-    //================================================================================================================
-    // NRI
-    //================================================================================================================
+    inline FenceVal(DeviceVal& device, Fence* fence, bool isSwapChainSemaphore = false, bool isShared = false)
+        : ObjectVal(device, fence)
+        , m_IsSwapChainSemaphore(isSwapChainSemaphore)
+        , m_IsShared(isShared) {
+    }
 
-    uint64_t GetFenceValue() const;
+    // NRI
+
     void Wait(uint64_t value);
+    uint64_t GetFenceValue() const;
 
 private:
     bool m_IsSwapChainSemaphore = false;

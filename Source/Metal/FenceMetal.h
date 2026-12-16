@@ -7,11 +7,6 @@
 namespace nri {
 
 struct FenceMetal final : public DebugNameBase {
-    inline FenceMetal(DeviceMetal& device) : m_Device(device) {
-    }
-
-    ~FenceMetal();
-
     inline DeviceMetal& GetDevice() const {
         return m_Device;
     }
@@ -28,12 +23,23 @@ struct FenceMetal final : public DebugNameBase {
         return m_NextValue.load(std::memory_order_acquire);
     }
 
+    inline FenceMetal(DeviceMetal& device) : m_Device(device) {
+    }
+
+    ~FenceMetal();
+
     Result Create(uint64_t initialValue);
     Result Create(const FenceMetalDesc& desc);
-    uint64_t GetValue() const;
     uint64_t NextSignalValue();
-    Result Wait(uint64_t value);
+
+    // DebugNameBase
+
     void SetDebugName(const char* name) NRI_DEBUG_NAME_OVERRIDE;
+
+    // NRI
+
+    Result Wait(uint64_t value);
+    uint64_t GetValue() const;
 
 private:
     DeviceMetal& m_Device;

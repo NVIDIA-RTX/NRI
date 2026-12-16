@@ -16,30 +16,6 @@ Result BufferWGPU::Create(const BufferDesc& bufferDesc, MemoryLocation memoryLoc
     return CreateNativeBuffer();
 }
 
-Result BufferWGPU::CreateNativeBuffer() {
-    uint64_t nativeSize = Align(std::max<uint64_t>(m_Desc.size, 4), 4);
-
-    WGPUBufferDescriptor desc = WGPU_BUFFER_DESCRIPTOR_INIT;
-    desc.size = nativeSize;
-    desc.usage = m_MemoryLocation == MemoryLocation::HOST_READBACK ? WGPUBufferUsage_MapRead | WGPUBufferUsage_CopyDst : GetBufferUsage(m_Desc.usage);
-
-    WGPUBuffer buffer = wgpuDeviceCreateBuffer(m_Device, &desc);
-    if (!buffer)
-        return Result::FAILURE;
-
-    if (m_Buffer)
-        wgpuBufferRelease(m_Buffer);
-
-    m_Buffer = buffer;
-
-    if (m_MemoryLocation != MemoryLocation::DEVICE && m_MemoryLocation != MemoryLocation::HOST_READBACK)
-        m_CpuMemory.resize((size_t)nativeSize);
-    else
-        m_CpuMemory.clear();
-
-    return Result::SUCCESS;
-}
-
 Result BufferWGPU::SetHostVisible(MemoryLocation memoryLocation) {
     if (m_MemoryLocation == memoryLocation)
         return Result::SUCCESS;
@@ -56,6 +32,29 @@ Result BufferWGPU::SetHostVisible(MemoryLocation memoryLocation) {
         m_CpuMemory.resize((size_t)Align(std::max<uint64_t>(m_Desc.size, 4), 4));
 
     return Result::SUCCESS;
+}
+
+void BufferWGPU::Unmap() {
+    if (m_MemoryLocation == MemoryLocation::HOST_READBACK) {
+        if (m_MappedReadback) {
+            wgpuBufferUnmap(m_Buffer);
+            m_MappedReadback = nullptr;
+        }
+
+        m_MapOffset = 0;
+        m_MapSize = 0;
+        return;
+    }
+
+    if (m_MapSize) {
+        uint64_t writeOffset = m_MapOffset & ~3ull;
+        uint64_t writeEnd = Align(m_MapOffset + m_MapSize, 4);
+
+        m_Device.WriteBuffer(m_Buffer, writeOffset, m_CpuMemory.data() + writeOffset, (size_t)(writeEnd - writeOffset));
+    }
+
+    m_MapOffset = 0;
+    m_MapSize = 0;
 }
 
 void* BufferWGPU::Map(uint64_t offset, uint64_t size) {
@@ -146,25 +145,26 @@ void* BufferWGPU::Map(uint64_t offset, uint64_t size) {
     return m_CpuMemory.data() + offset;
 }
 
-void BufferWGPU::Unmap() {
-    if (m_MemoryLocation == MemoryLocation::HOST_READBACK) {
-        if (m_MappedReadback) {
-            wgpuBufferUnmap(m_Buffer);
-            m_MappedReadback = nullptr;
-        }
+Result BufferWGPU::CreateNativeBuffer() {
+    uint64_t nativeSize = Align(std::max<uint64_t>(m_Desc.size, 4), 4);
 
-        m_MapOffset = 0;
-        m_MapSize = 0;
-        return;
-    }
+    WGPUBufferDescriptor desc = WGPU_BUFFER_DESCRIPTOR_INIT;
+    desc.size = nativeSize;
+    desc.usage = m_MemoryLocation == MemoryLocation::HOST_READBACK ? WGPUBufferUsage_MapRead | WGPUBufferUsage_CopyDst : GetBufferUsage(m_Desc.usage);
 
-    if (m_MapSize) {
-        uint64_t writeOffset = m_MapOffset & ~3ull;
-        uint64_t writeEnd = Align(m_MapOffset + m_MapSize, 4);
+    WGPUBuffer buffer = wgpuDeviceCreateBuffer(m_Device, &desc);
+    if (!buffer)
+        return Result::FAILURE;
 
-        m_Device.WriteBuffer(m_Buffer, writeOffset, m_CpuMemory.data() + writeOffset, (size_t)(writeEnd - writeOffset));
-    }
+    if (m_Buffer)
+        wgpuBufferRelease(m_Buffer);
 
-    m_MapOffset = 0;
-    m_MapSize = 0;
+    m_Buffer = buffer;
+
+    if (m_MemoryLocation != MemoryLocation::DEVICE && m_MemoryLocation != MemoryLocation::HOST_READBACK)
+        m_CpuMemory.resize((size_t)nativeSize);
+    else
+        m_CpuMemory.clear();
+
+    return Result::SUCCESS;
 }

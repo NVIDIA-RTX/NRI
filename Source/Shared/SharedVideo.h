@@ -84,12 +84,7 @@ static inline uint32_t GetDecodeSetupSlot(const VideoDecodeDesc& desc) {
 namespace bitstream {
 
 struct ByteWriter {
-    uint8_t* dst;
-    uint64_t dstSize;
-    uint64_t writtenSize = 0;
-    bool overflow = false;
-
-    void WriteByte(uint8_t byte) {
+    inline void WriteByte(uint8_t byte) {
         if (dst) {
             if (writtenSize < dstSize)
                 dst[writtenSize] = byte;
@@ -99,19 +94,19 @@ struct ByteWriter {
         writtenSize++;
     }
 
-    Result Finish(uint64_t& size) const {
+    inline Result Finish(uint64_t& size) const {
         size = writtenSize;
         return overflow ? Result::INVALID_ARGUMENT : Result::SUCCESS;
     }
+
+    uint8_t* dst;
+    uint64_t dstSize;
+    uint64_t writtenSize = 0;
+    bool overflow = false;
 };
 
 struct RbspBitWriter {
-    ByteWriter& bytes;
-    uint32_t zeroRun = 0;
-    uint8_t byte = 0;
-    uint8_t bitCount = 0;
-
-    void WriteRbspByte(uint8_t value) {
+    inline void WriteRbspByte(uint8_t value) {
         if (zeroRun >= 2 && value <= 3) {
             bytes.WriteByte(3);
             zeroRun = 0;
@@ -121,7 +116,7 @@ struct RbspBitWriter {
         zeroRun = value == 0 ? zeroRun + 1 : 0;
     }
 
-    void WriteBit(uint32_t bit) {
+    inline void WriteBit(uint32_t bit) {
         if (bitCount == 0)
             byte = 0;
         if (bit & 1)
@@ -133,12 +128,12 @@ struct RbspBitWriter {
         }
     }
 
-    void WriteBits(uint64_t value, uint32_t count) {
+    inline void WriteBits(uint64_t value, uint32_t count) {
         for (uint32_t i = 0; i < count; i++)
             WriteBit((uint32_t)((value >> (count - i - 1u)) & 1u));
     }
 
-    void WriteUe(uint64_t value) {
+    inline void WriteUe(uint64_t value) {
         uint64_t codeNum = value + 1u;
         uint32_t bitNum = 0;
 
@@ -151,17 +146,22 @@ struct RbspBitWriter {
         WriteBits(codeNum, bitNum);
     }
 
-    void WriteSe(int32_t value) {
+    inline void WriteSe(int32_t value) {
         uint64_t codeNum = value <= 0 ? uint64_t(-int64_t(value) * 2) : uint64_t(int64_t(value) * 2 - 1);
         WriteUe(codeNum);
     }
 
-    void FinishRbsp() {
+    inline void FinishRbsp() {
         WriteBit(1);
 
         while (bitCount != 0)
             WriteBit(0);
     }
+
+    ByteWriter& bytes;
+    uint32_t zeroRun = 0;
+    uint8_t byte = 0;
+    uint8_t bitCount = 0;
 };
 
 } // namespace bitstream
@@ -834,9 +834,9 @@ enum class ObuType : uint8_t {
 };
 
 struct ObuSpan {
-    ObuType type = ObuType::Padding;
     size_t payloadOffset = 0;
     size_t payloadSize = 0;
+    ObuType type = ObuType::Padding;
 };
 
 struct FramePayloadSpan {
@@ -848,11 +848,7 @@ struct FramePayloadSpan {
 };
 
 struct BitReader {
-    const uint8_t* data = nullptr;
-    size_t size = 0;
-    size_t bitOffset = 0;
-
-    bool ReadBits(uint32_t bitCount, uint32_t& value) {
+    inline bool ReadBits(uint32_t bitCount, uint32_t& value) {
         if (bitCount > 32 || (bitOffset + bitCount) > (size * 8))
             return false;
 
@@ -864,7 +860,7 @@ struct BitReader {
         return true;
     }
 
-    bool ReadFlag(uint8_t& value) {
+    inline bool ReadFlag(uint8_t& value) {
         uint32_t bit = 0;
         if (!ReadBits(1, bit))
             return false;
@@ -872,7 +868,7 @@ struct BitReader {
         return true;
     }
 
-    bool ReadSigned(uint32_t bitCount, int8_t& value) {
+    inline bool ReadSigned(uint32_t bitCount, int8_t& value) {
         uint32_t bits = 0;
         if (!ReadBits(bitCount, bits))
             return false;
@@ -883,7 +879,7 @@ struct BitReader {
         return true;
     }
 
-    bool ReadIncrement(uint32_t rangeMin, uint32_t rangeMax, uint32_t& value) {
+    inline bool ReadIncrement(uint32_t rangeMin, uint32_t rangeMax, uint32_t& value) {
         value = rangeMin;
         while (value < rangeMax) {
             uint32_t bit = 0;
@@ -896,7 +892,7 @@ struct BitReader {
         return true;
     }
 
-    bool ByteAlign() {
+    inline bool ByteAlign() {
         while (bitOffset % 8) {
             uint32_t bit = 0;
             if (!ReadBits(1, bit) || bit)
@@ -905,9 +901,13 @@ struct BitReader {
         return true;
     }
 
-    size_t ByteOffset() const {
+    inline size_t ByteOffset() const {
         return (bitOffset + 7) / 8;
     }
+
+    const uint8_t* data = nullptr;
+    size_t size = 0;
+    size_t bitOffset = 0;
 };
 
 static inline bool ReadLeb128(const uint8_t* data, size_t size, size_t& cursor, size_t& value) {
@@ -2601,11 +2601,7 @@ static inline Result GetEncodeDecodeInfoFromHeader(const VideoAV1EncodeDecodeInf
 }
 
 struct ObuBitWriter {
-    bitstream::ByteWriter& bytes;
-    uint8_t byte = 0;
-    uint8_t bitCount = 0;
-
-    void WriteBit(uint32_t bit) {
+    inline void WriteBit(uint32_t bit) {
         if (bitCount == 0)
             byte = 0;
         if (bit & 1)
@@ -2617,12 +2613,12 @@ struct ObuBitWriter {
         }
     }
 
-    void WriteBits(uint64_t value, uint32_t count) {
+    inline void WriteBits(uint64_t value, uint32_t count) {
         for (uint32_t i = 0; i < count; i++)
             WriteBit((uint32_t)((value >> (count - i - 1u)) & 1u));
     }
 
-    void WriteUvlc(uint32_t value) {
+    inline void WriteUvlc(uint32_t value) {
         uint64_t codeNum = uint64_t(value) + 1u;
         uint32_t bitNum = 0;
 
@@ -2635,12 +2631,16 @@ struct ObuBitWriter {
         WriteBits(codeNum, bitNum);
     }
 
-    void FinishBits() {
+    inline void FinishBits() {
         WriteBit(1);
 
         while (bitCount != 0)
             WriteBit(0);
     }
+
+    bitstream::ByteWriter& bytes;
+    uint8_t byte = 0;
+    uint8_t bitCount = 0;
 };
 
 static inline void WriteLeb128(bitstream::ByteWriter& bytes, uint64_t value) {

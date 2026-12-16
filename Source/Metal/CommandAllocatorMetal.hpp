@@ -17,15 +17,73 @@ CommandAllocatorMetal::~CommandAllocatorMetal() {
         m_Allocator->release();
 }
 
-void CommandAllocatorMetal::Release(MTL::Resource* resource) {
-    m_Device.RemoveResidency(resource);
-    resource->release();
+void CommandAllocatorMetal::ReleaseOnReset(NS::Object* object) {
+    m_ReleasedObjects.push_back(object);
 }
 
 Result CommandAllocatorMetal::Create() {
     m_Allocator = m_Device.GetNativeObject()->newCommandAllocator();
 
     return m_Allocator ? Result::SUCCESS : Result::FAILURE;
+}
+
+MTL::Buffer* CommandAllocatorMetal::CreateTransientBuffer(uint64_t size) {
+    TransientResourceMetal desc = {};
+    desc.size = size;
+
+    return (MTL::Buffer*)AcquireTransientResource(desc);
+}
+
+MTL::Texture* CommandAllocatorMetal::CreateTransientTexture(MTL::PixelFormat format, uint32_t width, uint32_t height) {
+    TransientResourceMetal desc = {};
+    desc.format = format;
+    desc.width = width;
+    desc.height = height;
+
+    return (MTL::Texture*)AcquireTransientResource(desc);
+}
+
+MTL::GPUAddress CommandAllocatorMetal::Upload(const void* data, uint64_t size, uint64_t alignment) {
+    if (!size)
+        return 0;
+
+    // Find a chunk with enough space, starting from the current one (chunks after the current one are empty)
+    uint64_t offset = 0;
+
+    for (; m_UploadChunkIndex < m_UploadChunks.size(); m_UploadChunkIndex++) {
+        const UploadChunkMetal& chunk = m_UploadChunks[m_UploadChunkIndex];
+        offset = Align(chunk.offset, alignment);
+
+        if (offset + size <= chunk.size)
+            break;
+    }
+
+    if (m_UploadChunkIndex == m_UploadChunks.size()) {
+        uint64_t chunkSize = std::max(UPLOAD_CHUNK_SIZE, Align(size, 4096));
+        MTL::Buffer* buffer = m_Device.GetNativeObject()->newBuffer((NS::UInteger)chunkSize, MTL::ResourceStorageModeShared | MTL::ResourceCPUCacheModeWriteCombined | MTL::ResourceHazardTrackingModeUntracked);
+
+        if (!buffer)
+            return 0;
+
+        m_Device.AddResidency(buffer);
+        m_UploadChunks.push_back({buffer, (uint8_t*)buffer->contents(), buffer->gpuAddress(), 0, chunkSize, 0});
+        offset = 0;
+    }
+
+    UploadChunkMetal& chunk = m_UploadChunks[m_UploadChunkIndex];
+    chunk.lastUsed = m_ResetIndex;
+
+    if (data)
+        memcpy(chunk.data + offset, data, (size_t)size);
+
+    chunk.offset = offset + size;
+
+    return chunk.address + offset;
+}
+
+NRI_INLINE void CommandAllocatorMetal::SetDebugName(const char* name) {
+    // "MTL4CommandAllocator::label" is read-only, it can only be set via "MTL4CommandAllocatorDescriptor" at creation
+    MaybeUnused(name);
 }
 
 NRI_INLINE void CommandAllocatorMetal::Reset() {
@@ -60,6 +118,11 @@ NRI_INLINE void CommandAllocatorMetal::Reset() {
 
     m_ReleasedObjects.clear();
     m_UploadChunkIndex = 0;
+}
+
+void CommandAllocatorMetal::Release(MTL::Resource* resource) {
+    m_Device.RemoveResidency(resource);
+    resource->release();
 }
 
 MTL::Resource* CommandAllocatorMetal::AcquireTransientResource(const TransientResourceMetal& desc) {
@@ -110,67 +173,4 @@ MTL::Resource* CommandAllocatorMetal::AcquireTransientResource(const TransientRe
     transient.isInUse = true;
 
     return resource;
-}
-
-MTL::Texture* CommandAllocatorMetal::CreateTransientTexture(MTL::PixelFormat format, uint32_t width, uint32_t height) {
-    TransientResourceMetal desc = {};
-    desc.format = format;
-    desc.width = width;
-    desc.height = height;
-
-    return (MTL::Texture*)AcquireTransientResource(desc);
-}
-
-MTL::Buffer* CommandAllocatorMetal::CreateTransientBuffer(uint64_t size) {
-    TransientResourceMetal desc = {};
-    desc.size = size;
-
-    return (MTL::Buffer*)AcquireTransientResource(desc);
-}
-
-void CommandAllocatorMetal::ReleaseOnReset(NS::Object* object) {
-    m_ReleasedObjects.push_back(object);
-}
-
-MTL::GPUAddress CommandAllocatorMetal::Upload(const void* data, uint64_t size, uint64_t alignment) {
-    if (!size)
-        return 0;
-
-    // Find a chunk with enough space, starting from the current one (chunks after the current one are empty)
-    uint64_t offset = 0;
-
-    for (; m_UploadChunkIndex < m_UploadChunks.size(); m_UploadChunkIndex++) {
-        const UploadChunkMetal& chunk = m_UploadChunks[m_UploadChunkIndex];
-        offset = Align(chunk.offset, alignment);
-
-        if (offset + size <= chunk.size)
-            break;
-    }
-
-    if (m_UploadChunkIndex == m_UploadChunks.size()) {
-        uint64_t chunkSize = std::max(UPLOAD_CHUNK_SIZE, Align(size, 4096));
-        MTL::Buffer* buffer = m_Device.GetNativeObject()->newBuffer((NS::UInteger)chunkSize, MTL::ResourceStorageModeShared | MTL::ResourceCPUCacheModeWriteCombined | MTL::ResourceHazardTrackingModeUntracked);
-
-        if (!buffer)
-            return 0;
-
-        m_Device.AddResidency(buffer);
-        m_UploadChunks.push_back({buffer, (uint8_t*)buffer->contents(), buffer->gpuAddress(), 0, chunkSize, 0});
-        offset = 0;
-    }
-
-    UploadChunkMetal& chunk = m_UploadChunks[m_UploadChunkIndex];
-    chunk.lastUsed = m_ResetIndex;
-
-    if (data)
-        memcpy(chunk.data + offset, data, (size_t)size);
-
-    chunk.offset = offset + size;
-
-    return chunk.address + offset;
-}
-
-NRI_INLINE void CommandAllocatorMetal::SetDebugName(const char* name) {
-    // "MTL4CommandAllocator::label" is read-only, it can only be set via "MTL4CommandAllocatorDescriptor" at creation
-    MaybeUnused(name);
 }

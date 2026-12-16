@@ -5,26 +5,29 @@
 namespace nri {
 
 struct DescriptorPoolWGPU final : public DebugNameBase {
-    inline DescriptorPoolWGPU(DeviceWGPU& device)
-        : m_Device(device)
-        , m_DescriptorSets(device.GetStdAllocator()) {
-    }
-
-    ~DescriptorPoolWGPU();
-
     inline DeviceWGPU& GetDevice() const {
         return m_Device;
     }
 
+    inline DescriptorPoolWGPU(DeviceWGPU& device)
+        : m_DescriptorSets(device.GetStdAllocator())
+        , m_Device(device) {
+    }
+
+    ~DescriptorPoolWGPU();
+
     Result Create(const DescriptorPoolDesc& descriptorPoolDesc);
-    Result AllocateDescriptorSets(const PipelineLayout& pipelineLayout, uint32_t setIndex, DescriptorSet** descriptorSets, uint32_t instanceNum, uint32_t variableDescriptorNum);
+
+    // NRI
+
     void Reset();
+    Result AllocateDescriptorSets(const PipelineLayout& pipelineLayout, uint32_t setIndex, DescriptorSet** descriptorSets, uint32_t instanceNum, uint32_t variableDescriptorNum);
 
 private:
-    DeviceWGPU& m_Device;
-    Vector<DescriptorSetWGPU*> m_DescriptorSets;
     DescriptorPoolDesc m_Desc = {};
     Lock m_Lock;
+    Vector<DescriptorSetWGPU*> m_DescriptorSets;
+    DeviceWGPU& m_Device;
 };
 
 } // namespace nri

@@ -93,6 +93,32 @@ Result HelperDataUpload::UploadData(const TextureUploadDesc* textureUploadDescs,
     return result;
 }
 
+bool HelperDataUpload::CopyBufferContent(const BufferUploadDesc& bufferUploadDesc, uint64_t& bufferContentOffset) {
+    if (!bufferUploadDesc.data)
+        return true;
+
+    const BufferDesc& bufferDesc = m_iCore.GetBufferDesc(*bufferUploadDesc.buffer);
+    uint64_t freeSpace = m_UploadBufferSize - m_UploadBufferOffset;
+    uint64_t copySize = std::min(bufferDesc.size - bufferContentOffset, freeSpace);
+
+    if (freeSpace == 0)
+        return false;
+
+    memcpy(m_MappedMemory + m_UploadBufferOffset, (uint8_t*)bufferUploadDesc.data + bufferContentOffset, copySize);
+
+    m_iCore.CmdCopyBuffer(*m_CommandBuffer, *bufferUploadDesc.buffer, bufferContentOffset, *m_UploadBuffer, m_UploadBufferOffset, copySize);
+
+    bufferContentOffset += copySize;
+    m_UploadBufferOffset += copySize;
+
+    if (bufferContentOffset != bufferDesc.size)
+        return false;
+
+    bufferContentOffset = 0;
+
+    return true;
+}
+
 Result HelperDataUpload::Create(const TextureUploadDesc* textureUploadDescs, uint32_t textureUploadDescNum, const BufferUploadDesc* bufferUploadDescs, uint32_t bufferUploadDescNum) {
     const DeviceDesc& deviceDesc = m_iCore.GetDeviceDesc(m_Device);
 
@@ -358,57 +384,14 @@ Result HelperDataUpload::CopyTextureContent(const TextureUploadDesc& textureUplo
     return Result::SUCCESS;
 }
 
-bool HelperDataUpload::CopyBufferContent(const BufferUploadDesc& bufferUploadDesc, uint64_t& bufferContentOffset) {
-    if (!bufferUploadDesc.data)
-        return true;
-
-    const BufferDesc& bufferDesc = m_iCore.GetBufferDesc(*bufferUploadDesc.buffer);
-    uint64_t freeSpace = m_UploadBufferSize - m_UploadBufferOffset;
-    uint64_t copySize = std::min(bufferDesc.size - bufferContentOffset, freeSpace);
-
-    if (freeSpace == 0)
-        return false;
-
-    memcpy(m_MappedMemory + m_UploadBufferOffset, (uint8_t*)bufferUploadDesc.data + bufferContentOffset, copySize);
-
-    m_iCore.CmdCopyBuffer(*m_CommandBuffer, *bufferUploadDesc.buffer, bufferContentOffset, *m_UploadBuffer, m_UploadBufferOffset, copySize);
-
-    bufferContentOffset += copySize;
-    m_UploadBufferOffset += copySize;
-
-    if (bufferContentOffset != bufferDesc.size)
-        return false;
-
-    bufferContentOffset = 0;
-
-    return true;
-}
-
-// "HelperDeviceMemoryAllocator"
-HelperDeviceMemoryAllocator::MemoryHeap::MemoryHeap(MemoryType memoryType, const StdAllocator<uint8_t>& stdAllocator)
-    : buffers(stdAllocator)
-    , bufferOffsets(stdAllocator)
-    , textures(stdAllocator)
-    , textureOffsets(stdAllocator)
-    , type(memoryType) {
-}
-
 HelperDeviceMemoryAllocator::HelperDeviceMemoryAllocator(const CoreInterface& NRI, Device& device)
-    : m_iCore(NRI)
-    , m_Device(device)
-    , m_Heaps(((DeviceBase&)device).GetStdAllocator())
+    : m_Heaps(((DeviceBase&)device).GetStdAllocator())
     , m_DedicatedBuffers(((DeviceBase&)device).GetStdAllocator())
     , m_DedicatedTextures(((DeviceBase&)device).GetStdAllocator())
     , m_BufferBindingDescs(((DeviceBase&)device).GetStdAllocator())
-    , m_TextureBindingDescs(((DeviceBase&)device).GetStdAllocator()) {
-}
-
-uint32_t HelperDeviceMemoryAllocator::CalculateAllocationNumber(const ResourceGroupDesc& resourceGroupDesc) {
-    GroupByMemoryType(resourceGroupDesc.memoryLocation, resourceGroupDesc);
-
-    size_t allocationNum = m_Heaps.size() + m_DedicatedBuffers.size() + m_DedicatedTextures.size();
-
-    return (uint32_t)allocationNum;
+    , m_TextureBindingDescs(((DeviceBase&)device).GetStdAllocator())
+    , m_iCore(NRI)
+    , m_Device(device) {
 }
 
 Result HelperDeviceMemoryAllocator::AllocateAndBindMemory(const ResourceGroupDesc& resourceGroupDesc, Memory** allocations) {
@@ -425,108 +408,12 @@ Result HelperDeviceMemoryAllocator::AllocateAndBindMemory(const ResourceGroupDes
     return result;
 }
 
-Result HelperDeviceMemoryAllocator::TryToAllocateAndBindMemory(const ResourceGroupDesc& resourceGroupDesc, Memory** allocations, size_t& allocationNum) {
+uint32_t HelperDeviceMemoryAllocator::CalculateAllocationNumber(const ResourceGroupDesc& resourceGroupDesc) {
     GroupByMemoryType(resourceGroupDesc.memoryLocation, resourceGroupDesc);
 
-    for (MemoryHeap& heap : m_Heaps) {
-        Memory*& memory = allocations[allocationNum];
-        bool hasMultisampleTextures = false;
-        for (Texture* texture : heap.textures) {
-            const TextureDesc& textureDesc = m_iCore.GetTextureDesc(*texture);
-            if (textureDesc.sampleNum > 1) {
-                hasMultisampleTextures = true;
-                break;
-            }
-        }
+    size_t allocationNum = m_Heaps.size() + m_DedicatedBuffers.size() + m_DedicatedTextures.size();
 
-        AllocateMemoryDesc allocateMemoryDesc = {};
-        allocateMemoryDesc.type = heap.type;
-        allocateMemoryDesc.size = heap.size;
-        allocateMemoryDesc.allowMultisampleTextures = hasMultisampleTextures;
-        allocateMemoryDesc.priority = resourceGroupDesc.residencyPriority;
-        allocateMemoryDesc.vma.enable = resourceGroupDesc.vma;
-        allocateMemoryDesc.vma.alignment = heap.alignment;
-
-        Result result = m_iCore.AllocateMemory(m_Device, allocateMemoryDesc, memory);
-        if (result != Result::SUCCESS)
-            return result;
-
-        FillMemoryBindingDescs(heap.buffers.data(), heap.bufferOffsets.data(), (uint32_t)heap.buffers.size(), *memory);
-        FillMemoryBindingDescs(heap.textures.data(), heap.textureOffsets.data(), (uint32_t)heap.textures.size(), *memory);
-
-        allocationNum++;
-    }
-
-    Result result = ProcessDedicatedResources(resourceGroupDesc, allocations, allocationNum);
-
-    if (result == Result::SUCCESS)
-        result = m_iCore.BindBufferMemory(m_BufferBindingDescs.data(), (uint32_t)m_BufferBindingDescs.size());
-
-    if (result == Result::SUCCESS)
-        result = m_iCore.BindTextureMemory(m_TextureBindingDescs.data(), (uint32_t)m_TextureBindingDescs.size());
-
-    return result;
-}
-
-Result HelperDeviceMemoryAllocator::ProcessDedicatedResources(const ResourceGroupDesc& resourceGroupDesc, Memory** allocations, size_t& allocationNum) {
-    constexpr uint64_t zeroOffset = 0;
-    MemoryDesc memoryDesc = {};
-
-    for (size_t i = 0; i < m_DedicatedBuffers.size(); i++) {
-        m_iCore.GetBufferMemoryDesc(*m_DedicatedBuffers[i], resourceGroupDesc.memoryLocation, memoryDesc);
-
-        Memory*& memory = allocations[allocationNum];
-
-        AllocateMemoryDesc allocateMemoryDesc = {};
-        allocateMemoryDesc.type = memoryDesc.type;
-        allocateMemoryDesc.size = memoryDesc.size;
-        allocateMemoryDesc.priority = resourceGroupDesc.residencyPriority;
-
-        Result result = m_iCore.AllocateMemory(m_Device, allocateMemoryDesc, memory);
-        if (result != Result::SUCCESS)
-            return result;
-
-        FillMemoryBindingDescs(m_DedicatedBuffers.data() + i, &zeroOffset, 1, *memory);
-
-        allocationNum++;
-    }
-
-    for (size_t i = 0; i < m_DedicatedTextures.size(); i++) {
-        m_iCore.GetTextureMemoryDesc(*m_DedicatedTextures[i], resourceGroupDesc.memoryLocation, memoryDesc);
-
-        Memory*& memory = allocations[allocationNum];
-
-        AllocateMemoryDesc allocateMemoryDesc = {};
-        allocateMemoryDesc.type = memoryDesc.type;
-        allocateMemoryDesc.size = memoryDesc.size;
-        allocateMemoryDesc.priority = resourceGroupDesc.residencyPriority;
-
-        Result result = m_iCore.AllocateMemory(m_Device, allocateMemoryDesc, memory);
-        if (result != Result::SUCCESS)
-            return result;
-
-        FillMemoryBindingDescs(m_DedicatedTextures.data() + i, &zeroOffset, 1, *memory);
-
-        allocationNum++;
-    }
-
-    return Result::SUCCESS;
-}
-
-HelperDeviceMemoryAllocator::MemoryHeap& HelperDeviceMemoryAllocator::FindOrCreateHeap(const MemoryDesc& memoryDesc, uint64_t preferredMemorySize) {
-    if (preferredMemorySize == 0)
-        preferredMemorySize = 256 * 1024 * 1024;
-
-    for (MemoryHeap& heap : m_Heaps) {
-        uint64_t offset = Align(heap.size, memoryDesc.alignment);
-        uint64_t newSize = offset + memoryDesc.size;
-        if (heap.type == memoryDesc.type && newSize <= preferredMemorySize)
-            return heap;
-    }
-
-    m_Heaps.push_back(MemoryHeap(memoryDesc.type, ((DeviceBase&)m_Device).GetStdAllocator()));
-
-    return m_Heaps.back();
+    return (uint32_t)allocationNum;
 }
 
 void HelperDeviceMemoryAllocator::GroupByMemoryType(MemoryLocation memoryLocation, const ResourceGroupDesc& resourceGroupDesc) {
@@ -642,4 +529,117 @@ void HelperDeviceMemoryAllocator::FillMemoryBindingDescs(Texture* const* texture
         desc.texture = textures[i];
         desc.memoryOffset = textureOffsets[i];
     }
+}
+
+Result HelperDeviceMemoryAllocator::TryToAllocateAndBindMemory(const ResourceGroupDesc& resourceGroupDesc, Memory** allocations, size_t& allocationNum) {
+    GroupByMemoryType(resourceGroupDesc.memoryLocation, resourceGroupDesc);
+
+    for (MemoryHeap& heap : m_Heaps) {
+        Memory*& memory = allocations[allocationNum];
+        bool hasMultisampleTextures = false;
+        for (Texture* texture : heap.textures) {
+            const TextureDesc& textureDesc = m_iCore.GetTextureDesc(*texture);
+            if (textureDesc.sampleNum > 1) {
+                hasMultisampleTextures = true;
+                break;
+            }
+        }
+
+        AllocateMemoryDesc allocateMemoryDesc = {};
+        allocateMemoryDesc.type = heap.type;
+        allocateMemoryDesc.size = heap.size;
+        allocateMemoryDesc.allowMultisampleTextures = hasMultisampleTextures;
+        allocateMemoryDesc.priority = resourceGroupDesc.residencyPriority;
+        allocateMemoryDesc.vma.enable = resourceGroupDesc.vma;
+        allocateMemoryDesc.vma.alignment = heap.alignment;
+
+        Result result = m_iCore.AllocateMemory(m_Device, allocateMemoryDesc, memory);
+        if (result != Result::SUCCESS)
+            return result;
+
+        FillMemoryBindingDescs(heap.buffers.data(), heap.bufferOffsets.data(), (uint32_t)heap.buffers.size(), *memory);
+        FillMemoryBindingDescs(heap.textures.data(), heap.textureOffsets.data(), (uint32_t)heap.textures.size(), *memory);
+
+        allocationNum++;
+    }
+
+    Result result = ProcessDedicatedResources(resourceGroupDesc, allocations, allocationNum);
+
+    if (result == Result::SUCCESS)
+        result = m_iCore.BindBufferMemory(m_BufferBindingDescs.data(), (uint32_t)m_BufferBindingDescs.size());
+
+    if (result == Result::SUCCESS)
+        result = m_iCore.BindTextureMemory(m_TextureBindingDescs.data(), (uint32_t)m_TextureBindingDescs.size());
+
+    return result;
+}
+
+Result HelperDeviceMemoryAllocator::ProcessDedicatedResources(const ResourceGroupDesc& resourceGroupDesc, Memory** allocations, size_t& allocationNum) {
+    constexpr uint64_t zeroOffset = 0;
+    MemoryDesc memoryDesc = {};
+
+    for (size_t i = 0; i < m_DedicatedBuffers.size(); i++) {
+        m_iCore.GetBufferMemoryDesc(*m_DedicatedBuffers[i], resourceGroupDesc.memoryLocation, memoryDesc);
+
+        Memory*& memory = allocations[allocationNum];
+
+        AllocateMemoryDesc allocateMemoryDesc = {};
+        allocateMemoryDesc.type = memoryDesc.type;
+        allocateMemoryDesc.size = memoryDesc.size;
+        allocateMemoryDesc.priority = resourceGroupDesc.residencyPriority;
+
+        Result result = m_iCore.AllocateMemory(m_Device, allocateMemoryDesc, memory);
+        if (result != Result::SUCCESS)
+            return result;
+
+        FillMemoryBindingDescs(m_DedicatedBuffers.data() + i, &zeroOffset, 1, *memory);
+
+        allocationNum++;
+    }
+
+    for (size_t i = 0; i < m_DedicatedTextures.size(); i++) {
+        m_iCore.GetTextureMemoryDesc(*m_DedicatedTextures[i], resourceGroupDesc.memoryLocation, memoryDesc);
+
+        Memory*& memory = allocations[allocationNum];
+
+        AllocateMemoryDesc allocateMemoryDesc = {};
+        allocateMemoryDesc.type = memoryDesc.type;
+        allocateMemoryDesc.size = memoryDesc.size;
+        allocateMemoryDesc.priority = resourceGroupDesc.residencyPriority;
+
+        Result result = m_iCore.AllocateMemory(m_Device, allocateMemoryDesc, memory);
+        if (result != Result::SUCCESS)
+            return result;
+
+        FillMemoryBindingDescs(m_DedicatedTextures.data() + i, &zeroOffset, 1, *memory);
+
+        allocationNum++;
+    }
+
+    return Result::SUCCESS;
+}
+
+HelperDeviceMemoryAllocator::MemoryHeap& HelperDeviceMemoryAllocator::FindOrCreateHeap(const MemoryDesc& memoryDesc, uint64_t preferredMemorySize) {
+    if (preferredMemorySize == 0)
+        preferredMemorySize = 256 * 1024 * 1024;
+
+    for (MemoryHeap& heap : m_Heaps) {
+        uint64_t offset = Align(heap.size, memoryDesc.alignment);
+        uint64_t newSize = offset + memoryDesc.size;
+        if (heap.type == memoryDesc.type && newSize <= preferredMemorySize)
+            return heap;
+    }
+
+    m_Heaps.push_back(MemoryHeap(memoryDesc.type, ((DeviceBase&)m_Device).GetStdAllocator()));
+
+    return m_Heaps.back();
+}
+
+// "HelperDeviceMemoryAllocator"
+HelperDeviceMemoryAllocator::MemoryHeap::MemoryHeap(MemoryType memoryType, const StdAllocator<uint8_t>& stdAllocator)
+    : buffers(stdAllocator)
+    , bufferOffsets(stdAllocator)
+    , textures(stdAllocator)
+    , textureOffsets(stdAllocator)
+    , type(memoryType) {
 }

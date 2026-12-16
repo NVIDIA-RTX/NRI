@@ -59,6 +59,77 @@ static inline uint32_t GetComponentMapping(const ComponentMapping& componentMapp
     return D3D12_ENCODE_SHADER_4_COMPONENT_MAPPING(r, g, b, a);
 }
 
+Result DescriptorD3D12::Create(const BufferViewDesc& bufferViewDesc) {
+    const BufferD3D12& bufferD3D12 = *((BufferD3D12*)bufferViewDesc.buffer);
+    const BufferDesc& bufferDesc = bufferD3D12.GetDesc();
+    uint64_t size = bufferViewDesc.size == WHOLE_SIZE ? (bufferDesc.size - bufferViewDesc.offset) : bufferViewDesc.size;
+    Format patchedFormat = Format::UNKNOWN;
+    uint32_t structureStride = 0;
+    bool isRaw = false;
+
+    if (bufferViewDesc.type == BufferView::CONSTANT_BUFFER)
+        patchedFormat = Format::RGBA32_SFLOAT;
+    else if (bufferViewDesc.type == BufferView::STRUCTURED_BUFFER || bufferViewDesc.type == BufferView::STORAGE_STRUCTURED_BUFFER)
+        structureStride = bufferViewDesc.structureStride ? bufferViewDesc.structureStride : bufferDesc.structureStride;
+    else if (bufferViewDesc.type == BufferView::BYTE_ADDRESS_BUFFER || bufferViewDesc.type == BufferView::STORAGE_BYTE_ADDRESS_BUFFER) {
+        patchedFormat = Format::R32_UINT;
+        isRaw = true;
+    } else
+        patchedFormat = bufferViewDesc.format;
+
+    const DxgiFormat& format = GetDxgiFormat(patchedFormat);
+    const FormatProps& formatProps = GetFormatProps(patchedFormat);
+    uint32_t elementSize = structureStride ? structureStride : formatProps.stride;
+    uint64_t elementOffset = bufferViewDesc.offset / elementSize;
+    uint32_t elementNum = (uint32_t)(size / elementSize);
+
+    m_ViewDesc.bufferGPUVA = bufferD3D12.GetDeviceAddress() + bufferViewDesc.offset;
+
+    m_Format = patchedFormat;
+    m_Resource = bufferD3D12;
+
+    switch (bufferViewDesc.type) {
+        case BufferView::CONSTANT_BUFFER: {
+            D3D12_CONSTANT_BUFFER_VIEW_DESC desc = {};
+            desc.BufferLocation = m_ViewDesc.bufferGPUVA;
+            desc.SizeInBytes = (uint32_t)size;
+
+            return CreateConstantBufferView(desc);
+        }
+        case BufferView::BUFFER:
+        case BufferView::STRUCTURED_BUFFER:
+        case BufferView::BYTE_ADDRESS_BUFFER: {
+            D3D12_SHADER_RESOURCE_VIEW_DESC desc = {};
+            desc.Format = isRaw ? format.typeless : format.typed;
+            desc.ViewDimension = D3D12_SRV_DIMENSION_BUFFER;
+            desc.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
+            desc.Buffer.FirstElement = elementOffset;
+            desc.Buffer.NumElements = elementNum;
+            desc.Buffer.StructureByteStride = isRaw ? 0 : structureStride;
+            desc.Buffer.Flags = isRaw ? D3D12_BUFFER_SRV_FLAG_RAW : D3D12_BUFFER_SRV_FLAG_NONE;
+
+            return CreateShaderResourceView(bufferD3D12, desc);
+        }
+        case BufferView::STORAGE_BUFFER:
+        case BufferView::STORAGE_STRUCTURED_BUFFER:
+        case BufferView::STORAGE_BYTE_ADDRESS_BUFFER: {
+            D3D12_UNORDERED_ACCESS_VIEW_DESC desc = {};
+            desc.Format = isRaw ? format.typeless : format.typed;
+            desc.ViewDimension = D3D12_UAV_DIMENSION_BUFFER;
+            desc.Buffer.FirstElement = elementOffset;
+            desc.Buffer.NumElements = elementNum;
+            desc.Buffer.StructureByteStride = isRaw ? 0 : structureStride;
+            desc.Buffer.CounterOffsetInBytes = 0;
+            desc.Buffer.Flags = isRaw ? D3D12_BUFFER_UAV_FLAG_RAW : D3D12_BUFFER_UAV_FLAG_NONE;
+
+            return CreateUnorderedAccessView(bufferD3D12, desc);
+        }
+        default:
+            NRI_CHECK(false, "Unexpected 'bufferViewDesc.type'");
+            return Result::INVALID_ARGUMENT;
+    }
+}
+
 Result DescriptorD3D12::Create(const TextureViewDesc& textureViewDesc) {
     const TextureD3D12& textureD3D12 = *(TextureD3D12*)textureViewDesc.texture;
     const TextureDesc& textureDesc = textureD3D12.GetDesc();
@@ -266,77 +337,6 @@ Result DescriptorD3D12::Create(const TextureViewDesc& textureViewDesc) {
                 NRI_CHECK(false, "Unexpected 'textureViewDesc.type'");
                 return Result::INVALID_ARGUMENT;
         }
-    }
-}
-
-Result DescriptorD3D12::Create(const BufferViewDesc& bufferViewDesc) {
-    const BufferD3D12& bufferD3D12 = *((BufferD3D12*)bufferViewDesc.buffer);
-    const BufferDesc& bufferDesc = bufferD3D12.GetDesc();
-    uint64_t size = bufferViewDesc.size == WHOLE_SIZE ? (bufferDesc.size - bufferViewDesc.offset) : bufferViewDesc.size;
-    Format patchedFormat = Format::UNKNOWN;
-    uint32_t structureStride = 0;
-    bool isRaw = false;
-
-    if (bufferViewDesc.type == BufferView::CONSTANT_BUFFER)
-        patchedFormat = Format::RGBA32_SFLOAT;
-    else if (bufferViewDesc.type == BufferView::STRUCTURED_BUFFER || bufferViewDesc.type == BufferView::STORAGE_STRUCTURED_BUFFER)
-        structureStride = bufferViewDesc.structureStride ? bufferViewDesc.structureStride : bufferDesc.structureStride;
-    else if (bufferViewDesc.type == BufferView::BYTE_ADDRESS_BUFFER || bufferViewDesc.type == BufferView::STORAGE_BYTE_ADDRESS_BUFFER) {
-        patchedFormat = Format::R32_UINT;
-        isRaw = true;
-    } else
-        patchedFormat = bufferViewDesc.format;
-
-    const DxgiFormat& format = GetDxgiFormat(patchedFormat);
-    const FormatProps& formatProps = GetFormatProps(patchedFormat);
-    uint32_t elementSize = structureStride ? structureStride : formatProps.stride;
-    uint64_t elementOffset = bufferViewDesc.offset / elementSize;
-    uint32_t elementNum = (uint32_t)(size / elementSize);
-
-    m_ViewDesc.bufferGPUVA = bufferD3D12.GetDeviceAddress() + bufferViewDesc.offset;
-
-    m_Format = patchedFormat;
-    m_Resource = bufferD3D12;
-
-    switch (bufferViewDesc.type) {
-        case BufferView::CONSTANT_BUFFER: {
-            D3D12_CONSTANT_BUFFER_VIEW_DESC desc = {};
-            desc.BufferLocation = m_ViewDesc.bufferGPUVA;
-            desc.SizeInBytes = (uint32_t)size;
-
-            return CreateConstantBufferView(desc);
-        }
-        case BufferView::BUFFER:
-        case BufferView::STRUCTURED_BUFFER:
-        case BufferView::BYTE_ADDRESS_BUFFER: {
-            D3D12_SHADER_RESOURCE_VIEW_DESC desc = {};
-            desc.Format = isRaw ? format.typeless : format.typed;
-            desc.ViewDimension = D3D12_SRV_DIMENSION_BUFFER;
-            desc.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
-            desc.Buffer.FirstElement = elementOffset;
-            desc.Buffer.NumElements = elementNum;
-            desc.Buffer.StructureByteStride = isRaw ? 0 : structureStride;
-            desc.Buffer.Flags = isRaw ? D3D12_BUFFER_SRV_FLAG_RAW : D3D12_BUFFER_SRV_FLAG_NONE;
-
-            return CreateShaderResourceView(bufferD3D12, desc);
-        }
-        case BufferView::STORAGE_BUFFER:
-        case BufferView::STORAGE_STRUCTURED_BUFFER:
-        case BufferView::STORAGE_BYTE_ADDRESS_BUFFER: {
-            D3D12_UNORDERED_ACCESS_VIEW_DESC desc = {};
-            desc.Format = isRaw ? format.typeless : format.typed;
-            desc.ViewDimension = D3D12_UAV_DIMENSION_BUFFER;
-            desc.Buffer.FirstElement = elementOffset;
-            desc.Buffer.NumElements = elementNum;
-            desc.Buffer.StructureByteStride = isRaw ? 0 : structureStride;
-            desc.Buffer.CounterOffsetInBytes = 0;
-            desc.Buffer.Flags = isRaw ? D3D12_BUFFER_UAV_FLAG_RAW : D3D12_BUFFER_UAV_FLAG_NONE;
-
-            return CreateUnorderedAccessView(bufferD3D12, desc);
-        }
-        default:
-            NRI_CHECK(false, "Unexpected 'bufferViewDesc.type'");
-            return Result::INVALID_ARGUMENT;
     }
 }
 

@@ -106,6 +106,127 @@ DescriptorVK::~DescriptorVK() {
     }
 }
 
+void DescriptorVK::FillImageViewCreateInfo(VkImageViewCreateInfo& createInfo, VkImageViewUsageCreateInfo& usageInfo, VkImageViewSlicedCreateInfoEXT& slicesInfo) const {
+    const TextureVK& texture = *m_ViewDesc.texture.texture;
+    const TextureDesc& textureDesc = texture.GetDesc();
+
+    slicesInfo = {VK_STRUCTURE_TYPE_IMAGE_VIEW_SLICED_CREATE_INFO_EXT};
+    slicesInfo.sliceOffset = m_ViewDesc.texture.layerOrSliceOffset;
+    slicesInfo.sliceCount = m_ViewDesc.texture.layerOrSliceNum;
+
+    bool isStorage = m_TextureView == TextureView::STORAGE_TEXTURE || m_TextureView == TextureView::STORAGE_TEXTURE_ARRAY;
+
+    usageInfo = {VK_STRUCTURE_TYPE_IMAGE_VIEW_USAGE_CREATE_INFO};
+    usageInfo.usage = GetImageViewUsage(m_TextureView);
+    if (m_TextureView == TextureView::COLOR_ATTACHMENT && (textureDesc.usage & TextureUsageBits::INPUT_ATTACHMENT))
+        usageInfo.usage |= VK_IMAGE_USAGE_INPUT_ATTACHMENT_BIT;
+    if (textureDesc.type == TextureType::TEXTURE_3D && isStorage && m_Device.m_IsSupported.imageSlicedView)
+        usageInfo.pNext = &slicesInfo;
+
+    createInfo = {VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
+    createInfo.pNext = &usageInfo;
+    createInfo.image = texture.GetHandle();
+    createInfo.viewType = GetImageViewType(textureDesc.type, m_TextureView, m_ViewDesc.texture.layerOrSliceNum);
+    createInfo.format = GetVkFormat(m_Format);
+    createInfo.components.r = GetComponentSwizzle(m_TextureComponents.r);
+    createInfo.components.g = GetComponentSwizzle(m_TextureComponents.g);
+    createInfo.components.b = GetComponentSwizzle(m_TextureComponents.b);
+    createInfo.components.a = GetComponentSwizzle(m_TextureComponents.a);
+    createInfo.subresourceRange.aspectMask = m_ViewDesc.texture.aspectMask;
+    createInfo.subresourceRange.baseMipLevel = m_ViewDesc.texture.mipOffset;
+    createInfo.subresourceRange.levelCount = m_ViewDesc.texture.mipNum;
+    if (textureDesc.type != TextureType::TEXTURE_3D) {
+        createInfo.subresourceRange.baseArrayLayer = m_ViewDesc.texture.layerOrSliceOffset;
+        createInfo.subresourceRange.layerCount = m_ViewDesc.texture.layerOrSliceNum;
+    } else
+        createInfo.subresourceRange.layerCount = 1;
+}
+
+void DescriptorVK::FillSamplerDesc(SamplerDesc& samplerDesc) const {
+    const SamplerViewDescVK& packedDesc = m_ViewDesc.sampler;
+    uint32_t packed = packedDesc.packed;
+    uint32_t borderColorIndex = (packed >> SAMPLER_BORDER_COLOR_SHIFT) & 0x3;
+
+    samplerDesc = {};
+    samplerDesc.filters.mag = (Filter)((packed >> SAMPLER_MAG_FILTER_SHIFT) & 0x1);
+    samplerDesc.filters.min = (Filter)((packed >> SAMPLER_MIN_FILTER_SHIFT) & 0x1);
+    samplerDesc.filters.mip = (Filter)((packed >> SAMPLER_MIP_FILTER_SHIFT) & 0x1);
+    samplerDesc.filters.op = (FilterOp)((packed >> SAMPLER_FILTER_OP_SHIFT) & 0x3);
+    samplerDesc.anisotropy = (uint8_t)((packed >> SAMPLER_ANISOTROPY_SHIFT) & 0xFF);
+    samplerDesc.mipBias = packedDesc.mipBias;
+    samplerDesc.mipMin = packedDesc.mipMin;
+    samplerDesc.mipMax = packedDesc.mipMax;
+    samplerDesc.addressModes.u = (AddressMode)((packed >> SAMPLER_ADDRESS_U_SHIFT) & 0x7);
+    samplerDesc.addressModes.v = (AddressMode)((packed >> SAMPLER_ADDRESS_V_SHIFT) & 0x7);
+    samplerDesc.addressModes.w = (AddressMode)((packed >> SAMPLER_ADDRESS_W_SHIFT) & 0x7);
+    samplerDesc.compareOp = (CompareOp)((packed >> SAMPLER_COMPARE_OP_SHIFT) & 0xF);
+    samplerDesc.isInteger = ((packed >> SAMPLER_IS_INTEGER_SHIFT) & 0x1) != 0;
+    samplerDesc.unnormalizedCoordinates = ((packed >> SAMPLER_UNNORMALIZED_COORDINATES_SHIFT) & 0x1) != 0;
+
+    if (borderColorIndex == 3)
+        samplerDesc.borderColor = packedDesc.customBorderColor;
+    else {
+        uint32_t rgb = borderColorIndex == 2;
+        uint32_t alpha = borderColorIndex != 0;
+        if (samplerDesc.isInteger)
+            samplerDesc.borderColor.ui = {rgb, rgb, rgb, alpha};
+        else
+            samplerDesc.borderColor.f = {(float)rgb, (float)rgb, (float)rgb, (float)alpha};
+    }
+}
+
+Result DescriptorVK::Create(const BufferViewDesc& bufferViewDesc) {
+    const BufferVK& bufferVK = *(const BufferVK*)bufferViewDesc.buffer;
+    const BufferDesc& bufferDesc = bufferVK.GetDesc();
+
+    switch (bufferViewDesc.type) {
+        case BufferView::BUFFER:
+            m_Type = DescriptorType::BUFFER;
+            break;
+        case BufferView::STRUCTURED_BUFFER:
+        case BufferView::BYTE_ADDRESS_BUFFER:
+            m_Type = DescriptorType::STRUCTURED_BUFFER;
+            break;
+        case BufferView::STORAGE_BUFFER:
+            m_Type = DescriptorType::STORAGE_BUFFER;
+            break;
+        case BufferView::STORAGE_STRUCTURED_BUFFER:
+        case BufferView::STORAGE_BYTE_ADDRESS_BUFFER:
+            m_Type = DescriptorType::STORAGE_STRUCTURED_BUFFER;
+            break;
+        case BufferView::CONSTANT_BUFFER:
+            m_Type = DescriptorType::CONSTANT_BUFFER;
+            break;
+        default:
+            NRI_CHECK(false, "Unexpected 'bufferViewDesc.type'");
+    }
+
+    if (bufferViewDesc.type == BufferView::BUFFER || bufferViewDesc.type == BufferView::STORAGE_BUFFER)
+        m_Format = bufferViewDesc.format;
+    else
+        m_Format = Format::UNKNOWN;
+
+    m_ViewDesc.buffer = {};
+    m_ViewDesc.buffer.buffer = &bufferVK;
+    m_ViewDesc.buffer.offset = bufferViewDesc.offset;
+    m_ViewDesc.buffer.range = (bufferViewDesc.size == WHOLE_SIZE) ? (bufferDesc.size - bufferViewDesc.offset) : bufferViewDesc.size;
+
+    if (m_Format != Format::UNKNOWN) {
+        VkBufferViewCreateInfo createInfo = {VK_STRUCTURE_TYPE_BUFFER_VIEW_CREATE_INFO};
+        createInfo.flags = (VkBufferViewCreateFlags)0;
+        createInfo.buffer = bufferVK.GetHandle();
+        createInfo.format = GetVkFormat(bufferViewDesc.format);
+        createInfo.offset = m_ViewDesc.buffer.offset;
+        createInfo.range = m_ViewDesc.buffer.range;
+
+        const auto& vk = m_Device.GetDispatchTable();
+        VkResult vkResult = vk.CreateBufferView(m_Device, &createInfo, m_Device.GetVkAllocationCallbacks(), &m_View.buffer);
+        NRI_RETURN_ON_BAD_VKRESULT(&m_Device, vkResult, "vkCreateBufferView");
+    }
+
+    return Result::SUCCESS;
+}
+
 Result DescriptorVK::Create(const TextureViewDesc& textureViewDesc) {
     const TextureVK& textureVK = *(TextureVK*)textureViewDesc.texture;
     const TextureDesc& textureDesc = textureVK.GetDesc();
@@ -176,58 +297,6 @@ Result DescriptorVK::Create(const TextureViewDesc& textureViewDesc) {
     return Result::SUCCESS;
 }
 
-Result DescriptorVK::Create(const BufferViewDesc& bufferViewDesc) {
-    const BufferVK& bufferVK = *(const BufferVK*)bufferViewDesc.buffer;
-    const BufferDesc& bufferDesc = bufferVK.GetDesc();
-
-    switch (bufferViewDesc.type) {
-        case BufferView::BUFFER:
-            m_Type = DescriptorType::BUFFER;
-            break;
-        case BufferView::STRUCTURED_BUFFER:
-        case BufferView::BYTE_ADDRESS_BUFFER:
-            m_Type = DescriptorType::STRUCTURED_BUFFER;
-            break;
-        case BufferView::STORAGE_BUFFER:
-            m_Type = DescriptorType::STORAGE_BUFFER;
-            break;
-        case BufferView::STORAGE_STRUCTURED_BUFFER:
-        case BufferView::STORAGE_BYTE_ADDRESS_BUFFER:
-            m_Type = DescriptorType::STORAGE_STRUCTURED_BUFFER;
-            break;
-        case BufferView::CONSTANT_BUFFER:
-            m_Type = DescriptorType::CONSTANT_BUFFER;
-            break;
-        default:
-            NRI_CHECK(false, "Unexpected 'bufferViewDesc.type'");
-    }
-
-    if (bufferViewDesc.type == BufferView::BUFFER || bufferViewDesc.type == BufferView::STORAGE_BUFFER)
-        m_Format = bufferViewDesc.format;
-    else
-        m_Format = Format::UNKNOWN;
-
-    m_ViewDesc.buffer = {};
-    m_ViewDesc.buffer.buffer = &bufferVK;
-    m_ViewDesc.buffer.offset = bufferViewDesc.offset;
-    m_ViewDesc.buffer.range = (bufferViewDesc.size == WHOLE_SIZE) ? (bufferDesc.size - bufferViewDesc.offset) : bufferViewDesc.size;
-
-    if (m_Format != Format::UNKNOWN) {
-        VkBufferViewCreateInfo createInfo = {VK_STRUCTURE_TYPE_BUFFER_VIEW_CREATE_INFO};
-        createInfo.flags = (VkBufferViewCreateFlags)0;
-        createInfo.buffer = bufferVK.GetHandle();
-        createInfo.format = GetVkFormat(bufferViewDesc.format);
-        createInfo.offset = m_ViewDesc.buffer.offset;
-        createInfo.range = m_ViewDesc.buffer.range;
-
-        const auto& vk = m_Device.GetDispatchTable();
-        VkResult vkResult = vk.CreateBufferView(m_Device, &createInfo, m_Device.GetVkAllocationCallbacks(), &m_View.buffer);
-        NRI_RETURN_ON_BAD_VKRESULT(&m_Device, vkResult, "vkCreateBufferView");
-    }
-
-    return Result::SUCCESS;
-}
-
 Result DescriptorVK::Create(const SamplerDesc& samplerDesc) {
     VkSamplerCreateInfo info = {VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO};
     VkSamplerReductionModeCreateInfo reductionModeInfo = {VK_STRUCTURE_TYPE_SAMPLER_REDUCTION_MODE_CREATE_INFO};
@@ -256,75 +325,6 @@ Result DescriptorVK::Create(const AccelerationStructureVK& accelerationStructure
     m_ViewDesc.accelerationStructureAddress = accelerationStructure.GetDeviceAddress();
 
     return Result::SUCCESS;
-}
-
-void DescriptorVK::FillImageViewCreateInfo(VkImageViewCreateInfo& createInfo, VkImageViewUsageCreateInfo& usageInfo, VkImageViewSlicedCreateInfoEXT& slicesInfo) const {
-    const TextureVK& texture = *m_ViewDesc.texture.texture;
-    const TextureDesc& textureDesc = texture.GetDesc();
-
-    slicesInfo = {VK_STRUCTURE_TYPE_IMAGE_VIEW_SLICED_CREATE_INFO_EXT};
-    slicesInfo.sliceOffset = m_ViewDesc.texture.layerOrSliceOffset;
-    slicesInfo.sliceCount = m_ViewDesc.texture.layerOrSliceNum;
-
-    bool isStorage = m_TextureView == TextureView::STORAGE_TEXTURE || m_TextureView == TextureView::STORAGE_TEXTURE_ARRAY;
-
-    usageInfo = {VK_STRUCTURE_TYPE_IMAGE_VIEW_USAGE_CREATE_INFO};
-    usageInfo.usage = GetImageViewUsage(m_TextureView);
-    if (m_TextureView == TextureView::COLOR_ATTACHMENT && (textureDesc.usage & TextureUsageBits::INPUT_ATTACHMENT))
-        usageInfo.usage |= VK_IMAGE_USAGE_INPUT_ATTACHMENT_BIT;
-    if (textureDesc.type == TextureType::TEXTURE_3D && isStorage && m_Device.m_IsSupported.imageSlicedView)
-        usageInfo.pNext = &slicesInfo;
-
-    createInfo = {VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
-    createInfo.pNext = &usageInfo;
-    createInfo.image = texture.GetHandle();
-    createInfo.viewType = GetImageViewType(textureDesc.type, m_TextureView, m_ViewDesc.texture.layerOrSliceNum);
-    createInfo.format = GetVkFormat(m_Format);
-    createInfo.components.r = GetComponentSwizzle(m_TextureComponents.r);
-    createInfo.components.g = GetComponentSwizzle(m_TextureComponents.g);
-    createInfo.components.b = GetComponentSwizzle(m_TextureComponents.b);
-    createInfo.components.a = GetComponentSwizzle(m_TextureComponents.a);
-    createInfo.subresourceRange.aspectMask = m_ViewDesc.texture.aspectMask;
-    createInfo.subresourceRange.baseMipLevel = m_ViewDesc.texture.mipOffset;
-    createInfo.subresourceRange.levelCount = m_ViewDesc.texture.mipNum;
-    if (textureDesc.type != TextureType::TEXTURE_3D) {
-        createInfo.subresourceRange.baseArrayLayer = m_ViewDesc.texture.layerOrSliceOffset;
-        createInfo.subresourceRange.layerCount = m_ViewDesc.texture.layerOrSliceNum;
-    } else
-        createInfo.subresourceRange.layerCount = 1;
-}
-
-void DescriptorVK::FillSamplerDesc(SamplerDesc& samplerDesc) const {
-    const SamplerViewDescVK& packedDesc = m_ViewDesc.sampler;
-    uint32_t packed = packedDesc.packed;
-    uint32_t borderColorIndex = (packed >> SAMPLER_BORDER_COLOR_SHIFT) & 0x3;
-
-    samplerDesc = {};
-    samplerDesc.filters.mag = (Filter)((packed >> SAMPLER_MAG_FILTER_SHIFT) & 0x1);
-    samplerDesc.filters.min = (Filter)((packed >> SAMPLER_MIN_FILTER_SHIFT) & 0x1);
-    samplerDesc.filters.mip = (Filter)((packed >> SAMPLER_MIP_FILTER_SHIFT) & 0x1);
-    samplerDesc.filters.op = (FilterOp)((packed >> SAMPLER_FILTER_OP_SHIFT) & 0x3);
-    samplerDesc.anisotropy = (uint8_t)((packed >> SAMPLER_ANISOTROPY_SHIFT) & 0xFF);
-    samplerDesc.mipBias = packedDesc.mipBias;
-    samplerDesc.mipMin = packedDesc.mipMin;
-    samplerDesc.mipMax = packedDesc.mipMax;
-    samplerDesc.addressModes.u = (AddressMode)((packed >> SAMPLER_ADDRESS_U_SHIFT) & 0x7);
-    samplerDesc.addressModes.v = (AddressMode)((packed >> SAMPLER_ADDRESS_V_SHIFT) & 0x7);
-    samplerDesc.addressModes.w = (AddressMode)((packed >> SAMPLER_ADDRESS_W_SHIFT) & 0x7);
-    samplerDesc.compareOp = (CompareOp)((packed >> SAMPLER_COMPARE_OP_SHIFT) & 0xF);
-    samplerDesc.isInteger = ((packed >> SAMPLER_IS_INTEGER_SHIFT) & 0x1) != 0;
-    samplerDesc.unnormalizedCoordinates = ((packed >> SAMPLER_UNNORMALIZED_COORDINATES_SHIFT) & 0x1) != 0;
-
-    if (borderColorIndex == 3)
-        samplerDesc.borderColor = packedDesc.customBorderColor;
-    else {
-        uint32_t rgb = borderColorIndex == 2;
-        uint32_t alpha = borderColorIndex != 0;
-        if (samplerDesc.isInteger)
-            samplerDesc.borderColor.ui = {rgb, rgb, rgb, alpha};
-        else
-            samplerDesc.borderColor.f = {(float)rgb, (float)rgb, (float)rgb, (float)alpha};
-    }
 }
 
 NRI_INLINE void DescriptorVK::SetDebugName(const char* name) {

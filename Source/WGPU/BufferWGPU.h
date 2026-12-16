@@ -5,13 +5,6 @@
 namespace nri {
 
 struct BufferWGPU final : public DebugNameBase {
-    inline BufferWGPU(DeviceWGPU& device)
-        : m_Device(device)
-        , m_CpuMemory(device.GetStdAllocator()) {
-    }
-
-    ~BufferWGPU();
-
     inline operator WGPUBuffer() const {
         return m_Buffer;
     }
@@ -32,29 +25,36 @@ struct BufferWGPU final : public DebugNameBase {
         return m_MemoryLocation == MemoryLocation::HOST_READBACK;
     }
 
+    inline BufferWGPU(DeviceWGPU& device)
+        : m_CpuMemory(device.GetStdAllocator())
+        , m_Device(device) {
+    }
+
+    ~BufferWGPU();
+
     Result Create(const BufferDesc& bufferDesc);
     Result Create(const BufferDesc& bufferDesc, MemoryLocation memoryLocation);
-    void* Map(uint64_t offset, uint64_t size);
-    void Unmap();
-
     Result SetHostVisible(MemoryLocation memoryLocation);
 
-    //================================================================================================================
     // DebugNameBase
-    //================================================================================================================
 
-    void SetDebugName(const char* name) NRI_DEBUG_NAME_OVERRIDE {
+    inline void SetDebugName(const char* name) NRI_DEBUG_NAME_OVERRIDE {
         MaybeUnused(name);
     }
+
+    // NRI
+
+    void Unmap();
+    void* Map(uint64_t offset, uint64_t size);
 
 private:
     Result CreateNativeBuffer();
 
 private:
-    DeviceWGPU& m_Device;
     Vector<uint8_t> m_CpuMemory;
-    WGPUBuffer m_Buffer = nullptr;
     BufferDesc m_Desc = {};
+    DeviceWGPU& m_Device;
+    WGPUBuffer m_Buffer = nullptr;
     const void* m_MappedReadback = nullptr;
     uint64_t m_MapOffset = 0;
     uint64_t m_MapSize = 0;

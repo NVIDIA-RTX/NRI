@@ -5,11 +5,6 @@
 namespace nri {
 
 struct PipelineVal final : public ObjectVal {
-    PipelineVal(DeviceVal& device, Pipeline* pipeline);
-    PipelineVal(DeviceVal& device, Pipeline* pipeline, const GraphicsPipelineDesc& graphicsPipelineDesc);
-    PipelineVal(DeviceVal& device, Pipeline* pipeline, const ComputePipelineDesc& computePipelineDesc);
-    PipelineVal(DeviceVal& device, Pipeline* pipeline, const RayTracingPipelineDesc& rayTracingPipelineDesc);
-
     inline Pipeline* GetImpl() const {
         return (Pipeline*)m_Impl;
     }
@@ -18,9 +13,12 @@ struct PipelineVal final : public ObjectVal {
         return m_PipelineLayout;
     }
 
-    //================================================================================================================
+    PipelineVal(DeviceVal& device, Pipeline* pipeline);
+    PipelineVal(DeviceVal& device, Pipeline* pipeline, const GraphicsPipelineDesc& graphicsPipelineDesc);
+    PipelineVal(DeviceVal& device, Pipeline* pipeline, const ComputePipelineDesc& computePipelineDesc);
+    PipelineVal(DeviceVal& device, Pipeline* pipeline, const RayTracingPipelineDesc& rayTracingPipelineDesc);
+
     // NRI
-    //================================================================================================================
 
     Result WriteShaderGroupIdentifiers(uint32_t baseShaderGroupIndex, uint32_t shaderGroupNum, uint32_t dstStride, void* dst);
 

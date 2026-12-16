@@ -99,9 +99,6 @@ struct ResolvePipelineMetal {
 
 // Device-level internal shaders ("Shaders/InternalMetal.metal"), pipelines are created on first use. Thread-safe
 struct InternalShadersMetal {
-    InternalShadersMetal(DeviceMetal& device);
-    ~InternalShadersMetal();
-
     inline MTL4::FunctionDescriptor* GetDepthOnlyFragmentFunction() const {
         return m_DepthOnlyFragmentFunction;
     }
@@ -111,16 +108,20 @@ struct InternalShadersMetal {
         return NewFunction("nri_ray_dispatch");
     }
 
+    InternalShadersMetal(DeviceMetal& device);
+    ~InternalShadersMetal();
+
     Result Create();
-    MTL::ComputePipelineState* GetKernel(InternalKernelMetal kernel);
     ClearPipelineMetal GetClearPipeline(const ClearPipelineKeyMetal& key); // returned by value, since the cache can grow concurrently
     MTL::RenderPipelineState* GetResolvePipeline(MTL::PixelFormat format, ColorTypeMetal colorType, bool isArray);
+    MTL::ComputePipelineState* GetKernel(InternalKernelMetal kernel);
 
 private:
     MTL4::FunctionDescriptor* NewFunction(const char* name) const;
     const ClearPipelineMetal* FindClearPipeline(const ClearPipelineKeyMetal& key) const;
     MTL::RenderPipelineState* FindResolvePipeline(MTL::PixelFormat format, ColorTypeMetal colorType, bool isArray) const;
 
+private:
     DeviceMetal& m_Device;
     MTL::Library* m_Library = nullptr;
     MTL4::FunctionDescriptor* m_DepthOnlyFragmentFunction = nullptr;

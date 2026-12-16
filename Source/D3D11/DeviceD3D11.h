@@ -37,15 +37,12 @@ struct SparseMemoryRangeD3D11 {
 };
 
 struct DeviceD3D11 final : public DeviceBase {
-    DeviceD3D11(const CallbackInterface& callbacks, const AllocationCallbacks& allocationCallbacks);
-    ~DeviceD3D11();
+    inline ID3D11DeviceBest* operator->() const {
+        return m_Device;
+    }
 
     inline ID3D11DeviceBest* GetNativeObject() const {
         return m_Device.GetInterface();
-    }
-
-    inline ID3D11DeviceBest* operator->() const {
-        return m_Device;
     }
 
     inline uint8_t GetVersion() const {
@@ -121,22 +118,21 @@ struct DeviceD3D11 final : public DeviceBase {
         return nri::CreateImplementation(GetAllocationCallbacks(), entity, Allocate<Implementation>(GetAllocationCallbacks(), *this), std::forward<Args>(args)...);
     }
 
-    Result Create(const DeviceCreationDesc& desc, const DeviceCreationD3D11Desc& descD3D11);
+    DeviceD3D11(const CallbackInterface& callbacks, const AllocationCallbacks& allocationCallbacks);
+    ~DeviceD3D11();
+
     void GetMemoryDesc(const BufferDesc& bufferDesc, MemoryLocation memoryLocation, MemoryDesc& memoryDesc) const;
     void GetMemoryDesc(const TextureDesc& textureDesc, MemoryLocation memoryLocation, MemoryDesc& memoryDesc) const;
+    Result Create(const DeviceCreationDesc& desc, const DeviceCreationD3D11Desc& descD3D11);
 
-    //================================================================================================================
     // DebugNameBase
-    //================================================================================================================
 
-    void SetDebugName(const char* name) NRI_DEBUG_NAME_OVERRIDE {
+    inline void SetDebugName(const char* name) NRI_DEBUG_NAME_OVERRIDE {
         NRI_SET_D3D_DEBUG_OBJECT_NAME(m_Device, name);
         NRI_SET_D3D_DEBUG_OBJECT_NAME(m_ImmediateContext, name);
     }
 
-    //================================================================================================================
     // DeviceBase
-    //================================================================================================================
 
     inline const DeviceDesc& GetDesc() const override {
         return m_Desc;
@@ -156,10 +152,9 @@ struct DeviceD3D11 final : public DeviceBase {
     Result FillFunctionTable(ImguiInterface& table) const override;
 #endif
 
-    //================================================================================================================
     // NRI
-    //================================================================================================================
 
+    void FreeSparseMemory(uint64_t offset, uint64_t size);
     Result CreateCommittedBuffer(MemoryLocation memoryLocation, float priority, const BufferDesc& bufferDesc, Buffer*& buffer);
     Result CreateCommittedTexture(MemoryLocation memoryLocation, float priority, const TextureDesc& textureDesc, Texture*& texture);
     Result CreatePlacedBuffer(Memory* memory, uint64_t offset, const BufferDesc& bufferDesc, Buffer*& buffer);
@@ -168,19 +163,18 @@ struct DeviceD3D11 final : public DeviceBase {
     Result WaitIdle();
     Result UploadHostMemoryToTexture(QueueD3D11& queue, const UploadHostMemoryToTextureDesc* copyDescs, uint32_t copyDescNum);
     Result ReadbackTextureToHostMemory(QueueD3D11& queue, const ReadbackTextureToHostMemoryDesc* copyDescs, uint32_t copyDescNum);
-    FormatSupportBits GetFormatSupport(Format format) const;
     Result AllocateSparseMemory(uint64_t size, uint64_t& offset);
-    void FreeSparseMemory(uint64_t offset, uint64_t size);
+    FormatSupportBits GetFormatSupport(Format format) const;
 
 private:
-    Result AcquireHostCopyTexture(const TextureD3D11& texture, uint32_t width, uint32_t height, uint32_t depth, TextureD3D11*& hostCopyTexture, uint32_t& hostCopySubresource);
     void ReleaseHostCopyTexture(TextureD3D11& hostCopyTexture);
     void FillDesc();
     void InitializeNvExt(bool disableNVAPIInitialization, bool isImported);
     void InitializeAmdExt(AGSContext* agsContext, bool isImported);
+    Result AcquireHostCopyTexture(const TextureD3D11& texture, uint32_t width, uint32_t height, uint32_t depth, TextureD3D11*& hostCopyTexture, uint32_t& hostCopySubresource);
 
 private:
-    // Order of destructors is important
+    // Extension wrappers must be last among derived members to be destroyed
 #if NRI_ENABLE_NVAPI
     NvExt m_NvExt = {};
 #endif
@@ -200,9 +194,9 @@ private:
     Vector<HostCopyTextureD3D11> m_HostCopyTextures;
     uint64_t m_HostCopyTextureCacheSize = 0;
     std::array<Vector<QueueD3D11*>, (size_t)QueueType::MAX_NUM> m_QueueFamilies;
-    CRITICAL_SECTION m_CriticalSection = {};
-    CoreInterface m_iCore = {};
     DeviceDesc m_Desc = {};
+    CoreInterface m_iCore = {};
+    CRITICAL_SECTION m_CriticalSection = {};
     uint8_t m_Version = 0;
     uint8_t m_ImmediateContextVersion = 0;
     bool m_IsWrapped = false;

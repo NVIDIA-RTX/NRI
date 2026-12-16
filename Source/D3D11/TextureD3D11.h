@@ -5,21 +5,6 @@
 namespace nri {
 
 struct TextureD3D11 final : public DebugNameBase {
-    inline TextureD3D11(DeviceD3D11& device)
-        : m_Device(device) {
-    }
-
-    inline ~TextureD3D11() {
-    }
-
-    inline DeviceD3D11& GetDevice() const {
-        return m_Device;
-    }
-
-    inline const TextureDesc& GetDesc() const {
-        return m_Desc;
-    }
-
     inline operator ID3D11Resource*() const {
         return m_Texture.GetInterface();
     }
@@ -34,6 +19,14 @@ struct TextureD3D11 final : public DebugNameBase {
 
     inline operator ID3D11Texture3D*() const {
         return (ID3D11Texture3D*)m_Texture.GetInterface();
+    }
+
+    inline DeviceD3D11& GetDevice() const {
+        return m_Device;
+    }
+
+    inline const TextureDesc& GetDesc() const {
+        return m_Desc;
     }
 
     inline uint32_t GetSubresourceIndex(uint32_t layerOffset, uint32_t mipOffset) const {
@@ -53,25 +46,28 @@ struct TextureD3D11 final : public DebugNameBase {
         return m_SparseTileNum;
     }
 
+    inline TextureD3D11(DeviceD3D11& device)
+        : m_Device(device) {
+    }
+
     Result Create(const TextureDesc& textureDesc);
     Result Create(const TextureD3D11Desc& textureD3D11Desc);
     Result Allocate(MemoryLocation memoryLocation, float priority);
 
-    //================================================================================================================
     // DebugNameBase
-    //================================================================================================================
 
-    void SetDebugName(const char* name) NRI_DEBUG_NAME_OVERRIDE {
+    inline void SetDebugName(const char* name) NRI_DEBUG_NAME_OVERRIDE {
         NRI_SET_D3D_DEBUG_OBJECT_NAME(m_Texture, name);
     }
 
 private:
     void InitializeSparse();
 
-    DeviceD3D11& m_Device;
-    ComPtr<ID3D11Resource> m_Texture;
+private:
     TextureDesc m_Desc = {};
     TextureSparseDesc m_SparseDesc = {};
+    DeviceD3D11& m_Device;
+    ComPtr<ID3D11Resource> m_Texture;
     uint32_t m_SparseTileNum = 0;
 };
 

@@ -172,28 +172,6 @@ struct IUnknown;
 
 template <typename T>
 struct ComPtr {
-    inline ComPtr(T* lComPtr = nullptr)
-        : m_ComPtr(lComPtr) {
-        static_assert(std::is_base_of<IUnknown, T>::value, "T needs to be IUnknown based");
-
-        if (m_ComPtr)
-            m_ComPtr->AddRef();
-    }
-
-    inline ComPtr(const ComPtr<T>& lComPtrObj) {
-        static_assert(std::is_base_of<IUnknown, T>::value, "T needs to be IUnknown based");
-
-        m_ComPtr = lComPtrObj.m_ComPtr;
-
-        if (m_ComPtr)
-            m_ComPtr->AddRef();
-    }
-
-    inline ComPtr(ComPtr<T>&& lComPtrObj) {
-        m_ComPtr = lComPtrObj.m_ComPtr;
-        lComPtrObj.m_ComPtr = nullptr;
-    }
-
     inline T* operator=(T* lComPtr) {
         if (m_ComPtr)
             m_ComPtr->Release();
@@ -218,13 +196,6 @@ struct ComPtr {
         return m_ComPtr;
     }
 
-    inline ~ComPtr() {
-        if (m_ComPtr) {
-            m_ComPtr->Release();
-            m_ComPtr = nullptr;
-        }
-    }
-
     inline T** operator&() {
         // Overwriting a live pointer would leak its reference. Use "GetInterface()" for direct access
         assert(m_ComPtr == nullptr);
@@ -233,10 +204,6 @@ struct ComPtr {
     }
 
     inline operator T*() const {
-        return m_ComPtr;
-    }
-
-    inline T* GetInterface() const {
         return m_ComPtr;
     }
 
@@ -262,6 +229,39 @@ struct ComPtr {
 
     inline bool operator==(T* lComPtr) const {
         return m_ComPtr == lComPtr;
+    }
+
+    inline T* GetInterface() const {
+        return m_ComPtr;
+    }
+
+    inline ComPtr(T* lComPtr = nullptr)
+        : m_ComPtr(lComPtr) {
+        static_assert(std::is_base_of<IUnknown, T>::value, "T needs to be IUnknown based");
+
+        if (m_ComPtr)
+            m_ComPtr->AddRef();
+    }
+
+    inline ComPtr(const ComPtr<T>& lComPtrObj) {
+        static_assert(std::is_base_of<IUnknown, T>::value, "T needs to be IUnknown based");
+
+        m_ComPtr = lComPtrObj.m_ComPtr;
+
+        if (m_ComPtr)
+            m_ComPtr->AddRef();
+    }
+
+    inline ComPtr(ComPtr<T>&& lComPtrObj) {
+        m_ComPtr = lComPtrObj.m_ComPtr;
+        lComPtrObj.m_ComPtr = nullptr;
+    }
+
+    inline ~ComPtr() {
+        if (m_ComPtr) {
+            m_ComPtr->Release();
+            m_ComPtr = nullptr;
+        }
     }
 
 protected:
@@ -371,18 +371,6 @@ constexpr uint64_t MAX_CACHED_HOST_COPY_RESOURCE_SIZE = 64 * 1024 * 1024;
 template <typename T>
 class Scratch {
 public:
-    Scratch(const AllocationCallbacks& allocator, T* mem, size_t num)
-        : m_Allocator(allocator)
-        , m_Mem(mem)
-        , m_Num(num) {
-        m_IsHeap = (num * sizeof(T) + alignof(T)) > NRI_MAX_STACK_ALLOC_SIZE;
-    }
-
-    ~Scratch() {
-        if (m_IsHeap)
-            m_Allocator.Free(m_Allocator.userArg, m_Mem);
-    }
-
     inline operator T*() const {
         return m_Mem;
     }
@@ -391,6 +379,18 @@ public:
         assert(i < m_Num);
 
         return m_Mem[i];
+    }
+
+    inline Scratch(const AllocationCallbacks& allocator, T* mem, size_t num)
+        : m_Allocator(allocator)
+        , m_Mem(mem)
+        , m_Num(num) {
+        m_IsHeap = (num * sizeof(T) + alignof(T)) > NRI_MAX_STACK_ALLOC_SIZE;
+    }
+
+    inline ~Scratch() {
+        if (m_IsHeap)
+            m_Allocator.Free(m_Allocator.userArg, m_Mem);
     }
 
 private:
@@ -553,34 +553,34 @@ struct StdAllocator {
     typedef std::true_type propagate_on_container_move_assignment;
     typedef std::false_type is_always_equal;
 
-    StdAllocator(const AllocationCallbacks& allocationCallbacks)
-        : m_Interface(allocationCallbacks) {
-    }
-
-    StdAllocator(const StdAllocator<T>& allocator)
-        : m_Interface(allocator.GetInterface()) {
-    }
-
-    template <class U>
-    StdAllocator(const StdAllocator<U>& allocator)
-        : m_Interface(allocator.GetInterface()) {
-    }
-
-    StdAllocator<T>& operator=(const StdAllocator<T>& allocator) {
+    inline StdAllocator<T>& operator=(const StdAllocator<T>& allocator) {
         m_Interface = allocator.GetInterface();
         return *this;
     }
 
-    T* allocate(size_t n) noexcept {
+    inline T* allocate(size_t n) noexcept {
         return (T*)m_Interface.Allocate(m_Interface.userArg, n * sizeof(T), alignof(T));
     }
 
-    void deallocate(T* memory, size_t) noexcept {
+    inline void deallocate(T* memory, size_t) noexcept {
         m_Interface.Free(m_Interface.userArg, memory);
     }
 
-    const AllocationCallbacks& GetInterface() const {
+    inline const AllocationCallbacks& GetInterface() const {
         return m_Interface;
+    }
+
+    inline StdAllocator(const AllocationCallbacks& allocationCallbacks)
+        : m_Interface(allocationCallbacks) {
+    }
+
+    inline StdAllocator(const StdAllocator<T>& allocator)
+        : m_Interface(allocator.GetInterface()) {
+    }
+
+    template <class U>
+    inline StdAllocator(const StdAllocator<U>& allocator)
+        : m_Interface(allocator.GetInterface()) {
     }
 
     template <typename U>

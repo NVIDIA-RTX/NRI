@@ -14,12 +14,6 @@ struct InputAttachmentRange {
 };
 
 struct CommandBufferVK final : public DebugNameBase {
-    inline CommandBufferVK(DeviceVK& device)
-        : m_Device(device)
-        , m_InputAttachmentRanges(device.GetStdAllocator())
-        , m_VideoStorage(device.GetStdAllocator()) {
-    }
-
     inline operator VkCommandBuffer() const {
         return m_Handle;
     }
@@ -28,23 +22,23 @@ struct CommandBufferVK final : public DebugNameBase {
         return m_Device;
     }
 
+    inline CommandBufferVK(DeviceVK& device)
+        : m_InputAttachmentRanges(device.GetStdAllocator())
+        , m_VideoStorage(device.GetStdAllocator())
+        , m_Device(device) {
+    }
+
     ~CommandBufferVK();
 
     Result Create(VkCommandPool commandPool, QueueType type);
     Result Create(const CommandBufferVKDesc& commandBufferVKDesc);
 
-    //================================================================================================================
     // DebugNameBase
-    //================================================================================================================
 
     void SetDebugName(const char* name) NRI_DEBUG_NAME_OVERRIDE;
 
-    //================================================================================================================
     // NRI
-    //================================================================================================================
 
-    Result Begin(const DescriptorPool* descriptorPool);
-    Result End();
     void SetPipeline(const Pipeline& pipeline);
     void SetPipelineLayout(BindPoint bindPoint, const PipelineLayout& pipelineLayout);
     void SetDescriptorSet(const SetDescriptorSetDesc& setDescriptorSetDesc);
@@ -98,10 +92,10 @@ struct CommandBufferVK final : public DebugNameBase {
     void DecodeVideo(const VideoDecodeDesc& videoDecodeDesc);
     void EncodeVideo(const VideoEncodeDesc& videoEncodeDesc);
     void ResolveVideoEncodeFeedback(VideoSession& videoSession, Buffer& resolvedMetadata, uint64_t resolvedMetadataOffset);
+    Result Begin(const DescriptorPool* descriptorPool);
+    Result End();
 
 private:
-    void FreeVideoStorage();
-
     // WORKAROUND: NVIDIA (610.57) reads the codec picture structures of a video command after "vkCmdDecodeVideoKHR" returned (crash with 3 or more H.264 references),
     // so the memory chained into video commands lives until the command buffer is re-recorded or destroyed
     template <typename T>
@@ -121,22 +115,23 @@ private:
         return storage;
     }
 
+    void FreeVideoStorage();
     void* AllocateVideoStorage(size_t size, size_t alignment);
 
 private:
+    Vector<InputAttachmentRange> m_InputAttachmentRanges;
+    Vector<void*> m_VideoStorage;
     DeviceVK& m_Device;
     const PipelineLayoutVK* m_PipelineLayout = nullptr;
     const DescriptorVK* m_DepthStencil = nullptr;
-    Vector<InputAttachmentRange> m_InputAttachmentRanges;
-    Vector<void*> m_VideoStorage;
     VkCommandBuffer m_Handle = VK_NULL_HANDLE;
     VkCommandPool m_CommandPool = VK_NULL_HANDLE;
-    QueueType m_Type = (QueueType)0;
     uint32_t m_ViewMask = 0;
-    BindPoint m_PipelineBindPoint = BindPoint::INHERIT;
     Dim_t m_RenderLayerNum = 0;
     Dim_t m_RenderWidth = 0;
     Dim_t m_RenderHeight = 0;
+    QueueType m_Type = (QueueType)0;
+    BindPoint m_PipelineBindPoint = BindPoint::INHERIT;
     bool m_RenderPass = false;
 };
 

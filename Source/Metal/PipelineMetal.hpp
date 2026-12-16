@@ -753,6 +753,9 @@ static inline MTL::RenderPipelineState* NewRenderPipeline(DeviceMetal& device, c
     return device.GetCompiler()->newRenderPipelineState(desc, nullptr, error);
 }
 
+// Ray tracing pipelines take either DXIL shaders (Converter's DXR emulation ABI, conversions are not cached) or native metallibs ("NRI.metal" native
+// ray tracing ABI), not both. Both use the same visible function table layout and 32-byte shader identifiers ("shaderGroupIdentifierSize")
+
 PipelineMetal::PipelineMetal(DeviceMetal& device)
     : m_Device(device), m_ShaderGroupIdentifiers(device.GetStdAllocator()) {
 }
@@ -778,942 +781,38 @@ PipelineMetal::~PipelineMetal() {
         m_DepthStencil->release();
 }
 
-#if NRI_ENABLE_METAL_SHADER_CONVERTER
-Result PipelineMetal::ConvertShader(const ShaderDesc& shader, const ShaderLoadDescMetal& load, Vector<uint8_t>& storage, const uint8_t*& container) {
-    IRShaderStage stage = GetIRShaderStage(shader.stage);
-
-    if (stage == IRShaderStageInvalid)
-        return Result::UNSUPPORTED;
-
-    MTL::Device& device = *m_Device.GetNativeObject();
-    const char* entryPoint = shader.entryPointName ? shader.entryPointName : "main";
-
-    ConvertedShaderHeaderMetal header = {};
-    header.version = CONVERTED_SHADER_VERSION;
-    header.rootSignatureHash = m_Layout->GetRootSignatureHash();
-    header.stage = shader.stage;
-    header.flags = (GetIRCompatibilityFlags(device) & IRCompatibilityFlagSamplerLODBias) ? CONVERTED_SHADER_SAMPLER_LOD_BIAS : 0;
-    header.gpuFamily = GetIRGPUFamily(device);
-    header.inputTopology = IRInputTopologyUndefined;
-    header.sampleMask = UINT32_MAX;
-    header.threadGroupSize[0] = 1;
-    header.threadGroupSize[1] = 1;
-    header.threadGroupSize[2] = 1;
-
-    // Stage-irrelevant settings stay default, so shared shaders are converted (and cached) once
-    if (stage == IRShaderStageVertex && load.topology != Topology::MAX_NUM)
-        header.inputTopology = g_InputTopologies[(uint32_t)load.topology];
-
-    if (stage == IRShaderStageFragment) {
-        if (load.sampleMask != ALL)
-            header.sampleMask = load.sampleMask;
-
-        if (load.dualSourceBlending)
-            header.flags |= CONVERTED_SHADER_DUAL_SOURCE_BLENDING;
-    }
-
-    // Emulation stages depend on other stages and the vertex input layout, thus they are not cached
-    PipelineCacheMetal* cache = load.emulation ? nullptr : load.cache;
-    uint64_t key = 0;
-
-    if (cache) {
-        // Everything affecting the output
-        uint32_t settings[] = {header.version, (uint32_t)header.stage, (uint32_t)header.flags, header.gpuFamily, header.inputTopology, header.sampleMask, FRAMEBUFFER_FETCH_SPACE, (uint32_t)CONVERTER_OPERATING_SYSTEM};
-        key = Fnv1a64(GetConverterHash(m_Device), settings, sizeof(settings));
-        key = Fnv1a64(key, &header.rootSignatureHash, sizeof(header.rootSignatureHash));
-        key = Fnv1a64(key, CONVERTER_DEPLOYMENT_TARGET, strlen(CONVERTER_DEPLOYMENT_TARGET) + 1);
-        key = Fnv1a64(key, entryPoint, strlen(entryPoint) + 1);
-        key = Fnv1a64(key, shader.bytecode, shader.size);
-
-        // Entries are structurally valid (see "PipelineCacheMetal::Create"), a mismatch is a key collision
-        size_t size = 0;
-        if (cache->FindConvertedShader(key, container, size)) {
-            ConvertedShaderHeaderMetal cached = {};
-            memcpy(&cached, container, sizeof(cached));
-
-            if (cached.stage == header.stage && cached.rootSignatureHash == header.rootSignatureHash && !strcmp((const char*)container + cached.entryPointOffset, entryPoint))
-                return Result::SUCCESS;
-
-            container = nullptr;
-        }
-
-        if (load.failOnCacheMiss)
-            return Result::FAILURE;
-    }
-
-    IRCompiler* compiler = CreateIRCompiler(device, *m_Layout);
-    IRCompilerSetFramebufferFetchResourceSpace(compiler, FRAMEBUFFER_FETCH_SPACE);
-    IRCompilerEnableGeometryAndTessellationEmulation(compiler, load.emulation);
-    IRCompilerSetSampleMask(compiler, header.sampleMask);
-
-    // Required for point rendering
-    if (header.inputTopology != IRInputTopologyUndefined)
-        IRCompilerSetInputTopology(compiler, (IRInputTopology)header.inputTopology);
-
-    if (header.flags & CONVERTED_SHADER_DUAL_SOURCE_BLENDING)
-        IRCompilerSetDualSourceBlendingConfiguration(compiler, IRDualSourceBlendingConfigurationForceEnabled);
-
-    if (load.stageInLibrary)
-        IRCompilerSetStageInGenerationMode(compiler, IRStageInCodeGenerationModeUseSeparateStageInFunction);
-
-    IRObject* input = IRObjectCreateFromDXIL((const uint8_t*)shader.bytecode, shader.size, IRBytecodeOwnershipNone);
-    IRError* error = nullptr;
-    IRObject* output = IRCompilerAllocCompileAndLink(compiler, entryPoint, input, &error);
-    IRObjectDestroy(input);
-
-    if (!output) {
-        NRI_REPORT_ERROR(&m_Device, "DXIL conversion failed for '%s' (converter error %u)", entryPoint, error ? IRErrorGetCode(error) : 0);
-
-        if (error)
-            IRErrorDestroy(error);
-
-        IRCompilerDestroy(compiler);
-
-        return Result::FAILURE;
-    }
-
-    if (error)
-        IRErrorDestroy(error);
-
-    IRMetalLibBinary* binary = IRMetalLibBinaryCreate();
-    IRShaderReflection* reflection = IRShaderReflectionCreate();
-    IRVersionedVSInfo vertexInfo = {};
-    bool hasVertexInfo = false;
-    const char* functionName = nullptr;
-    Result result = Result::SUCCESS;
-
-    if (!IRObjectGetMetalLibBinary(output, stage, binary))
-        result = Result::FAILURE;
-    else if (IRObjectGetReflection(output, stage, reflection)) {
-        functionName = IRShaderReflectionGetEntryPointFunctionName(reflection);
-
-        if (stage == IRShaderStageCompute) {
-            IRVersionedCSInfo info = {};
-            if (IRShaderReflectionCopyComputeInfo(reflection, IRReflectionVersion_1_0, &info)) {
-                memcpy(header.threadGroupSize, info.info_1_0.tg_size, sizeof(header.threadGroupSize));
-                IRShaderReflectionReleaseComputeInfo(&info);
-            }
-        } else if (stage == IRShaderStageMesh) {
-            IRVersionedMSInfo info = {};
-            if (IRShaderReflectionCopyMeshInfo(reflection, IRReflectionVersion_1_0, &info)) {
-                memcpy(header.threadGroupSize, info.info_1_0.num_threads, sizeof(header.threadGroupSize));
-                header.payloadSize = info.info_1_0.max_payload_size_in_bytes;
-                IRShaderReflectionReleaseMeshInfo(&info);
-            }
-        } else if (stage == IRShaderStageAmplification) {
-            IRVersionedASInfo info = {};
-            if (IRShaderReflectionCopyAmplificationInfo(reflection, IRReflectionVersion_1_0, &info)) {
-                memcpy(header.threadGroupSize, info.info_1_0.num_threads, sizeof(header.threadGroupSize));
-                header.payloadSize = info.info_1_0.max_payload_size_in_bytes;
-                IRShaderReflectionReleaseAmplificationInfo(&info);
-            }
-        } else if (stage == IRShaderStageVertex) {
-            hasVertexInfo = IRShaderReflectionCopyVertexInfo(reflection, IRReflectionVersion_1_0, &vertexInfo);
-
-            if (hasVertexInfo) {
-                m_GeometryConfig.gsVertexSizeInBytes = vertexInfo.info_1_0.vertex_output_size_in_bytes;
-                m_TessellationConfig.vsOutputSizeInBytes = vertexInfo.info_1_0.vertex_output_size_in_bytes;
-            }
-        } else if (stage == IRShaderStageGeometry) {
-            IRVersionedGSInfo info = {};
-            if (IRShaderReflectionCopyGeometryInfo(reflection, IRReflectionVersion_1_0, &info)) {
-                m_GeometryConfig.gsMaxInputPrimitivesPerMeshThreadgroup = info.info_1_0.max_input_primitives_per_mesh_threadgroup;
-                m_TessellationConfig.gsMaxInputPrimitivesPerMeshThreadgroup = info.info_1_0.max_input_primitives_per_mesh_threadgroup;
-                m_TessellationConfig.gsInstanceCount = info.info_1_0.instance_count;
-                m_MeshPayloadSize = info.info_1_0.max_payload_size_in_bytes;
-                IRShaderReflectionReleaseGeometryInfo(&info);
-            }
-        } else if (stage == IRShaderStageHull) {
-            IRVersionedHSInfo info = {};
-            if (IRShaderReflectionCopyHullInfo(reflection, IRReflectionVersion_1_0, &info)) {
-                m_TessellationConfig.outputPrimitiveType = (IRRuntimeTessellatorOutputPrimitive)info.info_1_0.tessellator_output_primitive;
-                m_TessellationConfig.hsMaxPatchesPerObjectThreadgroup = info.info_1_0.max_patches_per_object_threadgroup;
-                m_TessellationConfig.hsInputControlPointCount = info.info_1_0.input_control_point_count;
-                m_TessellationConfig.hsMaxObjectThreadsPerThreadgroup = info.info_1_0.max_object_threads_per_patch;
-                m_TessellationConfig.hsMaxTessellationFactor = info.info_1_0.max_tessellation_factor;
-                IRShaderReflectionReleaseHullInfo(&info);
-            }
-        } else if (stage == IRShaderStageDomain) {
-            IRVersionedDSInfo info = {};
-            if (IRShaderReflectionCopyDomainInfo(reflection, IRReflectionVersion_1_0, &info)) {
-                if (!m_GeometryEmulation)
-                    m_TessellationConfig.gsMaxInputPrimitivesPerMeshThreadgroup = info.info_1_0.max_input_prims_per_mesh_threadgroup;
-
-                IRShaderReflectionReleaseDomainInfo(&info);
-            }
-        }
-    }
-
-    if (result == Result::SUCCESS && load.stageInLibrary) {
-        IRVersionedInputLayoutDescriptor layout = {};
-        layout.version = IRInputLayoutDescriptorVersion_1;
-        layout.desc_1_0.numElements = load.vertexInput ? load.vertexInput->attributeNum : 0;
-
-        for (uint32_t i = 0; i < layout.desc_1_0.numElements; i++) {
-            const VertexAttributeDesc& attribute = load.vertexInput->attributes[i];
-            const VertexStreamDesc& stream = load.vertexInput->streams[attribute.streamIndex];
-            bool perInstance = stream.stepRate == VertexStreamStepRate::PER_INSTANCE;
-
-            layout.desc_1_0.semanticNames[i] = attribute.d3d.semanticName;
-            uint32_t instanceStepRate = stream.instanceStepRate ? stream.instanceStepRate : 1;
-            layout.desc_1_0.inputElementDescs[i] = {attribute.d3d.semanticIndex, GetIRVertexFormat(attribute.format), stream.bindingSlot, attribute.offset, perInstance ? instanceStepRate : 0u, perInstance ? IRInputClassificationPerInstanceData : IRInputClassificationPerVertexData};
-        }
-
-        IRMetalLibBinary* stageIn = IRMetalLibBinaryCreate();
-
-        if (IRMetalLibSynthesizeStageInFunction(compiler, reflection, &layout, stageIn)) {
-            NS::Error* stageInError = nullptr;
-            *load.stageInLibrary = device.newLibrary(IRMetalLibGetBytecodeData(stageIn), &stageInError);
-
-            if (!*load.stageInLibrary) {
-                NRI_REPORT_ERROR(&m_Device, "Metal stage-in library creation failed: %s", stageInError ? stageInError->localizedDescription()->utf8String() : "unknown error");
-                result = Result::FAILURE;
-            }
-        } else
-            result = Result::FAILURE;
-
-        IRMetalLibBinaryDestroy(stageIn);
-    }
-
-    // Converted vertex shaders have at most "CONVERTED_VERTEX_ATTRIBUTE_NUM" inputs
-    uint32_t vertexInputNum = hasVertexInfo ? (uint32_t)vertexInfo.info_1_0.num_vertex_inputs : 0;
-
-    if (result == Result::SUCCESS && vertexInputNum > CONVERTED_VERTEX_ATTRIBUTE_NUM) {
-        NRI_REPORT_WARNING(&m_Device, "Converted vertex shaders support up to %u vertex inputs", CONVERTED_VERTEX_ATTRIBUTE_NUM);
-        result = Result::UNSUPPORTED;
-    }
-
-    // Container
-    if (result == Result::SUCCESS) {
-        std::array<ConvertedVertexInputDescMetal, CONVERTED_VERTEX_ATTRIBUTE_NUM> vertexInputs = {};
-
-        for (uint32_t i = 0; i < vertexInputNum; i++) {
-            const IRVertexInputInfo_1_0& source = vertexInfo.info_1_0.vertex_inputs[i];
-            const char* name = source.name ? source.name : "";
-
-            vertexInputs[i] = {name, strlen(name), source.attributeIndex};
-        }
-
-        const char* name = functionName ? functionName : entryPoint;
-        uint8_t* metallib = WriteConvertedShader(storage, header, entryPoint, name, strlen(name), vertexInputs.data(), vertexInputNum, IRMetalLibGetBytecodeSize(binary));
-        IRMetalLibGetBytecode(binary, metallib);
-
-        if (cache)
-            cache->AddConvertedShader(key, storage.data(), storage.size());
-
-        container = storage.data();
-    }
-
-    if (hasVertexInfo)
-        IRShaderReflectionReleaseVertexInfo(&vertexInfo);
-
-    IRShaderReflectionDestroy(reflection);
-    IRMetalLibBinaryDestroy(binary);
-    IRObjectDestroy(output);
-    IRCompilerDestroy(compiler);
-
-    return result;
-}
-#endif
-
-Result PipelineMetal::LoadFunction(const ShaderDesc& shader, MTL::Library*& library, MTL4::FunctionDescriptor*& function, const ShaderLoadDescMetal& load) {
-    const char* functionName = shader.entryPointName ? shader.entryPointName : "main";
-    const uint8_t* bytecode = (const uint8_t*)shader.bytecode;
-    size_t bytecodeSize = shader.size;
-    const uint8_t* container = nullptr;
-    Vector<uint8_t> storage(m_Device.GetStdAllocator()); // converted shader container, its size is known only after conversion
-
-#if NRI_ENABLE_METAL_SHADER_CONVERTER
-    if (IsDXIL(shader)) {
-        Result result = ConvertShader(shader, load, storage, container);
-        if (result != Result::SUCCESS)
-            return result;
-    }
-#else
-    if (IsDXIL(shader)) {
-        NRI_REPORT_ERROR(&m_Device, "DXIL requires Metal Shader Converter ('NRI_ENABLE_METAL_SHADER_CONVERTER'), pass a pre-converted shader instead");
-
-        return Result::UNSUPPORTED;
-    }
-#endif
-
-    if (IsMetalBundle(shader)) {
-        Result result = LoadMetalBundle(m_Device, *m_Layout, shader, load, storage);
-        if (result != Result::SUCCESS)
-            return result;
-
-        container = storage.data();
-    }
-
-    if (container) {
-        ConvertedShaderHeaderMetal header = {};
-        memcpy(&header, container, sizeof(header));
-
-        MTL::Size threadGroup = MTL::Size(header.threadGroupSize[0], header.threadGroupSize[1], header.threadGroupSize[2]);
-        if (header.stage == StageBits::COMPUTE_SHADER)
-            m_ThreadGroup = threadGroup;
-        else if (header.stage == StageBits::MESH_SHADER) {
-            m_MeshGroup = threadGroup;
-            m_MeshPayloadSize = std::max(m_MeshPayloadSize, header.payloadSize);
-        } else if (header.stage == StageBits::TASK_SHADER) {
-            m_TaskGroup = threadGroup;
-            m_MeshPayloadSize = std::max(m_MeshPayloadSize, header.payloadSize);
-        } else if (header.stage == StageBits::VERTEX_SHADER && load.vertexInput && load.vertexAttributeSlots)
-            MapConvertedVertexAttributes(*load.vertexInput, container, header, load.vertexAttributeSlots);
-
-        functionName = (const char*)container + header.functionNameOffset;
-        bytecode = container + header.metallibOffset;
-        bytecodeSize = header.metallibSize;
-        m_Converted = true;
-    }
-
-    // Pipelines are built by "MTL4Compiler", but metallibs are still loaded by the device ("MTL4LibraryDescriptor" compiles source only)
-    dispatch_data_t data = dispatch_data_create(bytecode, bytecodeSize, dispatch_get_global_queue(QOS_CLASS_DEFAULT, 0), DISPATCH_DATA_DESTRUCTOR_DEFAULT);
-    NS::Error* error = nullptr;
-    library = m_Device.GetNativeObject()->newLibrary(data, &error);
-    dispatch_release(data);
-
-    if (!library)
-        NRI_REPORT_ERROR(&m_Device, "Metal library creation failed: %s", error ? error->localizedDescription()->utf8String() : "unknown error");
-
-    // Native fragment shaders opt into the sample mask ABI by referencing "NriPipelineSampleMask" ("NRI.metal")
-    bool unsupportedSampleMask = false;
-
-    if (library) {
-        if (!container && shader.stage == StageBits::FRAGMENT_SHADER) {
-            MTL::Function* reflected = library->newFunction(NS::String::string(functionName, NS::UTF8StringEncoding));
-            if (reflected) {
-                constexpr NS::UInteger sampleMaskConstantIndex = 65535;
-
-                auto* constant = (MTL::FunctionConstant*)reflected->functionConstantsDictionary()->object(NS::String::string("NriPipelineSampleMask", NS::UTF8StringEncoding));
-                bool conforms = constant && constant->index() == sampleMaskConstantIndex && constant->type() == MTL::DataTypeUInt;
-                reflected->release();
-
-                if (conforms) {
-                    uint32_t nativeSampleMask = load.sampleMask == ALL ? UINT32_MAX : load.sampleMask;
-                    MTL::FunctionConstantValues* constants = MTL::FunctionConstantValues::alloc()->init();
-                    constants->setConstantValue(&nativeSampleMask, MTL::DataTypeUInt, sampleMaskConstantIndex);
-                    function = NewFunctionDescriptor(library, functionName, constants);
-                    constants->release();
-                } else if (load.sampleMask != ALL)
-                    unsupportedSampleMask = true;
-                else
-                    function = NewFunctionDescriptor(library, functionName);
-            } else
-                NRI_REPORT_ERROR(&m_Device, "Metal entry point '%s' was not found", functionName);
-        } else
-            function = NewFunctionDescriptor(library, functionName);
-    }
-
-    if (!library)
-        return Result::FAILURE;
-
-    if (unsupportedSampleMask) {
-        NRI_REPORT_WARNING(&m_Device, "'sampleMask' requires the native fragment shader to use the 'NriPipelineSampleMask' function constant");
-
-        return Result::UNSUPPORTED;
-    }
-
-    return function ? Result::SUCCESS : Result::FAILURE;
+bool PipelineMetal::IsDepthBoundsEnabled() const {
+    return m_DepthBounds;
 }
 
-Result PipelineMetal::Create(const ComputePipelineDesc& desc) {
-    AutoreleasePoolMetal autoreleasePool; // "NS::Error" is autoreleased
-
-    m_Layout = (const PipelineLayoutMetal*)desc.pipelineLayout;
-
-    bool failOnCacheMiss = desc.flags & ComputePipelineBits::FAIL_ON_CACHE_MISS;
-
-    ShaderLoadDescMetal loadDesc = {};
-    loadDesc.cache = (PipelineCacheMetal*)desc.cache;
-    loadDesc.failOnCacheMiss = failOnCacheMiss;
-
-    MTL::Library* library = nullptr;
-    MTL4::FunctionDescriptor* function = nullptr;
-    Result result = LoadFunction(desc.shader, library, function, loadDesc);
-
-    if (result == Result::SUCCESS) {
-        if (!m_Converted)
-            m_ThreadGroup = GetNativeThreadGroupSize(desc.shader);
-
-        // Dispatches always use the pipeline threadgroup size
-        MTL4::ComputePipelineDescriptor* pipelineDesc = MTL4::ComputePipelineDescriptor::alloc()->init();
-        pipelineDesc->setComputeFunctionDescriptor(function);
-        pipelineDesc->setRequiredThreadsPerThreadgroup(m_ThreadGroup);
-
-        NS::Error* error = nullptr;
-        m_Compute = NewComputePipeline(m_Device, desc.cache, failOnCacheMiss, pipelineDesc, nullptr, &error);
-
-        if (!m_Compute) {
-            result = Result::FAILURE;
-
-            if (!failOnCacheMiss)
-                NRI_REPORT_ERROR(&m_Device, "Metal compute pipeline creation failed: %s", error ? error->localizedDescription()->utf8String() : "unknown error");
-        }
-
-        pipelineDesc->release();
-    }
-
-    if (function)
-        function->release();
-
-    if (library)
-        library->release();
-
-    return result;
+bool PipelineMetal::HasSampleLocations() const {
+    return m_SampleLocations;
 }
 
-// Ray tracing pipelines take either DXIL shaders (Converter's DXR emulation ABI, conversions are not cached) or native metallibs ("NRI.metal" native
-// ray tracing ABI), not both. Both use the same visible function table layout and 32-byte shader identifiers ("shaderGroupIdentifierSize")
-
-Result PipelineMetal::Create(const RayTracingPipelineDesc& desc) {
-    const ShaderLibraryDesc& shaderLibrary = *desc.shaderLibrary;
-    uint32_t dxilNum = 0;
-
-    for (uint32_t i = 0; i < shaderLibrary.shaderNum; i++) {
-        if (IsDXIL(shaderLibrary.shaders[i]))
-            dxilNum++;
-        else if (IsMetalBundle(shaderLibrary.shaders[i])) {
-            NRI_REPORT_WARNING(&m_Device, "Ray tracing pipelines take DXIL or native metallib shaders, not pre-converted bundles");
-
-            return Result::UNSUPPORTED;
-        }
-    }
-
-    if (dxilNum == 0)
-        return CreateNativeRayTracing(desc);
-
-    if (dxilNum != shaderLibrary.shaderNum) {
-        NRI_REPORT_WARNING(&m_Device, "Ray tracing pipelines can't mix DXIL and native shaders");
-
-        return Result::UNSUPPORTED;
-    }
-
-#if NRI_ENABLE_METAL_SHADER_CONVERTER
-    return CreateConvertedRayTracing(desc);
-#else
-    NRI_REPORT_WARNING(&m_Device, "DXIL ray tracing shaders require Metal Shader Converter ('NRI_ENABLE_METAL_SHADER_CONVERTER')");
-
-    return Result::UNSUPPORTED;
-#endif
-}
-
-// The compute function is "nri_ray_dispatch" ("InternalMetal.metal"), the app's shaders are statically linked visible functions
-Result PipelineMetal::CreateNativeRayTracing(const RayTracingPipelineDesc& desc) {
-    const ShaderLibraryDesc& shaderLibrary = *desc.shaderLibrary;
-    bool hasCallable = false;
-    bool hasIntersection = false;
-
-    for (uint32_t i = 0; i < shaderLibrary.shaderNum; i++) {
-        StageBits stage = shaderLibrary.shaders[i].stage;
-
-        hasCallable |= stage == StageBits::CALLABLE_SHADER;
-        hasIntersection |= stage == StageBits::INTERSECTION_SHADER;
-    }
-
-    // Shader group identifiers: shader indices are 1-based, i.e. the visible function table slot
-    m_ShaderGroupIdentifiers.resize(desc.shaderGroupNum * sizeof(ShaderIdentifierMetal));
-
-    for (uint32_t i = 0; i < desc.shaderGroupNum; i++) {
-        ShaderIdentifierMetal identifier = {};
-
-        for (uint32_t index : desc.shaderGroups[i].shaderIndices) {
-            if (!index)
-                continue;
-
-            StageBits stage = shaderLibrary.shaders[index - 1].stage;
-            uint64_t& handle = stage == StageBits::INTERSECTION_SHADER ? identifier.intersectionShaderHandle
-                : stage == StageBits::ANY_HIT_SHADER                   ? identifier.anyHitShaderHandle
-                                                                       : identifier.shaderHandle;
-
-            handle = index;
-        }
-
-        memcpy(m_ShaderGroupIdentifiers.data() + i * sizeof(identifier), &identifier, sizeof(identifier));
-    }
-
-    AutoreleasePoolMetal autoreleasePool; // "NS::Error" is autoreleased
-
-    m_Layout = (const PipelineLayoutMetal*)desc.pipelineLayout;
-    m_Converted = false;
-    m_ThreadGroup = MTL::Size(RAY_DISPATCH_GROUP_SIZE, RAY_DISPATCH_GROUP_SIZE, 1);
-
-    uint32_t shaderNum = shaderLibrary.shaderNum;
-    Scratch<MTL::Library*> libraries = NRI_ALLOCATE_SCRATCH(m_Device, MTL::Library*, shaderNum);
-    Scratch<MTL4::FunctionDescriptor*> functions = NRI_ALLOCATE_SCRATCH(m_Device, MTL4::FunctionDescriptor*, shaderNum);
-    std::fill_n((MTL::Library**)libraries, shaderNum, nullptr);
-    std::fill_n((MTL4::FunctionDescriptor**)functions, shaderNum, nullptr);
-
-    Result result = Result::SUCCESS;
-
-    // Shaders
-    for (uint32_t i = 0; i < shaderNum && result == Result::SUCCESS; i++) {
-        const ShaderDesc& shader = shaderLibrary.shaders[i];
-        const char* entry = shader.entryPointName ? shader.entryPointName : "main";
-        dispatch_data_t data = dispatch_data_create(shader.bytecode, (size_t)shader.size, dispatch_get_global_queue(QOS_CLASS_DEFAULT, 0), DISPATCH_DATA_DESTRUCTOR_DEFAULT);
-        NS::Error* error = nullptr;
-        libraries[i] = m_Device.GetNativeObject()->newLibrary(data, &error);
-        dispatch_release(data);
-
-        if (!libraries[i]) {
-            NRI_REPORT_ERROR(&m_Device, "Metal library creation failed for '%s': %s", entry, error ? error->localizedDescription()->utf8String() : "unknown error");
-            result = Result::FAILURE;
-            break;
-        }
-
-        MTL::Function* reflected = libraries[i]->newFunction(NS::String::string(entry, NS::UTF8StringEncoding));
-        bool isVisible = reflected && reflected->functionType() == MTL::FunctionTypeVisible;
-
-        if (reflected)
-            reflected->release();
-
-        if (!isVisible) {
-            NRI_REPORT_ERROR(&m_Device, "Native ray tracing entry point '%s' was not found or is not a '[[visible]]' function", entry);
-            result = Result::FAILURE;
-            break;
-        }
-
-        char visibleName[32];
-        GetVisibleFunctionName(i, visibleName);
-        functions[i] = NewFunctionDescriptor(libraries[i], entry, nullptr, visibleName);
-    }
-
-    // Pipeline
-    MTL4::FunctionDescriptor* dispatchFunction = result == Result::SUCCESS ? m_Device.GetInternalShaders().NewRayDispatchFunction() : nullptr;
-
-    if (result == Result::SUCCESS) {
-        MTL4::StaticLinkingDescriptor* linking = MTL4::StaticLinkingDescriptor::alloc()->init();
-        linking->setFunctionDescriptors(NS::Array::array((const NS::Object* const*)(MTL4::FunctionDescriptor**)functions, shaderNum));
-
-        MTL4::ComputePipelineDescriptor* pipelineDesc = MTL4::ComputePipelineDescriptor::alloc()->init();
-        pipelineDesc->setComputeFunctionDescriptor(dispatchFunction);
-        pipelineDesc->setStaticLinkingDescriptor(linking);
-
-        // Call depth: ray generation, then per recursion level a closest-hit or miss shader, or an intersection shader and the any-hit shader
-        // it calls ("NriReportHit"), plus one. Callable shaders get 2 more levels
-        uint32_t recursionDepth = std::max(desc.recursionMaxDepth, 1u);
-        uint32_t callStackDepth = 2 + recursionDepth + (hasIntersection ? 1 : 0) + (hasCallable ? 2 : 0);
-        MTL4::PipelineStageDynamicLinkingDescriptor* dynamicLinking = MTL4::PipelineStageDynamicLinkingDescriptor::alloc()->init();
-        dynamicLinking->setMaxCallStackDepth(callStackDepth);
-
-        bool failOnCacheMiss = desc.flags & RayTracingPipelineBits::FAIL_ON_CACHE_MISS;
-        NS::Error* error = nullptr;
-        m_Compute = NewComputePipeline(m_Device, desc.cache, failOnCacheMiss, pipelineDesc, dynamicLinking, &error);
-
-        if (!m_Compute) {
-            result = Result::FAILURE;
-
-            if (!failOnCacheMiss)
-                NRI_REPORT_ERROR(&m_Device, "Metal native ray-tracing pipeline creation failed: %s", error ? error->localizedDescription()->utf8String() : "unknown error");
-        }
-
-        dynamicLinking->release();
-        pipelineDesc->release();
-        linking->release();
-    }
-
-    // Visible function table
-    if (result == Result::SUCCESS) {
-        MTL::VisibleFunctionTableDescriptor* tableDesc = MTL::VisibleFunctionTableDescriptor::alloc()->init();
-        tableDesc->setFunctionCount(shaderNum + 1);
-        m_VisibleFunctionTable = m_Compute->newVisibleFunctionTable(tableDesc);
-        tableDesc->release();
-
-        if (m_VisibleFunctionTable) {
-            m_Device.AddResidency(m_VisibleFunctionTable); // released in the destructor
-
-            for (uint32_t i = 0; i < shaderNum; i++) {
-                char name[32];
-                GetVisibleFunctionName(i, name);
-
-                m_VisibleFunctionTable->setFunction(m_Compute->functionHandle(NS::String::string(name, NS::UTF8StringEncoding)), i + 1);
-            }
-        } else
-            result = Result::OUT_OF_MEMORY;
-    }
-
-    // Cleanup
-    if (dispatchFunction)
-        dispatchFunction->release();
-
-    for (uint32_t i = 0; i < shaderNum; i++) {
-        if (functions[i])
-            functions[i]->release();
-
-        if (libraries[i])
-            libraries[i]->release();
-    }
-
-    return result;
-}
-
-NRI_INLINE Result PipelineMetal::WriteShaderGroupIdentifiers(uint32_t baseShaderGroupIndex, uint32_t shaderGroupNum, uint32_t dstStride, void* dst) const {
-    const uint8_t* src = m_ShaderGroupIdentifiers.data() + baseShaderGroupIndex * sizeof(ShaderIdentifierMetal);
-    uint8_t* destination = (uint8_t*)dst;
-    for (uint32_t i = 0; i < shaderGroupNum; i++) {
-        memcpy(destination, src, sizeof(ShaderIdentifierMetal));
-        src += sizeof(ShaderIdentifierMetal);
-        destination += dstStride;
-    }
-
-    return Result::SUCCESS;
+bool PipelineMetal::IsConverted() const {
+    return m_Converted;
 }
 
 #if NRI_ENABLE_METAL_SHADER_CONVERTER
-
-Result PipelineMetal::CreateConvertedRayTracing(const RayTracingPipelineDesc& desc) {
-    const ShaderLibraryDesc& shaderLibrary = *desc.shaderLibrary;
-
-    AutoreleasePoolMetal autoreleasePool; // "NS::Error" is autoreleased
-
-    m_Layout = (const PipelineLayoutMetal*)desc.pipelineLayout;
-    m_Converted = true;
-
-    uint32_t slotNum = shaderLibrary.shaderNum + desc.shaderGroupNum;
-    Scratch<MTL::Library*> libraries = NRI_ALLOCATE_SCRATCH(m_Device, MTL::Library*, slotNum);
-    Scratch<MTL4::FunctionDescriptor*> functions = NRI_ALLOCATE_SCRATCH(m_Device, MTL4::FunctionDescriptor*, slotNum);
-    std::fill_n((MTL::Library**)libraries, slotNum, nullptr);
-    std::fill_n((MTL4::FunctionDescriptor**)functions, slotNum, nullptr);
-
-    IRRayTracingPipelineConfiguration* configuration = IRRayTracingPipelineConfigurationCreate();
-    IRRayTracingPipelineConfigurationSetMaxAttributeSizeInBytes(configuration, desc.rayHitAttributeMaxSize);
-    IRRayTracingPipelineConfigurationSetMaxRecursiveDepth(configuration, (int)desc.recursionMaxDepth);
-    IRRayTracingPipelineConfigurationSetRayGenerationCompilationMode(configuration, IRRayGenerationCompilationVisibleFunction);
-    IRRayTracingPipelineConfigurationSetIntersectionFunctionCompilationMode(configuration, IRIntersectionFunctionCompilationVisibleFunction);
-
-    IRRaytracingPipelineFlags flags = IRRaytracingPipelineFlagNone;
-
-    if (desc.flags & RayTracingPipelineBits::SKIP_TRIANGLES)
-        flags = (IRRaytracingPipelineFlags)(flags | IRRaytracingPipelineFlagSkipTriangles);
-
-    if (desc.flags & RayTracingPipelineBits::SKIP_AABBS)
-        flags = (IRRaytracingPipelineFlags)(flags | IRRaytracingPipelineFlagSkipProceduralPrimitives);
-    IRRayTracingPipelineConfigurationSetPipelineFlags(configuration, flags);
-
-    IRCompiler* compiler = CreateIRCompiler(*m_Device.GetNativeObject(), *m_Layout);
-    IRCompilerSetRayTracingPipelineConfiguration(compiler, configuration);
-
-    auto reportConversionError = [&](const char* name, IRError* error) {
-        m_Device.ReportMessage(Message::ERROR, Result::FAILURE, __FILE__, __LINE__, "DXIL ray-tracing conversion failed for '%s' (converter error %u)", name, error ? IRErrorGetCode(error) : 0);
-    };
-
-    // A missing function is reported by pipeline creation
-    auto loadBinary = [&](IRMetalLibBinary* binary, const char* name, MTL::Library*& library, MTL4::FunctionDescriptor*& function, const char* specializedName = nullptr) {
-        NS::Error* error = nullptr;
-        library = m_Device.GetNativeObject()->newLibrary(IRMetalLibGetBytecodeData(binary), &error);
-
-        if (!library) {
-            m_Device.ReportMessage(Message::ERROR, Result::FAILURE, __FILE__, __LINE__, "Metal library creation failed for '%s': %s", name, error ? error->localizedDescription()->utf8String() : "unknown error");
-
-            return false;
-        }
-
-        function = NewFunctionDescriptor(library, name, nullptr, specializedName);
-
-        return true;
-    };
-
-    // Compiles "output" to a Metal function, using the reflected entry point name
-    auto loadOutput = [&](IRObject* output, IRShaderStage stage, const char* entry, size_t slot) {
-        IRMetalLibBinary* binary = IRMetalLibBinaryCreate();
-        IRShaderReflection* reflection = IRShaderReflectionCreate();
-        const char* name = entry;
-
-        if (IRObjectGetReflection(output, stage, reflection)) {
-            const char* reflectedName = IRShaderReflectionGetEntryPointFunctionName(reflection);
-            if (reflectedName)
-                name = reflectedName;
-        }
-
-        char visibleName[32];
-        GetVisibleFunctionName(slot, visibleName);
-
-        bool isLoaded = IRObjectGetMetalLibBinary(output, stage, binary) && loadBinary(binary, name, libraries[slot], functions[slot], visibleName);
-
-        IRShaderReflectionDestroy(reflection);
-        IRMetalLibBinaryDestroy(binary);
-
-        return isLoaded;
-    };
-
-    Result result = Result::SUCCESS;
-
-    // Ray generation, miss, closest-hit and callable shaders
-    for (uint32_t i = 0; i < shaderLibrary.shaderNum && result == Result::SUCCESS; i++) {
-        const ShaderDesc& shader = shaderLibrary.shaders[i];
-
-        // Intersection and any-hit shaders are combined per hit group below
-        if (shader.stage == StageBits::INTERSECTION_SHADER || shader.stage == StageBits::ANY_HIT_SHADER)
-            continue;
-
-        // Closest-hit shaders of procedural hit groups read user-defined attributes, the converter needs the hit group type
-        if (shader.stage == StageBits::CLOSEST_HIT_SHADER) {
-            bool isProcedural = false;
-
-            for (uint32_t j = 0; j < desc.shaderGroupNum; j++) {
-                const uint32_t* indices = desc.shaderGroups[j].shaderIndices;
-                bool hasShader = false;
-                bool hasIntersection = false;
-
-                for (uint32_t k = 0; k < 3; k++) {
-                    hasShader |= indices[k] == i + 1;
-                    hasIntersection |= indices[k] && shaderLibrary.shaders[indices[k] - 1].stage == StageBits::INTERSECTION_SHADER;
-                }
-
-                isProcedural |= hasShader && hasIntersection;
-            }
-
-            IRCompilerSetHitgroupType(compiler, isProcedural ? IRHitGroupTypeProceduralPrimitive : IRHitGroupTypeTriangles);
-        }
-
-        const char* entry = shader.entryPointName ? shader.entryPointName : "main";
-        IRObject* input = IRObjectCreateFromDXIL((const uint8_t*)shader.bytecode, shader.size, IRBytecodeOwnershipNone);
-        IRError* error = nullptr;
-        IRObject* output = IRCompilerAllocCompileAndLink(compiler, entry, input, &error);
-
-        if (!output) {
-            reportConversionError(entry, error);
-            result = Result::FAILURE;
-        } else if (!loadOutput(output, GetIRShaderStage(shader.stage), entry, i))
-            result = Result::FAILURE;
-
-        if (error)
-            IRErrorDestroy(error);
-
-        if (output)
-            IRObjectDestroy(output);
-        IRObjectDestroy(input);
-    }
-
-    // Hit groups with intersection and / or any-hit shaders
-    for (uint32_t i = 0; i < desc.shaderGroupNum && result == Result::SUCCESS; i++) {
-        const ShaderDesc* intersection = nullptr;
-        const ShaderDesc* anyHit = nullptr;
-
-        for (uint32_t index : desc.shaderGroups[i].shaderIndices) {
-            if (!index)
-                continue;
-
-            const ShaderDesc& shader = shaderLibrary.shaders[index - 1];
-            if (shader.stage == StageBits::INTERSECTION_SHADER)
-                intersection = &shader;
-            else if (shader.stage == StageBits::ANY_HIT_SHADER)
-                anyHit = &shader;
-        }
-
-        if (!intersection && !anyHit)
-            continue;
-
-        const char* intersectionEntry = intersection ? (intersection->entryPointName ? intersection->entryPointName : "main") : nullptr;
-        const char* anyHitEntry = anyHit ? (anyHit->entryPointName ? anyHit->entryPointName : "main") : nullptr;
-        IRObject* intersectionIR = intersection ? IRObjectCreateFromDXIL((const uint8_t*)intersection->bytecode, intersection->size, IRBytecodeOwnershipNone) : nullptr;
-        IRObject* anyHitIR = anyHit ? IRObjectCreateFromDXIL((const uint8_t*)anyHit->bytecode, anyHit->size, IRBytecodeOwnershipNone) : nullptr;
-
-        IRCompilerSetHitgroupType(compiler, intersection ? IRHitGroupTypeProceduralPrimitive : IRHitGroupTypeTriangles);
-
-        // Any-hit shaders of triangle hit groups are compiled alone ("combining" without an intersection shader fails with "IRErrorCodeInvalidRaytracingAttribute")
-        IRError* error = nullptr;
-        IRObject* output = intersection ? IRCompilerAllocCombineCompileAndLink(compiler, intersectionEntry, intersectionIR, anyHitEntry, anyHitIR, &error)
-                                        : IRCompilerAllocCompileAndLink(compiler, anyHitEntry, anyHitIR, &error);
-
-        uint32_t slot = shaderLibrary.shaderNum + i;
-        const char* entry = intersection ? intersectionEntry : anyHitEntry;
-        if (!output) {
-            reportConversionError(entry, error);
-            result = Result::FAILURE;
-        } else if (!loadOutput(output, intersection ? IRShaderStageIntersection : IRShaderStageAnyHit, entry, slot))
-            result = Result::FAILURE;
-
-        if (error)
-            IRErrorDestroy(error);
-
-        if (output)
-            IRObjectDestroy(output);
-
-        if (intersectionIR)
-            IRObjectDestroy(intersectionIR);
-
-        if (anyHitIR)
-            IRObjectDestroy(anyHitIR);
-    }
-
-    // Synthesized ray dispatch kernel and indirect intersection functions
-    MTL::Library* dispatchLibrary = nullptr;
-    MTL4::FunctionDescriptor* dispatchFunction = nullptr;
-
-    if (result == Result::SUCCESS) {
-        IRMetalLibBinary* binary = IRMetalLibBinaryCreate();
-
-        if (!IRMetalLibSynthesizeIndirectRayDispatchFunction(compiler, binary) || !loadBinary(binary, kIRRayDispatchIndirectionKernelName, dispatchLibrary, dispatchFunction))
-            result = Result::FAILURE;
-        IRMetalLibBinaryDestroy(binary);
-    }
-
-    auto synthesizeIntersection = [&](bool isProcedural, MTL::Library*& library, MTL4::FunctionDescriptor*& function) {
-        IRCompilerSetHitgroupType(compiler, isProcedural ? IRHitGroupTypeProceduralPrimitive : IRHitGroupTypeTriangles);
-
-        IRMetalLibBinary* binary = IRMetalLibBinaryCreate();
-        const char* name = isProcedural ? kIRIndirectProceduralIntersectionFunctionName : kIRIndirectTriangleIntersectionFunctionName;
-        bool isLoaded = IRMetalLibSynthesizeIndirectIntersectionFunction(compiler, binary) && loadBinary(binary, name, library, function);
-        IRMetalLibBinaryDestroy(binary);
-
-        return isLoaded;
-    };
-
-    MTL::Library* triangleLibrary = nullptr;
-    MTL4::FunctionDescriptor* triangleFunction = nullptr;
-
-    if (result == Result::SUCCESS && !(desc.flags & RayTracingPipelineBits::SKIP_TRIANGLES) && !synthesizeIntersection(false, triangleLibrary, triangleFunction))
-        result = Result::FAILURE;
-
-    MTL::Library* proceduralLibrary = nullptr;
-    MTL4::FunctionDescriptor* proceduralFunction = nullptr;
-
-    if (result == Result::SUCCESS && !(desc.flags & RayTracingPipelineBits::SKIP_AABBS) && !synthesizeIntersection(true, proceduralLibrary, proceduralFunction))
-        result = Result::FAILURE;
-
-    // Pipeline
-    if (result == Result::SUCCESS) {
-        Scratch<MTL4::FunctionDescriptor*> linkedFunctions = NRI_ALLOCATE_SCRATCH(m_Device, MTL4::FunctionDescriptor*, slotNum + 2);
-        uint32_t linkedFunctionNum = 0;
-
-        for (uint32_t i = 0; i < slotNum; i++) {
-            if (functions[i])
-                linkedFunctions[linkedFunctionNum++] = functions[i];
-        }
-
-        if (triangleFunction)
-            linkedFunctions[linkedFunctionNum++] = triangleFunction;
-
-        if (proceduralFunction)
-            linkedFunctions[linkedFunctionNum++] = proceduralFunction;
-
-        MTL4::StaticLinkingDescriptor* linking = MTL4::StaticLinkingDescriptor::alloc()->init();
-        linking->setFunctionDescriptors(NS::Array::array((const NS::Object* const*)(MTL4::FunctionDescriptor**)linkedFunctions, linkedFunctionNum));
-
-        MTL4::ComputePipelineDescriptor* pipelineDesc = MTL4::ComputePipelineDescriptor::alloc()->init();
-        pipelineDesc->setComputeFunctionDescriptor(dispatchFunction);
-        pipelineDesc->setStaticLinkingDescriptor(linking);
-
-        // Call depth: "RaygenIndirection", recursion levels, intersection / any-hit and callable shaders
-        MTL4::PipelineStageDynamicLinkingDescriptor* dynamicLinking = MTL4::PipelineStageDynamicLinkingDescriptor::alloc()->init();
-        dynamicLinking->setMaxCallStackDepth(desc.recursionMaxDepth + 3);
-
-        bool failOnCacheMiss = desc.flags & RayTracingPipelineBits::FAIL_ON_CACHE_MISS;
-        NS::Error* error = nullptr;
-        m_Compute = NewComputePipeline(m_Device, desc.cache, failOnCacheMiss, pipelineDesc, dynamicLinking, &error);
-
-        if (!m_Compute) {
-            result = Result::FAILURE;
-
-            if (!failOnCacheMiss)
-                NRI_REPORT_ERROR(&m_Device, "Metal ray-tracing pipeline creation failed: %s", error ? error->localizedDescription()->utf8String() : "unknown error");
-        }
-
-        dynamicLinking->release();
-        pipelineDesc->release();
-        linking->release();
-    }
-
-    // Function tables
-    if (result == Result::SUCCESS) {
-        MTL::VisibleFunctionTableDescriptor* tableDesc = MTL::VisibleFunctionTableDescriptor::alloc()->init();
-        tableDesc->setFunctionCount(slotNum + 1);
-        m_VisibleFunctionTable = m_Compute->newVisibleFunctionTable(tableDesc);
-        tableDesc->release();
-
-        MTL::IntersectionFunctionTableDescriptor* intersectionDesc = MTL::IntersectionFunctionTableDescriptor::alloc()->init();
-        intersectionDesc->setFunctionCount(2); // matches "intersectionFunctionTableOffset" in "AccelerationStructureMetal"
-        m_IntersectionFunctionTable = m_Compute->newIntersectionFunctionTable(intersectionDesc);
-        intersectionDesc->release();
-
-        // Residency is released in the destructor
-        if (m_VisibleFunctionTable)
-            m_Device.AddResidency(m_VisibleFunctionTable);
-
-        if (m_IntersectionFunctionTable)
-            m_Device.AddResidency(m_IntersectionFunctionTable);
-
-        if (m_VisibleFunctionTable && m_IntersectionFunctionTable) {
-            for (uint32_t i = 0; i < slotNum; i++) {
-                if (functions[i]) {
-                    char name[32];
-                    GetVisibleFunctionName(i, name);
-
-                    m_VisibleFunctionTable->setFunction(m_Compute->functionHandle(NS::String::string(name, NS::UTF8StringEncoding)), i + 1);
-                }
-            }
-
-            if (triangleFunction)
-                m_IntersectionFunctionTable->setFunction(m_Compute->functionHandle(NS::String::string(kIRIndirectTriangleIntersectionFunctionName, NS::UTF8StringEncoding)), 0);
-
-            if (proceduralFunction)
-                m_IntersectionFunctionTable->setFunction(m_Compute->functionHandle(NS::String::string(kIRIndirectProceduralIntersectionFunctionName, NS::UTF8StringEncoding)), 1);
-
-            m_IntersectionFunctionTable->setVisibleFunctionTable(m_VisibleFunctionTable, 0);
-        } else
-            result = Result::OUT_OF_MEMORY;
-    }
-
-    // Shader group identifiers
-    if (result == Result::SUCCESS) {
-        m_ShaderGroupIdentifiers.resize(desc.shaderGroupNum * sizeof(IRShaderIdentifier));
-
-        for (uint32_t i = 0; i < desc.shaderGroupNum; i++) {
-            uint64_t shaderHandle = 0;
-            uint64_t intersectionHandle = 0;
-
-            for (uint32_t index : desc.shaderGroups[i].shaderIndices) {
-                if (!index)
-                    continue;
-
-                StageBits stage = shaderLibrary.shaders[index - 1].stage;
-                if (stage == StageBits::INTERSECTION_SHADER || stage == StageBits::ANY_HIT_SHADER)
-                    intersectionHandle = shaderLibrary.shaderNum + i + 1;
-                else
-                    shaderHandle = index;
-            }
-
-            IRShaderIdentifier identifier;
-
-            if (intersectionHandle)
-                IRShaderIdentifierInitWithCustomIntersection(&identifier, shaderHandle, intersectionHandle);
-            else
-                IRShaderIdentifierInit(&identifier, shaderHandle);
-
-            memcpy(m_ShaderGroupIdentifiers.data() + i * sizeof(identifier), &identifier, sizeof(identifier));
-        }
-    }
-
-    // Cleanup
-    MTL4::FunctionDescriptor* synthesizedFunctions[] = {dispatchFunction, triangleFunction, proceduralFunction};
-
-    for (MTL4::FunctionDescriptor* function : synthesizedFunctions) {
-        if (function)
-            function->release();
-    }
-
-    MTL::Library* synthesizedLibraries[] = {dispatchLibrary, triangleLibrary, proceduralLibrary};
-
-    for (MTL::Library* library : synthesizedLibraries) {
-        if (library)
-            library->release();
-    }
-
-    for (uint32_t i = 0; i < slotNum; i++) {
-        if (functions[i])
-            functions[i]->release();
-
-        if (libraries[i])
-            libraries[i]->release();
-    }
-
-    IRCompilerDestroy(compiler);
-    IRRayTracingPipelineConfigurationDestroy(configuration);
-
-    return result;
+bool PipelineMetal::IsGeometryEmulation() const {
+    return m_GeometryEmulation;
 }
 
+bool PipelineMetal::IsTessellationEmulation() const {
+    return m_TessellationEmulation;
+}
+
+IRRuntimePrimitiveType PipelineMetal::GetEmulationPrimitive() const {
+    return m_EmulationPrimitive;
+}
+
+const IRRuntimeGeometryPipelineConfig& PipelineMetal::GetGeometryConfig() const {
+    return m_GeometryConfig;
+}
+
+const IRRuntimeTessellationPipelineConfig& PipelineMetal::GetTessellationConfig() const {
+    return m_TessellationConfig;
+}
 #endif
 
 Result PipelineMetal::Create(const GraphicsPipelineDesc& desc) {
@@ -2156,68 +1255,90 @@ Result PipelineMetal::Create(const GraphicsPipelineDesc& desc) {
     return result;
 }
 
-DeviceMetal& PipelineMetal::GetDevice() const {
-    return m_Device;
+Result PipelineMetal::Create(const ComputePipelineDesc& desc) {
+    AutoreleasePoolMetal autoreleasePool; // "NS::Error" is autoreleased
+
+    m_Layout = (const PipelineLayoutMetal*)desc.pipelineLayout;
+
+    bool failOnCacheMiss = desc.flags & ComputePipelineBits::FAIL_ON_CACHE_MISS;
+
+    ShaderLoadDescMetal loadDesc = {};
+    loadDesc.cache = (PipelineCacheMetal*)desc.cache;
+    loadDesc.failOnCacheMiss = failOnCacheMiss;
+
+    MTL::Library* library = nullptr;
+    MTL4::FunctionDescriptor* function = nullptr;
+    Result result = LoadFunction(desc.shader, library, function, loadDesc);
+
+    if (result == Result::SUCCESS) {
+        if (!m_Converted)
+            m_ThreadGroup = GetNativeThreadGroupSize(desc.shader);
+
+        // Dispatches always use the pipeline threadgroup size
+        MTL4::ComputePipelineDescriptor* pipelineDesc = MTL4::ComputePipelineDescriptor::alloc()->init();
+        pipelineDesc->setComputeFunctionDescriptor(function);
+        pipelineDesc->setRequiredThreadsPerThreadgroup(m_ThreadGroup);
+
+        NS::Error* error = nullptr;
+        m_Compute = NewComputePipeline(m_Device, desc.cache, failOnCacheMiss, pipelineDesc, nullptr, &error);
+
+        if (!m_Compute) {
+            result = Result::FAILURE;
+
+            if (!failOnCacheMiss)
+                NRI_REPORT_ERROR(&m_Device, "Metal compute pipeline creation failed: %s", error ? error->localizedDescription()->utf8String() : "unknown error");
+        }
+
+        pipelineDesc->release();
+    }
+
+    if (function)
+        function->release();
+
+    if (library)
+        library->release();
+
+    return result;
 }
 
-MTL::RenderPipelineState* PipelineMetal::GetRenderPipeline() const {
-    return m_Render;
-}
+Result PipelineMetal::Create(const RayTracingPipelineDesc& desc) {
+    const ShaderLibraryDesc& shaderLibrary = *desc.shaderLibrary;
+    uint32_t dxilNum = 0;
 
-MTL::ComputePipelineState* PipelineMetal::GetComputePipeline() const {
-    return m_Compute;
-}
+    for (uint32_t i = 0; i < shaderLibrary.shaderNum; i++) {
+        if (IsDXIL(shaderLibrary.shaders[i]))
+            dxilNum++;
+        else if (IsMetalBundle(shaderLibrary.shaders[i])) {
+            NRI_REPORT_WARNING(&m_Device, "Ray tracing pipelines take DXIL or native metallib shaders, not pre-converted bundles");
 
-MTL::ResourceID PipelineMetal::GetVisibleFunctionTableResourceID() const {
-    return m_VisibleFunctionTable ? m_VisibleFunctionTable->gpuResourceID() : MTL::ResourceID{};
-}
+            return Result::UNSUPPORTED;
+        }
+    }
 
-MTL::ResourceID PipelineMetal::GetIntersectionFunctionTableResourceID() const {
-    return m_IntersectionFunctionTable ? m_IntersectionFunctionTable->gpuResourceID() : MTL::ResourceID{};
-}
+    if (dxilNum == 0)
+        return CreateNativeRayTracing(desc);
 
-Multiview PipelineMetal::GetMultiview() const {
-    return m_Multiview;
+    if (dxilNum != shaderLibrary.shaderNum) {
+        NRI_REPORT_WARNING(&m_Device, "Ray tracing pipelines can't mix DXIL and native shaders");
+
+        return Result::UNSUPPORTED;
+    }
+
+#if NRI_ENABLE_METAL_SHADER_CONVERTER
+    return CreateConvertedRayTracing(desc);
+#else
+    NRI_REPORT_WARNING(&m_Device, "DXIL ray tracing shaders require Metal Shader Converter ('NRI_ENABLE_METAL_SHADER_CONVERTER')");
+
+    return Result::UNSUPPORTED;
+#endif
 }
 
 uint32_t PipelineMetal::GetViewMask() const {
     return m_ViewMask;
 }
 
-MTL::DepthStencilState* PipelineMetal::GetDepthStencilState() const {
-    return m_DepthStencil;
-}
-
-MTL::PrimitiveType PipelineMetal::GetPrimitiveType() const {
-    return m_Primitive;
-}
-
-MTL::CullMode PipelineMetal::GetCullMode() const {
-    return m_Cull;
-}
-
-MTL::Winding PipelineMetal::GetWinding() const {
-    return m_Winding;
-}
-
-MTL::TriangleFillMode PipelineMetal::GetFillMode() const {
-    return m_Fill;
-}
-
-MTL::DepthClipMode PipelineMetal::GetDepthClipMode() const {
-    return m_DepthClip;
-}
-
-bool PipelineMetal::IsDepthBoundsEnabled() const {
-    return m_DepthBounds;
-}
-
-bool PipelineMetal::HasSampleLocations() const {
-    return m_SampleLocations;
-}
-
-const DepthBiasDesc& PipelineMetal::GetDepthBias() const {
-    return m_DepthBias;
+Multiview PipelineMetal::GetMultiview() const {
+    return m_Multiview;
 }
 
 MTL::Size PipelineMetal::GetThreadGroupSize() const {
@@ -2232,33 +1353,908 @@ MTL::Size PipelineMetal::GetTaskThreadGroupSize() const {
     return m_TaskGroup;
 }
 
-bool PipelineMetal::IsConverted() const {
-    return m_Converted;
+DeviceMetal& PipelineMetal::GetDevice() const {
+    return m_Device;
 }
 
-#if NRI_ENABLE_METAL_SHADER_CONVERTER
-bool PipelineMetal::IsGeometryEmulation() const {
-    return m_GeometryEmulation;
+MTL::Winding PipelineMetal::GetWinding() const {
+    return m_Winding;
 }
 
-bool PipelineMetal::IsTessellationEmulation() const {
-    return m_TessellationEmulation;
+MTL::CullMode PipelineMetal::GetCullMode() const {
+    return m_Cull;
 }
 
-const IRRuntimeGeometryPipelineConfig& PipelineMetal::GetGeometryConfig() const {
-    return m_GeometryConfig;
+MTL::ResourceID PipelineMetal::GetVisibleFunctionTableResourceID() const {
+    return m_VisibleFunctionTable ? m_VisibleFunctionTable->gpuResourceID() : MTL::ResourceID{};
 }
 
-const IRRuntimeTessellationPipelineConfig& PipelineMetal::GetTessellationConfig() const {
-    return m_TessellationConfig;
+MTL::ResourceID PipelineMetal::GetIntersectionFunctionTableResourceID() const {
+    return m_IntersectionFunctionTable ? m_IntersectionFunctionTable->gpuResourceID() : MTL::ResourceID{};
 }
 
-IRRuntimePrimitiveType PipelineMetal::GetEmulationPrimitive() const {
-    return m_EmulationPrimitive;
+MTL::PrimitiveType PipelineMetal::GetPrimitiveType() const {
+    return m_Primitive;
 }
-#endif
+
+MTL::DepthClipMode PipelineMetal::GetDepthClipMode() const {
+    return m_DepthClip;
+}
+
+const DepthBiasDesc& PipelineMetal::GetDepthBias() const {
+    return m_DepthBias;
+}
+
+MTL::TriangleFillMode PipelineMetal::GetFillMode() const {
+    return m_Fill;
+}
+
+MTL::DepthStencilState* PipelineMetal::GetDepthStencilState() const {
+    return m_DepthStencil;
+}
+
+MTL::RenderPipelineState* PipelineMetal::GetRenderPipeline() const {
+    return m_Render;
+}
+
+MTL::ComputePipelineState* PipelineMetal::GetComputePipeline() const {
+    return m_Compute;
+}
 
 NRI_INLINE void PipelineMetal::SetDebugName(const char* name) {
     // Pipeline state labels are immutable after creation
     MaybeUnused(name);
 }
+
+NRI_INLINE Result PipelineMetal::WriteShaderGroupIdentifiers(uint32_t baseShaderGroupIndex, uint32_t shaderGroupNum, uint32_t dstStride, void* dst) const {
+    const uint8_t* src = m_ShaderGroupIdentifiers.data() + baseShaderGroupIndex * sizeof(ShaderIdentifierMetal);
+    uint8_t* destination = (uint8_t*)dst;
+    for (uint32_t i = 0; i < shaderGroupNum; i++) {
+        memcpy(destination, src, sizeof(ShaderIdentifierMetal));
+        src += sizeof(ShaderIdentifierMetal);
+        destination += dstStride;
+    }
+
+    return Result::SUCCESS;
+}
+
+Result PipelineMetal::LoadFunction(const ShaderDesc& shader, MTL::Library*& library, MTL4::FunctionDescriptor*& function, const ShaderLoadDescMetal& load) {
+    const char* functionName = shader.entryPointName ? shader.entryPointName : "main";
+    const uint8_t* bytecode = (const uint8_t*)shader.bytecode;
+    size_t bytecodeSize = shader.size;
+    const uint8_t* container = nullptr;
+    Vector<uint8_t> storage(m_Device.GetStdAllocator()); // converted shader container, its size is known only after conversion
+
+#if NRI_ENABLE_METAL_SHADER_CONVERTER
+    if (IsDXIL(shader)) {
+        Result result = ConvertShader(shader, load, storage, container);
+        if (result != Result::SUCCESS)
+            return result;
+    }
+#else
+    if (IsDXIL(shader)) {
+        NRI_REPORT_ERROR(&m_Device, "DXIL requires Metal Shader Converter ('NRI_ENABLE_METAL_SHADER_CONVERTER'), pass a pre-converted shader instead");
+
+        return Result::UNSUPPORTED;
+    }
+#endif
+
+    if (IsMetalBundle(shader)) {
+        Result result = LoadMetalBundle(m_Device, *m_Layout, shader, load, storage);
+        if (result != Result::SUCCESS)
+            return result;
+
+        container = storage.data();
+    }
+
+    if (container) {
+        ConvertedShaderHeaderMetal header = {};
+        memcpy(&header, container, sizeof(header));
+
+        MTL::Size threadGroup = MTL::Size(header.threadGroupSize[0], header.threadGroupSize[1], header.threadGroupSize[2]);
+        if (header.stage == StageBits::COMPUTE_SHADER)
+            m_ThreadGroup = threadGroup;
+        else if (header.stage == StageBits::MESH_SHADER) {
+            m_MeshGroup = threadGroup;
+            m_MeshPayloadSize = std::max(m_MeshPayloadSize, header.payloadSize);
+        } else if (header.stage == StageBits::TASK_SHADER) {
+            m_TaskGroup = threadGroup;
+            m_MeshPayloadSize = std::max(m_MeshPayloadSize, header.payloadSize);
+        } else if (header.stage == StageBits::VERTEX_SHADER && load.vertexInput && load.vertexAttributeSlots)
+            MapConvertedVertexAttributes(*load.vertexInput, container, header, load.vertexAttributeSlots);
+
+        functionName = (const char*)container + header.functionNameOffset;
+        bytecode = container + header.metallibOffset;
+        bytecodeSize = header.metallibSize;
+        m_Converted = true;
+    }
+
+    // Pipelines are built by "MTL4Compiler", but metallibs are still loaded by the device ("MTL4LibraryDescriptor" compiles source only)
+    dispatch_data_t data = dispatch_data_create(bytecode, bytecodeSize, dispatch_get_global_queue(QOS_CLASS_DEFAULT, 0), DISPATCH_DATA_DESTRUCTOR_DEFAULT);
+    NS::Error* error = nullptr;
+    library = m_Device.GetNativeObject()->newLibrary(data, &error);
+    dispatch_release(data);
+
+    if (!library)
+        NRI_REPORT_ERROR(&m_Device, "Metal library creation failed: %s", error ? error->localizedDescription()->utf8String() : "unknown error");
+
+    // Native fragment shaders opt into the sample mask ABI by referencing "NriPipelineSampleMask" ("NRI.metal")
+    bool unsupportedSampleMask = false;
+
+    if (library) {
+        if (!container && shader.stage == StageBits::FRAGMENT_SHADER) {
+            MTL::Function* reflected = library->newFunction(NS::String::string(functionName, NS::UTF8StringEncoding));
+            if (reflected) {
+                constexpr NS::UInteger sampleMaskConstantIndex = 65535;
+
+                auto* constant = (MTL::FunctionConstant*)reflected->functionConstantsDictionary()->object(NS::String::string("NriPipelineSampleMask", NS::UTF8StringEncoding));
+                bool conforms = constant && constant->index() == sampleMaskConstantIndex && constant->type() == MTL::DataTypeUInt;
+                reflected->release();
+
+                if (conforms) {
+                    uint32_t nativeSampleMask = load.sampleMask == ALL ? UINT32_MAX : load.sampleMask;
+                    MTL::FunctionConstantValues* constants = MTL::FunctionConstantValues::alloc()->init();
+                    constants->setConstantValue(&nativeSampleMask, MTL::DataTypeUInt, sampleMaskConstantIndex);
+                    function = NewFunctionDescriptor(library, functionName, constants);
+                    constants->release();
+                } else if (load.sampleMask != ALL)
+                    unsupportedSampleMask = true;
+                else
+                    function = NewFunctionDescriptor(library, functionName);
+            } else
+                NRI_REPORT_ERROR(&m_Device, "Metal entry point '%s' was not found", functionName);
+        } else
+            function = NewFunctionDescriptor(library, functionName);
+    }
+
+    if (!library)
+        return Result::FAILURE;
+
+    if (unsupportedSampleMask) {
+        NRI_REPORT_WARNING(&m_Device, "'sampleMask' requires the native fragment shader to use the 'NriPipelineSampleMask' function constant");
+
+        return Result::UNSUPPORTED;
+    }
+
+    return function ? Result::SUCCESS : Result::FAILURE;
+}
+
+// The compute function is "nri_ray_dispatch" ("InternalMetal.metal"), the app's shaders are statically linked visible functions
+Result PipelineMetal::CreateNativeRayTracing(const RayTracingPipelineDesc& desc) {
+    const ShaderLibraryDesc& shaderLibrary = *desc.shaderLibrary;
+    bool hasCallable = false;
+    bool hasIntersection = false;
+
+    for (uint32_t i = 0; i < shaderLibrary.shaderNum; i++) {
+        StageBits stage = shaderLibrary.shaders[i].stage;
+
+        hasCallable |= stage == StageBits::CALLABLE_SHADER;
+        hasIntersection |= stage == StageBits::INTERSECTION_SHADER;
+    }
+
+    // Shader group identifiers: shader indices are 1-based, i.e. the visible function table slot
+    m_ShaderGroupIdentifiers.resize(desc.shaderGroupNum * sizeof(ShaderIdentifierMetal));
+
+    for (uint32_t i = 0; i < desc.shaderGroupNum; i++) {
+        ShaderIdentifierMetal identifier = {};
+
+        for (uint32_t index : desc.shaderGroups[i].shaderIndices) {
+            if (!index)
+                continue;
+
+            StageBits stage = shaderLibrary.shaders[index - 1].stage;
+            uint64_t& handle = stage == StageBits::INTERSECTION_SHADER ? identifier.intersectionShaderHandle
+                : stage == StageBits::ANY_HIT_SHADER                   ? identifier.anyHitShaderHandle
+                                                                       : identifier.shaderHandle;
+
+            handle = index;
+        }
+
+        memcpy(m_ShaderGroupIdentifiers.data() + i * sizeof(identifier), &identifier, sizeof(identifier));
+    }
+
+    AutoreleasePoolMetal autoreleasePool; // "NS::Error" is autoreleased
+
+    m_Layout = (const PipelineLayoutMetal*)desc.pipelineLayout;
+    m_Converted = false;
+    m_ThreadGroup = MTL::Size(RAY_DISPATCH_GROUP_SIZE, RAY_DISPATCH_GROUP_SIZE, 1);
+
+    uint32_t shaderNum = shaderLibrary.shaderNum;
+    Scratch<MTL::Library*> libraries = NRI_ALLOCATE_SCRATCH(m_Device, MTL::Library*, shaderNum);
+    Scratch<MTL4::FunctionDescriptor*> functions = NRI_ALLOCATE_SCRATCH(m_Device, MTL4::FunctionDescriptor*, shaderNum);
+    std::fill_n((MTL::Library**)libraries, shaderNum, nullptr);
+    std::fill_n((MTL4::FunctionDescriptor**)functions, shaderNum, nullptr);
+
+    Result result = Result::SUCCESS;
+
+    // Shaders
+    for (uint32_t i = 0; i < shaderNum && result == Result::SUCCESS; i++) {
+        const ShaderDesc& shader = shaderLibrary.shaders[i];
+        const char* entry = shader.entryPointName ? shader.entryPointName : "main";
+        dispatch_data_t data = dispatch_data_create(shader.bytecode, (size_t)shader.size, dispatch_get_global_queue(QOS_CLASS_DEFAULT, 0), DISPATCH_DATA_DESTRUCTOR_DEFAULT);
+        NS::Error* error = nullptr;
+        libraries[i] = m_Device.GetNativeObject()->newLibrary(data, &error);
+        dispatch_release(data);
+
+        if (!libraries[i]) {
+            NRI_REPORT_ERROR(&m_Device, "Metal library creation failed for '%s': %s", entry, error ? error->localizedDescription()->utf8String() : "unknown error");
+            result = Result::FAILURE;
+            break;
+        }
+
+        MTL::Function* reflected = libraries[i]->newFunction(NS::String::string(entry, NS::UTF8StringEncoding));
+        bool isVisible = reflected && reflected->functionType() == MTL::FunctionTypeVisible;
+
+        if (reflected)
+            reflected->release();
+
+        if (!isVisible) {
+            NRI_REPORT_ERROR(&m_Device, "Native ray tracing entry point '%s' was not found or is not a '[[visible]]' function", entry);
+            result = Result::FAILURE;
+            break;
+        }
+
+        char visibleName[32];
+        GetVisibleFunctionName(i, visibleName);
+        functions[i] = NewFunctionDescriptor(libraries[i], entry, nullptr, visibleName);
+    }
+
+    // Pipeline
+    MTL4::FunctionDescriptor* dispatchFunction = result == Result::SUCCESS ? m_Device.GetInternalShaders().NewRayDispatchFunction() : nullptr;
+
+    if (result == Result::SUCCESS) {
+        MTL4::StaticLinkingDescriptor* linking = MTL4::StaticLinkingDescriptor::alloc()->init();
+        linking->setFunctionDescriptors(NS::Array::array((const NS::Object* const*)(MTL4::FunctionDescriptor**)functions, shaderNum));
+
+        MTL4::ComputePipelineDescriptor* pipelineDesc = MTL4::ComputePipelineDescriptor::alloc()->init();
+        pipelineDesc->setComputeFunctionDescriptor(dispatchFunction);
+        pipelineDesc->setStaticLinkingDescriptor(linking);
+
+        // Call depth: ray generation, then per recursion level a closest-hit or miss shader, or an intersection shader and the any-hit shader
+        // it calls ("NriReportHit"), plus one. Callable shaders get 2 more levels
+        uint32_t recursionDepth = std::max(desc.recursionMaxDepth, 1u);
+        uint32_t callStackDepth = 2 + recursionDepth + (hasIntersection ? 1 : 0) + (hasCallable ? 2 : 0);
+        MTL4::PipelineStageDynamicLinkingDescriptor* dynamicLinking = MTL4::PipelineStageDynamicLinkingDescriptor::alloc()->init();
+        dynamicLinking->setMaxCallStackDepth(callStackDepth);
+
+        bool failOnCacheMiss = desc.flags & RayTracingPipelineBits::FAIL_ON_CACHE_MISS;
+        NS::Error* error = nullptr;
+        m_Compute = NewComputePipeline(m_Device, desc.cache, failOnCacheMiss, pipelineDesc, dynamicLinking, &error);
+
+        if (!m_Compute) {
+            result = Result::FAILURE;
+
+            if (!failOnCacheMiss)
+                NRI_REPORT_ERROR(&m_Device, "Metal native ray-tracing pipeline creation failed: %s", error ? error->localizedDescription()->utf8String() : "unknown error");
+        }
+
+        dynamicLinking->release();
+        pipelineDesc->release();
+        linking->release();
+    }
+
+    // Visible function table
+    if (result == Result::SUCCESS) {
+        MTL::VisibleFunctionTableDescriptor* tableDesc = MTL::VisibleFunctionTableDescriptor::alloc()->init();
+        tableDesc->setFunctionCount(shaderNum + 1);
+        m_VisibleFunctionTable = m_Compute->newVisibleFunctionTable(tableDesc);
+        tableDesc->release();
+
+        if (m_VisibleFunctionTable) {
+            m_Device.AddResidency(m_VisibleFunctionTable); // released in the destructor
+
+            for (uint32_t i = 0; i < shaderNum; i++) {
+                char name[32];
+                GetVisibleFunctionName(i, name);
+
+                m_VisibleFunctionTable->setFunction(m_Compute->functionHandle(NS::String::string(name, NS::UTF8StringEncoding)), i + 1);
+            }
+        } else
+            result = Result::OUT_OF_MEMORY;
+    }
+
+    // Cleanup
+    if (dispatchFunction)
+        dispatchFunction->release();
+
+    for (uint32_t i = 0; i < shaderNum; i++) {
+        if (functions[i])
+            functions[i]->release();
+
+        if (libraries[i])
+            libraries[i]->release();
+    }
+
+    return result;
+}
+
+#if NRI_ENABLE_METAL_SHADER_CONVERTER
+Result PipelineMetal::ConvertShader(const ShaderDesc& shader, const ShaderLoadDescMetal& load, Vector<uint8_t>& storage, const uint8_t*& container) {
+    IRShaderStage stage = GetIRShaderStage(shader.stage);
+
+    if (stage == IRShaderStageInvalid)
+        return Result::UNSUPPORTED;
+
+    MTL::Device& device = *m_Device.GetNativeObject();
+    const char* entryPoint = shader.entryPointName ? shader.entryPointName : "main";
+
+    ConvertedShaderHeaderMetal header = {};
+    header.version = CONVERTED_SHADER_VERSION;
+    header.rootSignatureHash = m_Layout->GetRootSignatureHash();
+    header.stage = shader.stage;
+    header.flags = (GetIRCompatibilityFlags(device) & IRCompatibilityFlagSamplerLODBias) ? CONVERTED_SHADER_SAMPLER_LOD_BIAS : 0;
+    header.gpuFamily = GetIRGPUFamily(device);
+    header.inputTopology = IRInputTopologyUndefined;
+    header.sampleMask = UINT32_MAX;
+    header.threadGroupSize[0] = 1;
+    header.threadGroupSize[1] = 1;
+    header.threadGroupSize[2] = 1;
+
+    // Stage-irrelevant settings stay default, so shared shaders are converted (and cached) once
+    if (stage == IRShaderStageVertex && load.topology != Topology::MAX_NUM)
+        header.inputTopology = g_InputTopologies[(uint32_t)load.topology];
+
+    if (stage == IRShaderStageFragment) {
+        if (load.sampleMask != ALL)
+            header.sampleMask = load.sampleMask;
+
+        if (load.dualSourceBlending)
+            header.flags |= CONVERTED_SHADER_DUAL_SOURCE_BLENDING;
+    }
+
+    // Emulation stages depend on other stages and the vertex input layout, thus they are not cached
+    PipelineCacheMetal* cache = load.emulation ? nullptr : load.cache;
+    uint64_t key = 0;
+
+    if (cache) {
+        // Everything affecting the output
+        uint32_t settings[] = {header.version, (uint32_t)header.stage, (uint32_t)header.flags, header.gpuFamily, header.inputTopology, header.sampleMask, FRAMEBUFFER_FETCH_SPACE, (uint32_t)CONVERTER_OPERATING_SYSTEM};
+        key = Fnv1a64(GetConverterHash(m_Device), settings, sizeof(settings));
+        key = Fnv1a64(key, &header.rootSignatureHash, sizeof(header.rootSignatureHash));
+        key = Fnv1a64(key, CONVERTER_DEPLOYMENT_TARGET, strlen(CONVERTER_DEPLOYMENT_TARGET) + 1);
+        key = Fnv1a64(key, entryPoint, strlen(entryPoint) + 1);
+        key = Fnv1a64(key, shader.bytecode, shader.size);
+
+        // Entries are structurally valid (see "PipelineCacheMetal::Create"), a mismatch is a key collision
+        size_t size = 0;
+        if (cache->FindConvertedShader(key, container, size)) {
+            ConvertedShaderHeaderMetal cached = {};
+            memcpy(&cached, container, sizeof(cached));
+
+            if (cached.stage == header.stage && cached.rootSignatureHash == header.rootSignatureHash && !strcmp((const char*)container + cached.entryPointOffset, entryPoint))
+                return Result::SUCCESS;
+
+            container = nullptr;
+        }
+
+        if (load.failOnCacheMiss)
+            return Result::FAILURE;
+    }
+
+    IRCompiler* compiler = CreateIRCompiler(device, *m_Layout);
+    IRCompilerSetFramebufferFetchResourceSpace(compiler, FRAMEBUFFER_FETCH_SPACE);
+    IRCompilerEnableGeometryAndTessellationEmulation(compiler, load.emulation);
+    IRCompilerSetSampleMask(compiler, header.sampleMask);
+
+    // Required for point rendering
+    if (header.inputTopology != IRInputTopologyUndefined)
+        IRCompilerSetInputTopology(compiler, (IRInputTopology)header.inputTopology);
+
+    if (header.flags & CONVERTED_SHADER_DUAL_SOURCE_BLENDING)
+        IRCompilerSetDualSourceBlendingConfiguration(compiler, IRDualSourceBlendingConfigurationForceEnabled);
+
+    if (load.stageInLibrary)
+        IRCompilerSetStageInGenerationMode(compiler, IRStageInCodeGenerationModeUseSeparateStageInFunction);
+
+    IRObject* input = IRObjectCreateFromDXIL((const uint8_t*)shader.bytecode, shader.size, IRBytecodeOwnershipNone);
+    IRError* error = nullptr;
+    IRObject* output = IRCompilerAllocCompileAndLink(compiler, entryPoint, input, &error);
+    IRObjectDestroy(input);
+
+    if (!output) {
+        NRI_REPORT_ERROR(&m_Device, "DXIL conversion failed for '%s' (converter error %u)", entryPoint, error ? IRErrorGetCode(error) : 0);
+
+        if (error)
+            IRErrorDestroy(error);
+
+        IRCompilerDestroy(compiler);
+
+        return Result::FAILURE;
+    }
+
+    if (error)
+        IRErrorDestroy(error);
+
+    IRMetalLibBinary* binary = IRMetalLibBinaryCreate();
+    IRShaderReflection* reflection = IRShaderReflectionCreate();
+    IRVersionedVSInfo vertexInfo = {};
+    bool hasVertexInfo = false;
+    const char* functionName = nullptr;
+    Result result = Result::SUCCESS;
+
+    if (!IRObjectGetMetalLibBinary(output, stage, binary))
+        result = Result::FAILURE;
+    else if (IRObjectGetReflection(output, stage, reflection)) {
+        functionName = IRShaderReflectionGetEntryPointFunctionName(reflection);
+
+        if (stage == IRShaderStageCompute) {
+            IRVersionedCSInfo info = {};
+            if (IRShaderReflectionCopyComputeInfo(reflection, IRReflectionVersion_1_0, &info)) {
+                memcpy(header.threadGroupSize, info.info_1_0.tg_size, sizeof(header.threadGroupSize));
+                IRShaderReflectionReleaseComputeInfo(&info);
+            }
+        } else if (stage == IRShaderStageMesh) {
+            IRVersionedMSInfo info = {};
+            if (IRShaderReflectionCopyMeshInfo(reflection, IRReflectionVersion_1_0, &info)) {
+                memcpy(header.threadGroupSize, info.info_1_0.num_threads, sizeof(header.threadGroupSize));
+                header.payloadSize = info.info_1_0.max_payload_size_in_bytes;
+                IRShaderReflectionReleaseMeshInfo(&info);
+            }
+        } else if (stage == IRShaderStageAmplification) {
+            IRVersionedASInfo info = {};
+            if (IRShaderReflectionCopyAmplificationInfo(reflection, IRReflectionVersion_1_0, &info)) {
+                memcpy(header.threadGroupSize, info.info_1_0.num_threads, sizeof(header.threadGroupSize));
+                header.payloadSize = info.info_1_0.max_payload_size_in_bytes;
+                IRShaderReflectionReleaseAmplificationInfo(&info);
+            }
+        } else if (stage == IRShaderStageVertex) {
+            hasVertexInfo = IRShaderReflectionCopyVertexInfo(reflection, IRReflectionVersion_1_0, &vertexInfo);
+
+            if (hasVertexInfo) {
+                m_GeometryConfig.gsVertexSizeInBytes = vertexInfo.info_1_0.vertex_output_size_in_bytes;
+                m_TessellationConfig.vsOutputSizeInBytes = vertexInfo.info_1_0.vertex_output_size_in_bytes;
+            }
+        } else if (stage == IRShaderStageGeometry) {
+            IRVersionedGSInfo info = {};
+            if (IRShaderReflectionCopyGeometryInfo(reflection, IRReflectionVersion_1_0, &info)) {
+                m_GeometryConfig.gsMaxInputPrimitivesPerMeshThreadgroup = info.info_1_0.max_input_primitives_per_mesh_threadgroup;
+                m_TessellationConfig.gsMaxInputPrimitivesPerMeshThreadgroup = info.info_1_0.max_input_primitives_per_mesh_threadgroup;
+                m_TessellationConfig.gsInstanceCount = info.info_1_0.instance_count;
+                m_MeshPayloadSize = info.info_1_0.max_payload_size_in_bytes;
+                IRShaderReflectionReleaseGeometryInfo(&info);
+            }
+        } else if (stage == IRShaderStageHull) {
+            IRVersionedHSInfo info = {};
+            if (IRShaderReflectionCopyHullInfo(reflection, IRReflectionVersion_1_0, &info)) {
+                m_TessellationConfig.outputPrimitiveType = (IRRuntimeTessellatorOutputPrimitive)info.info_1_0.tessellator_output_primitive;
+                m_TessellationConfig.hsMaxPatchesPerObjectThreadgroup = info.info_1_0.max_patches_per_object_threadgroup;
+                m_TessellationConfig.hsInputControlPointCount = info.info_1_0.input_control_point_count;
+                m_TessellationConfig.hsMaxObjectThreadsPerThreadgroup = info.info_1_0.max_object_threads_per_patch;
+                m_TessellationConfig.hsMaxTessellationFactor = info.info_1_0.max_tessellation_factor;
+                IRShaderReflectionReleaseHullInfo(&info);
+            }
+        } else if (stage == IRShaderStageDomain) {
+            IRVersionedDSInfo info = {};
+            if (IRShaderReflectionCopyDomainInfo(reflection, IRReflectionVersion_1_0, &info)) {
+                if (!m_GeometryEmulation)
+                    m_TessellationConfig.gsMaxInputPrimitivesPerMeshThreadgroup = info.info_1_0.max_input_prims_per_mesh_threadgroup;
+
+                IRShaderReflectionReleaseDomainInfo(&info);
+            }
+        }
+    }
+
+    if (result == Result::SUCCESS && load.stageInLibrary) {
+        IRVersionedInputLayoutDescriptor layout = {};
+        layout.version = IRInputLayoutDescriptorVersion_1;
+        layout.desc_1_0.numElements = load.vertexInput ? load.vertexInput->attributeNum : 0;
+
+        for (uint32_t i = 0; i < layout.desc_1_0.numElements; i++) {
+            const VertexAttributeDesc& attribute = load.vertexInput->attributes[i];
+            const VertexStreamDesc& stream = load.vertexInput->streams[attribute.streamIndex];
+            bool perInstance = stream.stepRate == VertexStreamStepRate::PER_INSTANCE;
+
+            layout.desc_1_0.semanticNames[i] = attribute.d3d.semanticName;
+            uint32_t instanceStepRate = stream.instanceStepRate ? stream.instanceStepRate : 1;
+            layout.desc_1_0.inputElementDescs[i] = {attribute.d3d.semanticIndex, GetIRVertexFormat(attribute.format), stream.bindingSlot, attribute.offset, perInstance ? instanceStepRate : 0u, perInstance ? IRInputClassificationPerInstanceData : IRInputClassificationPerVertexData};
+        }
+
+        IRMetalLibBinary* stageIn = IRMetalLibBinaryCreate();
+
+        if (IRMetalLibSynthesizeStageInFunction(compiler, reflection, &layout, stageIn)) {
+            NS::Error* stageInError = nullptr;
+            *load.stageInLibrary = device.newLibrary(IRMetalLibGetBytecodeData(stageIn), &stageInError);
+
+            if (!*load.stageInLibrary) {
+                NRI_REPORT_ERROR(&m_Device, "Metal stage-in library creation failed: %s", stageInError ? stageInError->localizedDescription()->utf8String() : "unknown error");
+                result = Result::FAILURE;
+            }
+        } else
+            result = Result::FAILURE;
+
+        IRMetalLibBinaryDestroy(stageIn);
+    }
+
+    // Converted vertex shaders have at most "CONVERTED_VERTEX_ATTRIBUTE_NUM" inputs
+    uint32_t vertexInputNum = hasVertexInfo ? (uint32_t)vertexInfo.info_1_0.num_vertex_inputs : 0;
+
+    if (result == Result::SUCCESS && vertexInputNum > CONVERTED_VERTEX_ATTRIBUTE_NUM) {
+        NRI_REPORT_WARNING(&m_Device, "Converted vertex shaders support up to %u vertex inputs", CONVERTED_VERTEX_ATTRIBUTE_NUM);
+        result = Result::UNSUPPORTED;
+    }
+
+    // Container
+    if (result == Result::SUCCESS) {
+        std::array<ConvertedVertexInputDescMetal, CONVERTED_VERTEX_ATTRIBUTE_NUM> vertexInputs = {};
+
+        for (uint32_t i = 0; i < vertexInputNum; i++) {
+            const IRVertexInputInfo_1_0& source = vertexInfo.info_1_0.vertex_inputs[i];
+            const char* name = source.name ? source.name : "";
+
+            vertexInputs[i] = {name, strlen(name), source.attributeIndex};
+        }
+
+        const char* name = functionName ? functionName : entryPoint;
+        uint8_t* metallib = WriteConvertedShader(storage, header, entryPoint, name, strlen(name), vertexInputs.data(), vertexInputNum, IRMetalLibGetBytecodeSize(binary));
+        IRMetalLibGetBytecode(binary, metallib);
+
+        if (cache)
+            cache->AddConvertedShader(key, storage.data(), storage.size());
+
+        container = storage.data();
+    }
+
+    if (hasVertexInfo)
+        IRShaderReflectionReleaseVertexInfo(&vertexInfo);
+
+    IRShaderReflectionDestroy(reflection);
+    IRMetalLibBinaryDestroy(binary);
+    IRObjectDestroy(output);
+    IRCompilerDestroy(compiler);
+
+    return result;
+}
+
+Result PipelineMetal::CreateConvertedRayTracing(const RayTracingPipelineDesc& desc) {
+    const ShaderLibraryDesc& shaderLibrary = *desc.shaderLibrary;
+
+    AutoreleasePoolMetal autoreleasePool; // "NS::Error" is autoreleased
+
+    m_Layout = (const PipelineLayoutMetal*)desc.pipelineLayout;
+    m_Converted = true;
+
+    uint32_t slotNum = shaderLibrary.shaderNum + desc.shaderGroupNum;
+    Scratch<MTL::Library*> libraries = NRI_ALLOCATE_SCRATCH(m_Device, MTL::Library*, slotNum);
+    Scratch<MTL4::FunctionDescriptor*> functions = NRI_ALLOCATE_SCRATCH(m_Device, MTL4::FunctionDescriptor*, slotNum);
+    std::fill_n((MTL::Library**)libraries, slotNum, nullptr);
+    std::fill_n((MTL4::FunctionDescriptor**)functions, slotNum, nullptr);
+
+    IRRayTracingPipelineConfiguration* configuration = IRRayTracingPipelineConfigurationCreate();
+    IRRayTracingPipelineConfigurationSetMaxAttributeSizeInBytes(configuration, desc.rayHitAttributeMaxSize);
+    IRRayTracingPipelineConfigurationSetMaxRecursiveDepth(configuration, (int)desc.recursionMaxDepth);
+    IRRayTracingPipelineConfigurationSetRayGenerationCompilationMode(configuration, IRRayGenerationCompilationVisibleFunction);
+    IRRayTracingPipelineConfigurationSetIntersectionFunctionCompilationMode(configuration, IRIntersectionFunctionCompilationVisibleFunction);
+
+    IRRaytracingPipelineFlags flags = IRRaytracingPipelineFlagNone;
+
+    if (desc.flags & RayTracingPipelineBits::SKIP_TRIANGLES)
+        flags = (IRRaytracingPipelineFlags)(flags | IRRaytracingPipelineFlagSkipTriangles);
+
+    if (desc.flags & RayTracingPipelineBits::SKIP_AABBS)
+        flags = (IRRaytracingPipelineFlags)(flags | IRRaytracingPipelineFlagSkipProceduralPrimitives);
+    IRRayTracingPipelineConfigurationSetPipelineFlags(configuration, flags);
+
+    IRCompiler* compiler = CreateIRCompiler(*m_Device.GetNativeObject(), *m_Layout);
+    IRCompilerSetRayTracingPipelineConfiguration(compiler, configuration);
+
+    auto reportConversionError = [&](const char* name, IRError* error) {
+        m_Device.ReportMessage(Message::ERROR, Result::FAILURE, __FILE__, __LINE__, "DXIL ray-tracing conversion failed for '%s' (converter error %u)", name, error ? IRErrorGetCode(error) : 0);
+    };
+
+    // A missing function is reported by pipeline creation
+    auto loadBinary = [&](IRMetalLibBinary* binary, const char* name, MTL::Library*& library, MTL4::FunctionDescriptor*& function, const char* specializedName = nullptr) {
+        NS::Error* error = nullptr;
+        library = m_Device.GetNativeObject()->newLibrary(IRMetalLibGetBytecodeData(binary), &error);
+
+        if (!library) {
+            m_Device.ReportMessage(Message::ERROR, Result::FAILURE, __FILE__, __LINE__, "Metal library creation failed for '%s': %s", name, error ? error->localizedDescription()->utf8String() : "unknown error");
+
+            return false;
+        }
+
+        function = NewFunctionDescriptor(library, name, nullptr, specializedName);
+
+        return true;
+    };
+
+    // Compiles "output" to a Metal function, using the reflected entry point name
+    auto loadOutput = [&](IRObject* output, IRShaderStage stage, const char* entry, size_t slot) {
+        IRMetalLibBinary* binary = IRMetalLibBinaryCreate();
+        IRShaderReflection* reflection = IRShaderReflectionCreate();
+        const char* name = entry;
+
+        if (IRObjectGetReflection(output, stage, reflection)) {
+            const char* reflectedName = IRShaderReflectionGetEntryPointFunctionName(reflection);
+            if (reflectedName)
+                name = reflectedName;
+        }
+
+        char visibleName[32];
+        GetVisibleFunctionName(slot, visibleName);
+
+        bool isLoaded = IRObjectGetMetalLibBinary(output, stage, binary) && loadBinary(binary, name, libraries[slot], functions[slot], visibleName);
+
+        IRShaderReflectionDestroy(reflection);
+        IRMetalLibBinaryDestroy(binary);
+
+        return isLoaded;
+    };
+
+    Result result = Result::SUCCESS;
+
+    // Ray generation, miss, closest-hit and callable shaders
+    for (uint32_t i = 0; i < shaderLibrary.shaderNum && result == Result::SUCCESS; i++) {
+        const ShaderDesc& shader = shaderLibrary.shaders[i];
+
+        // Intersection and any-hit shaders are combined per hit group below
+        if (shader.stage == StageBits::INTERSECTION_SHADER || shader.stage == StageBits::ANY_HIT_SHADER)
+            continue;
+
+        // Closest-hit shaders of procedural hit groups read user-defined attributes, the converter needs the hit group type
+        if (shader.stage == StageBits::CLOSEST_HIT_SHADER) {
+            bool isProcedural = false;
+
+            for (uint32_t j = 0; j < desc.shaderGroupNum; j++) {
+                const uint32_t* indices = desc.shaderGroups[j].shaderIndices;
+                bool hasShader = false;
+                bool hasIntersection = false;
+
+                for (uint32_t k = 0; k < 3; k++) {
+                    hasShader |= indices[k] == i + 1;
+                    hasIntersection |= indices[k] && shaderLibrary.shaders[indices[k] - 1].stage == StageBits::INTERSECTION_SHADER;
+                }
+
+                isProcedural |= hasShader && hasIntersection;
+            }
+
+            IRCompilerSetHitgroupType(compiler, isProcedural ? IRHitGroupTypeProceduralPrimitive : IRHitGroupTypeTriangles);
+        }
+
+        const char* entry = shader.entryPointName ? shader.entryPointName : "main";
+        IRObject* input = IRObjectCreateFromDXIL((const uint8_t*)shader.bytecode, shader.size, IRBytecodeOwnershipNone);
+        IRError* error = nullptr;
+        IRObject* output = IRCompilerAllocCompileAndLink(compiler, entry, input, &error);
+
+        if (!output) {
+            reportConversionError(entry, error);
+            result = Result::FAILURE;
+        } else if (!loadOutput(output, GetIRShaderStage(shader.stage), entry, i))
+            result = Result::FAILURE;
+
+        if (error)
+            IRErrorDestroy(error);
+
+        if (output)
+            IRObjectDestroy(output);
+        IRObjectDestroy(input);
+    }
+
+    // Hit groups with intersection and / or any-hit shaders
+    for (uint32_t i = 0; i < desc.shaderGroupNum && result == Result::SUCCESS; i++) {
+        const ShaderDesc* intersection = nullptr;
+        const ShaderDesc* anyHit = nullptr;
+
+        for (uint32_t index : desc.shaderGroups[i].shaderIndices) {
+            if (!index)
+                continue;
+
+            const ShaderDesc& shader = shaderLibrary.shaders[index - 1];
+            if (shader.stage == StageBits::INTERSECTION_SHADER)
+                intersection = &shader;
+            else if (shader.stage == StageBits::ANY_HIT_SHADER)
+                anyHit = &shader;
+        }
+
+        if (!intersection && !anyHit)
+            continue;
+
+        const char* intersectionEntry = intersection ? (intersection->entryPointName ? intersection->entryPointName : "main") : nullptr;
+        const char* anyHitEntry = anyHit ? (anyHit->entryPointName ? anyHit->entryPointName : "main") : nullptr;
+        IRObject* intersectionIR = intersection ? IRObjectCreateFromDXIL((const uint8_t*)intersection->bytecode, intersection->size, IRBytecodeOwnershipNone) : nullptr;
+        IRObject* anyHitIR = anyHit ? IRObjectCreateFromDXIL((const uint8_t*)anyHit->bytecode, anyHit->size, IRBytecodeOwnershipNone) : nullptr;
+
+        IRCompilerSetHitgroupType(compiler, intersection ? IRHitGroupTypeProceduralPrimitive : IRHitGroupTypeTriangles);
+
+        // Any-hit shaders of triangle hit groups are compiled alone ("combining" without an intersection shader fails with "IRErrorCodeInvalidRaytracingAttribute")
+        IRError* error = nullptr;
+        IRObject* output = intersection ? IRCompilerAllocCombineCompileAndLink(compiler, intersectionEntry, intersectionIR, anyHitEntry, anyHitIR, &error)
+                                        : IRCompilerAllocCompileAndLink(compiler, anyHitEntry, anyHitIR, &error);
+
+        uint32_t slot = shaderLibrary.shaderNum + i;
+        const char* entry = intersection ? intersectionEntry : anyHitEntry;
+        if (!output) {
+            reportConversionError(entry, error);
+            result = Result::FAILURE;
+        } else if (!loadOutput(output, intersection ? IRShaderStageIntersection : IRShaderStageAnyHit, entry, slot))
+            result = Result::FAILURE;
+
+        if (error)
+            IRErrorDestroy(error);
+
+        if (output)
+            IRObjectDestroy(output);
+
+        if (intersectionIR)
+            IRObjectDestroy(intersectionIR);
+
+        if (anyHitIR)
+            IRObjectDestroy(anyHitIR);
+    }
+
+    // Synthesized ray dispatch kernel and indirect intersection functions
+    MTL::Library* dispatchLibrary = nullptr;
+    MTL4::FunctionDescriptor* dispatchFunction = nullptr;
+
+    if (result == Result::SUCCESS) {
+        IRMetalLibBinary* binary = IRMetalLibBinaryCreate();
+
+        if (!IRMetalLibSynthesizeIndirectRayDispatchFunction(compiler, binary) || !loadBinary(binary, kIRRayDispatchIndirectionKernelName, dispatchLibrary, dispatchFunction))
+            result = Result::FAILURE;
+        IRMetalLibBinaryDestroy(binary);
+    }
+
+    auto synthesizeIntersection = [&](bool isProcedural, MTL::Library*& library, MTL4::FunctionDescriptor*& function) {
+        IRCompilerSetHitgroupType(compiler, isProcedural ? IRHitGroupTypeProceduralPrimitive : IRHitGroupTypeTriangles);
+
+        IRMetalLibBinary* binary = IRMetalLibBinaryCreate();
+        const char* name = isProcedural ? kIRIndirectProceduralIntersectionFunctionName : kIRIndirectTriangleIntersectionFunctionName;
+        bool isLoaded = IRMetalLibSynthesizeIndirectIntersectionFunction(compiler, binary) && loadBinary(binary, name, library, function);
+        IRMetalLibBinaryDestroy(binary);
+
+        return isLoaded;
+    };
+
+    MTL::Library* triangleLibrary = nullptr;
+    MTL4::FunctionDescriptor* triangleFunction = nullptr;
+
+    if (result == Result::SUCCESS && !(desc.flags & RayTracingPipelineBits::SKIP_TRIANGLES) && !synthesizeIntersection(false, triangleLibrary, triangleFunction))
+        result = Result::FAILURE;
+
+    MTL::Library* proceduralLibrary = nullptr;
+    MTL4::FunctionDescriptor* proceduralFunction = nullptr;
+
+    if (result == Result::SUCCESS && !(desc.flags & RayTracingPipelineBits::SKIP_AABBS) && !synthesizeIntersection(true, proceduralLibrary, proceduralFunction))
+        result = Result::FAILURE;
+
+    // Pipeline
+    if (result == Result::SUCCESS) {
+        Scratch<MTL4::FunctionDescriptor*> linkedFunctions = NRI_ALLOCATE_SCRATCH(m_Device, MTL4::FunctionDescriptor*, slotNum + 2);
+        uint32_t linkedFunctionNum = 0;
+
+        for (uint32_t i = 0; i < slotNum; i++) {
+            if (functions[i])
+                linkedFunctions[linkedFunctionNum++] = functions[i];
+        }
+
+        if (triangleFunction)
+            linkedFunctions[linkedFunctionNum++] = triangleFunction;
+
+        if (proceduralFunction)
+            linkedFunctions[linkedFunctionNum++] = proceduralFunction;
+
+        MTL4::StaticLinkingDescriptor* linking = MTL4::StaticLinkingDescriptor::alloc()->init();
+        linking->setFunctionDescriptors(NS::Array::array((const NS::Object* const*)(MTL4::FunctionDescriptor**)linkedFunctions, linkedFunctionNum));
+
+        MTL4::ComputePipelineDescriptor* pipelineDesc = MTL4::ComputePipelineDescriptor::alloc()->init();
+        pipelineDesc->setComputeFunctionDescriptor(dispatchFunction);
+        pipelineDesc->setStaticLinkingDescriptor(linking);
+
+        // Call depth: "RaygenIndirection", recursion levels, intersection / any-hit and callable shaders
+        MTL4::PipelineStageDynamicLinkingDescriptor* dynamicLinking = MTL4::PipelineStageDynamicLinkingDescriptor::alloc()->init();
+        dynamicLinking->setMaxCallStackDepth(desc.recursionMaxDepth + 3);
+
+        bool failOnCacheMiss = desc.flags & RayTracingPipelineBits::FAIL_ON_CACHE_MISS;
+        NS::Error* error = nullptr;
+        m_Compute = NewComputePipeline(m_Device, desc.cache, failOnCacheMiss, pipelineDesc, dynamicLinking, &error);
+
+        if (!m_Compute) {
+            result = Result::FAILURE;
+
+            if (!failOnCacheMiss)
+                NRI_REPORT_ERROR(&m_Device, "Metal ray-tracing pipeline creation failed: %s", error ? error->localizedDescription()->utf8String() : "unknown error");
+        }
+
+        dynamicLinking->release();
+        pipelineDesc->release();
+        linking->release();
+    }
+
+    // Function tables
+    if (result == Result::SUCCESS) {
+        MTL::VisibleFunctionTableDescriptor* tableDesc = MTL::VisibleFunctionTableDescriptor::alloc()->init();
+        tableDesc->setFunctionCount(slotNum + 1);
+        m_VisibleFunctionTable = m_Compute->newVisibleFunctionTable(tableDesc);
+        tableDesc->release();
+
+        MTL::IntersectionFunctionTableDescriptor* intersectionDesc = MTL::IntersectionFunctionTableDescriptor::alloc()->init();
+        intersectionDesc->setFunctionCount(2); // matches "intersectionFunctionTableOffset" in "AccelerationStructureMetal"
+        m_IntersectionFunctionTable = m_Compute->newIntersectionFunctionTable(intersectionDesc);
+        intersectionDesc->release();
+
+        // Residency is released in the destructor
+        if (m_VisibleFunctionTable)
+            m_Device.AddResidency(m_VisibleFunctionTable);
+
+        if (m_IntersectionFunctionTable)
+            m_Device.AddResidency(m_IntersectionFunctionTable);
+
+        if (m_VisibleFunctionTable && m_IntersectionFunctionTable) {
+            for (uint32_t i = 0; i < slotNum; i++) {
+                if (functions[i]) {
+                    char name[32];
+                    GetVisibleFunctionName(i, name);
+
+                    m_VisibleFunctionTable->setFunction(m_Compute->functionHandle(NS::String::string(name, NS::UTF8StringEncoding)), i + 1);
+                }
+            }
+
+            if (triangleFunction)
+                m_IntersectionFunctionTable->setFunction(m_Compute->functionHandle(NS::String::string(kIRIndirectTriangleIntersectionFunctionName, NS::UTF8StringEncoding)), 0);
+
+            if (proceduralFunction)
+                m_IntersectionFunctionTable->setFunction(m_Compute->functionHandle(NS::String::string(kIRIndirectProceduralIntersectionFunctionName, NS::UTF8StringEncoding)), 1);
+
+            m_IntersectionFunctionTable->setVisibleFunctionTable(m_VisibleFunctionTable, 0);
+        } else
+            result = Result::OUT_OF_MEMORY;
+    }
+
+    // Shader group identifiers
+    if (result == Result::SUCCESS) {
+        m_ShaderGroupIdentifiers.resize(desc.shaderGroupNum * sizeof(IRShaderIdentifier));
+
+        for (uint32_t i = 0; i < desc.shaderGroupNum; i++) {
+            uint64_t shaderHandle = 0;
+            uint64_t intersectionHandle = 0;
+
+            for (uint32_t index : desc.shaderGroups[i].shaderIndices) {
+                if (!index)
+                    continue;
+
+                StageBits stage = shaderLibrary.shaders[index - 1].stage;
+                if (stage == StageBits::INTERSECTION_SHADER || stage == StageBits::ANY_HIT_SHADER)
+                    intersectionHandle = shaderLibrary.shaderNum + i + 1;
+                else
+                    shaderHandle = index;
+            }
+
+            IRShaderIdentifier identifier;
+
+            if (intersectionHandle)
+                IRShaderIdentifierInitWithCustomIntersection(&identifier, shaderHandle, intersectionHandle);
+            else
+                IRShaderIdentifierInit(&identifier, shaderHandle);
+
+            memcpy(m_ShaderGroupIdentifiers.data() + i * sizeof(identifier), &identifier, sizeof(identifier));
+        }
+    }
+
+    // Cleanup
+    MTL4::FunctionDescriptor* synthesizedFunctions[] = {dispatchFunction, triangleFunction, proceduralFunction};
+
+    for (MTL4::FunctionDescriptor* function : synthesizedFunctions) {
+        if (function)
+            function->release();
+    }
+
+    MTL::Library* synthesizedLibraries[] = {dispatchLibrary, triangleLibrary, proceduralLibrary};
+
+    for (MTL::Library* library : synthesizedLibraries) {
+        if (library)
+            library->release();
+    }
+
+    for (uint32_t i = 0; i < slotNum; i++) {
+        if (functions[i])
+            functions[i]->release();
+
+        if (libraries[i])
+            libraries[i]->release();
+    }
+
+    IRCompilerDestroy(compiler);
+    IRRayTracingPipelineConfigurationDestroy(configuration);
+
+    return result;
+}
+#endif

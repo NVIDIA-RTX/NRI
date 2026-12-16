@@ -487,224 +487,6 @@ constexpr std::array<WriteDescriptorsFunc, (size_t)DescriptorType::MAX_NUM> g_Wr
 };
 NRI_VALIDATE_ARRAY_BY_PTR(g_WriteFuncs);
 
-VkResult DeviceVK::CreateVma() {
-    VmaVulkanFunctions vulkanFunctions = {};
-    vulkanFunctions.vkGetInstanceProcAddr = m_VK.GetInstanceProcAddr;
-    vulkanFunctions.vkGetDeviceProcAddr = m_VK.GetDeviceProcAddr;
-
-    VmaAllocatorCreateInfo allocatorCreateInfo = {};
-    allocatorCreateInfo.vulkanApiVersion = VK_MAKE_API_VERSION(0, 1, m_MinorVersion, 0);
-    allocatorCreateInfo.physicalDevice = m_PhysicalDevice;
-    allocatorCreateInfo.device = m_Device;
-    allocatorCreateInfo.instance = m_Instance;
-    allocatorCreateInfo.pVulkanFunctions = &vulkanFunctions;
-    allocatorCreateInfo.pAllocationCallbacks = m_AllocationCallbackPtr;
-    allocatorCreateInfo.preferredLargeHeapBlockSize = 0; // = "VMA_DEFAULT_LARGE_HEAP_BLOCK_SIZE"
-
-    allocatorCreateInfo.flags = 0;
-    if (m_IsSupported.memoryBudget)
-        allocatorCreateInfo.flags |= VMA_ALLOCATOR_CREATE_EXT_MEMORY_BUDGET_BIT;
-    if (m_IsSupported.deviceAddress)
-        allocatorCreateInfo.flags |= VMA_ALLOCATOR_CREATE_BUFFER_DEVICE_ADDRESS_BIT;
-    if (m_IsSupported.memoryPriority)
-        allocatorCreateInfo.flags |= VMA_ALLOCATOR_CREATE_EXT_MEMORY_PRIORITY_BIT;
-    if (m_IsSupported.maintenance4)
-        allocatorCreateInfo.flags |= VMA_ALLOCATOR_CREATE_KHR_MAINTENANCE4_BIT;
-    if (m_IsSupported.maintenance5)
-        allocatorCreateInfo.flags |= VMA_ALLOCATOR_CREATE_KHR_MAINTENANCE5_BIT;
-
-    return vmaCreateAllocator(&allocatorCreateInfo, &m_Vma);
-}
-
-void DeviceVK::FilterInstanceLayers(Vector<const char*>& layers) {
-    uint32_t layerNum = 0;
-    m_VK.EnumerateInstanceLayerProperties(&layerNum, nullptr);
-
-    Vector<VkLayerProperties> supportedLayers(layerNum, GetStdAllocator());
-    m_VK.EnumerateInstanceLayerProperties(&layerNum, supportedLayers.data());
-
-    for (size_t i = 0; i < layers.size(); i++) {
-        bool found = false;
-        for (uint32_t j = 0; j < layerNum && !found; j++) {
-            if (strcmp(supportedLayers[j].layerName, layers[i]) == 0)
-                found = true;
-        }
-
-        if (!found)
-            layers.erase(layers.begin() + i--);
-    }
-}
-
-void DeviceVK::ProcessInstanceExtensions(Vector<const char*>& desiredInstanceExts) {
-    // Query extensions
-    uint32_t extensionNum = 0;
-    m_VK.EnumerateInstanceExtensionProperties(nullptr, &extensionNum, nullptr);
-
-    Vector<VkExtensionProperties> supportedExts(extensionNum, GetStdAllocator());
-    m_VK.EnumerateInstanceExtensionProperties(nullptr, &extensionNum, supportedExts.data());
-
-    if constexpr (VERBOSE) {
-        NRI_REPORT_INFO(this, "Supported instance extensions:");
-        for (const VkExtensionProperties& props : supportedExts)
-            NRI_REPORT_INFO(this, "    %s (v%u)", props.extensionName, props.specVersion);
-    }
-
-#ifdef __APPLE__
-    // Mandatory
-    desiredInstanceExts.push_back(VK_KHR_PORTABILITY_ENUMERATION_EXTENSION_NAME);
-    desiredInstanceExts.push_back(VK_KHR_GET_PHYSICAL_DEVICE_PROPERTIES_2_EXTENSION_NAME);
-#endif
-
-    // Optional
-    if (IsExtensionSupported(VK_KHR_GET_SURFACE_CAPABILITIES_2_EXTENSION_NAME, supportedExts))
-        desiredInstanceExts.push_back(VK_KHR_GET_SURFACE_CAPABILITIES_2_EXTENSION_NAME);
-
-    if (IsExtensionSupported(VK_KHR_SURFACE_EXTENSION_NAME, supportedExts)) {
-        desiredInstanceExts.push_back(VK_KHR_SURFACE_EXTENSION_NAME);
-
-#ifdef VK_USE_PLATFORM_WIN32_KHR
-        desiredInstanceExts.push_back(VK_KHR_WIN32_SURFACE_EXTENSION_NAME);
-#endif
-#ifdef VK_USE_PLATFORM_XLIB_KHR
-        desiredInstanceExts.push_back(VK_KHR_XLIB_SURFACE_EXTENSION_NAME);
-#endif
-#ifdef VK_USE_PLATFORM_WAYLAND_KHR
-        desiredInstanceExts.push_back(VK_KHR_WAYLAND_SURFACE_EXTENSION_NAME);
-#endif
-#ifdef VK_USE_PLATFORM_METAL_EXT
-        desiredInstanceExts.push_back(VK_EXT_METAL_SURFACE_EXTENSION_NAME);
-#endif
-#ifdef VK_USE_PLATFORM_ANDROID_KHR
-        desiredInstanceExts.push_back(VK_KHR_ANDROID_SURFACE_EXTENSION_NAME);
-#endif
-    }
-
-    if (IsExtensionSupported(VK_EXT_SURFACE_MAINTENANCE_1_EXTENSION_NAME, supportedExts))
-        desiredInstanceExts.push_back(VK_EXT_SURFACE_MAINTENANCE_1_EXTENSION_NAME);
-
-    if (IsExtensionSupported(VK_EXT_SWAPCHAIN_COLOR_SPACE_EXTENSION_NAME, supportedExts))
-        desiredInstanceExts.push_back(VK_EXT_SWAPCHAIN_COLOR_SPACE_EXTENSION_NAME);
-
-    if (IsExtensionSupported(VK_EXT_DEBUG_UTILS_EXTENSION_NAME, supportedExts))
-        desiredInstanceExts.push_back(VK_EXT_DEBUG_UTILS_EXTENSION_NAME);
-}
-
-void DeviceVK::ProcessDeviceExtensions(Vector<const char*>& desiredDeviceExts, bool disableRayTracing, DeviceLostInfoLevel deviceLostInfoLevel) {
-    // Query extensions
-    uint32_t extensionNum = 0;
-    m_VK.EnumerateDeviceExtensionProperties(m_PhysicalDevice, nullptr, &extensionNum, nullptr);
-
-    Vector<VkExtensionProperties> supportedExts(extensionNum, GetStdAllocator());
-    m_VK.EnumerateDeviceExtensionProperties(m_PhysicalDevice, nullptr, &extensionNum, supportedExts.data());
-
-    if constexpr (VERBOSE) {
-        NRI_REPORT_INFO(this, "Supported device extensions:");
-        for (const VkExtensionProperties& props : supportedExts)
-            NRI_REPORT_INFO(this, "    %s (v%u)", props.extensionName, props.specVersion);
-    }
-
-#ifdef __APPLE__
-    APPEND_EXT(true, VK_KHR_PORTABILITY_SUBSET_EXTENSION_NAME);
-#endif
-
-    APPEND_EXT(m_MinorVersion < 3, VK_KHR_COPY_COMMANDS_2_EXTENSION_NAME);
-    APPEND_EXT(m_MinorVersion < 3, VK_KHR_DYNAMIC_RENDERING_EXTENSION_NAME);
-    APPEND_EXT(m_MinorVersion < 3, VK_KHR_SYNCHRONIZATION_2_EXTENSION_NAME);
-    APPEND_EXT(m_MinorVersion < 3, VK_KHR_MAINTENANCE_4_EXTENSION_NAME);
-    APPEND_EXT(m_MinorVersion < 3, VK_KHR_FORMAT_FEATURE_FLAGS_2_EXTENSION_NAME);
-    APPEND_EXT(m_MinorVersion < 3, VK_KHR_SHADER_INTEGER_DOT_PRODUCT_EXTENSION_NAME);
-    APPEND_EXT(m_MinorVersion < 3, VK_EXT_IMAGE_ROBUSTNESS_EXTENSION_NAME);
-    APPEND_EXT(m_MinorVersion < 3, VK_EXT_EXTENDED_DYNAMIC_STATE_EXTENSION_NAME); // TODO: there are 2 and 3 versions...
-    APPEND_EXT(m_MinorVersion < 3, VK_EXT_SUBGROUP_SIZE_CONTROL_EXTENSION_NAME);
-    APPEND_EXT(m_MinorVersion < 3, VK_EXT_PIPELINE_CREATION_CACHE_CONTROL_EXTENSION_NAME);
-
-    APPEND_EXT(m_MinorVersion < 4, VK_KHR_LINE_RASTERIZATION_EXTENSION_NAME);
-    APPEND_EXT(m_MinorVersion < 4, VK_KHR_MAINTENANCE_5_EXTENSION_NAME);
-    APPEND_EXT(m_MinorVersion < 4, VK_KHR_VERTEX_ATTRIBUTE_DIVISOR_EXTENSION_NAME);
-    APPEND_EXT(m_MinorVersion < 4, VK_KHR_EXTENDED_FLAGS_EXTENSION_NAME);
-    APPEND_EXT(m_MinorVersion < 4, VK_KHR_MAINTENANCE_6_EXTENSION_NAME);
-    APPEND_EXT(m_MinorVersion < 4, VK_KHR_PUSH_DESCRIPTOR_EXTENSION_NAME);
-    APPEND_EXT(m_MinorVersion < 4, VK_KHR_DYNAMIC_RENDERING_LOCAL_READ_EXTENSION_NAME);
-    APPEND_EXT(m_MinorVersion < 4, VK_KHR_LOAD_STORE_OP_NONE_EXTENSION_NAME);
-    APPEND_EXT(m_MinorVersion < 4, VK_EXT_PIPELINE_ROBUSTNESS_EXTENSION_NAME);
-    APPEND_EXT(m_MinorVersion < 4, VK_EXT_HOST_IMAGE_COPY_EXTENSION_NAME);
-    APPEND_EXT(m_MinorVersion < 4, VK_EXT_LOAD_STORE_OP_NONE_EXTENSION_NAME);
-
-    APPEND_EXT(!disableRayTracing, VK_KHR_ACCELERATION_STRUCTURE_EXTENSION_NAME);
-    APPEND_EXT(!disableRayTracing, VK_KHR_RAY_QUERY_EXTENSION_NAME);
-    APPEND_EXT(!disableRayTracing, VK_KHR_RAY_TRACING_MAINTENANCE_1_EXTENSION_NAME);
-    APPEND_EXT(!disableRayTracing, VK_KHR_RAY_TRACING_PIPELINE_EXTENSION_NAME);
-    APPEND_EXT(!disableRayTracing, VK_KHR_RAY_TRACING_POSITION_FETCH_EXTENSION_NAME);
-    APPEND_EXT(!disableRayTracing, VK_EXT_OPACITY_MICROMAP_EXTENSION_NAME);
-    APPEND_EXT(!disableRayTracing, VK_EXT_RAY_TRACING_INVOCATION_REORDER_EXTENSION_NAME);
-
-    APPEND_EXT(deviceLostInfoLevel != DeviceLostInfoLevel::NONE, VK_EXT_DEVICE_FAULT_EXTENSION_NAME);
-
-    // Shared handles (skipped if the app already asked for them via "vkExtensions")
-#ifdef VK_USE_PLATFORM_WIN32_KHR
-    APPEND_EXT(!IsExtensionSupported(VK_KHR_EXTERNAL_MEMORY_WIN32_EXTENSION_NAME, desiredDeviceExts), VK_KHR_EXTERNAL_MEMORY_WIN32_EXTENSION_NAME);
-    APPEND_EXT(!IsExtensionSupported(VK_KHR_EXTERNAL_SEMAPHORE_WIN32_EXTENSION_NAME, desiredDeviceExts), VK_KHR_EXTERNAL_SEMAPHORE_WIN32_EXTENSION_NAME);
-#else
-    APPEND_EXT(!IsExtensionSupported(VK_KHR_EXTERNAL_MEMORY_FD_EXTENSION_NAME, desiredDeviceExts), VK_KHR_EXTERNAL_MEMORY_FD_EXTENSION_NAME);
-    APPEND_EXT(!IsExtensionSupported(VK_KHR_EXTERNAL_SEMAPHORE_FD_EXTENSION_NAME, desiredDeviceExts), VK_KHR_EXTERNAL_SEMAPHORE_FD_EXTENSION_NAME);
-#endif
-
-    APPEND_EXT(true, VK_KHR_COMPUTE_SHADER_DERIVATIVES_EXTENSION_NAME);
-    APPEND_EXT(true, VK_KHR_DEFERRED_HOST_OPERATIONS_EXTENSION_NAME);
-    APPEND_EXT(true, VK_KHR_FRAGMENT_SHADER_BARYCENTRIC_EXTENSION_NAME);
-    APPEND_EXT(true, VK_KHR_FRAGMENT_SHADING_RATE_EXTENSION_NAME);
-    APPEND_EXT(true, VK_KHR_MAINTENANCE_7_EXTENSION_NAME);
-    APPEND_EXT(true, VK_KHR_MAINTENANCE_8_EXTENSION_NAME);
-    APPEND_EXT(true, VK_KHR_MAINTENANCE_9_EXTENSION_NAME);
-    APPEND_EXT(true, VK_KHR_MAINTENANCE_10_EXTENSION_NAME);
-    APPEND_EXT(true, VK_KHR_PIPELINE_LIBRARY_EXTENSION_NAME);
-    APPEND_EXT(true, VK_KHR_PRESENT_ID_2_EXTENSION_NAME);
-    APPEND_EXT(true, VK_KHR_PRESENT_WAIT_2_EXTENSION_NAME);
-    APPEND_EXT(true, VK_KHR_SHADER_CLOCK_EXTENSION_NAME);
-    APPEND_EXT(true, VK_KHR_SHADER_UNTYPED_POINTERS_EXTENSION_NAME);
-    APPEND_EXT(true, VK_KHR_SWAPCHAIN_EXTENSION_NAME);
-    APPEND_EXT(true, VK_GOOGLE_DISPLAY_TIMING_EXTENSION_NAME);
-    APPEND_EXT(true, VK_KHR_SWAPCHAIN_MUTABLE_FORMAT_EXTENSION_NAME);
-    APPEND_EXT(true, VK_KHR_UNIFIED_IMAGE_LAYOUTS_EXTENSION_NAME);
-    APPEND_EXT(true, VK_KHR_SAMPLER_YCBCR_CONVERSION_EXTENSION_NAME);
-    APPEND_EXT(true, VK_KHR_VIDEO_QUEUE_EXTENSION_NAME);
-    APPEND_EXT(true, VK_KHR_VIDEO_DECODE_QUEUE_EXTENSION_NAME);
-    APPEND_EXT(true, VK_EXT_DESCRIPTOR_HEAP_EXTENSION_NAME);
-    APPEND_EXT(true, VK_KHR_VIDEO_DECODE_H264_EXTENSION_NAME);
-    APPEND_EXT(true, VK_KHR_VIDEO_DECODE_H265_EXTENSION_NAME);
-    APPEND_EXT(true, VK_KHR_VIDEO_DECODE_AV1_EXTENSION_NAME);
-    APPEND_EXT(true, VK_KHR_VIDEO_ENCODE_QUEUE_EXTENSION_NAME);
-    APPEND_EXT(true, VK_KHR_VIDEO_ENCODE_H264_EXTENSION_NAME);
-    APPEND_EXT(true, VK_KHR_VIDEO_ENCODE_H265_EXTENSION_NAME);
-    APPEND_EXT(true, VK_KHR_VIDEO_ENCODE_AV1_EXTENSION_NAME);
-    APPEND_EXT(true, VK_KHR_VIDEO_MAINTENANCE_1_EXTENSION_NAME);
-    APPEND_EXT(true, VK_KHR_VIDEO_MAINTENANCE_2_EXTENSION_NAME);
-    APPEND_EXT(true, VK_EXT_CALIBRATED_TIMESTAMPS_EXTENSION_NAME); // TODO: use KHR (currently coverage is lower)
-    APPEND_EXT(true, VK_KHR_CALIBRATED_TIMESTAMPS_EXTENSION_NAME); // required by "VK_EXT_present_timing"
-    APPEND_EXT(true, VK_EXT_CONSERVATIVE_RASTERIZATION_EXTENSION_NAME);
-    APPEND_EXT(true, VK_EXT_CUSTOM_BORDER_COLOR_EXTENSION_NAME);
-    APPEND_EXT(true, VK_EXT_FRAGMENT_SHADER_INTERLOCK_EXTENSION_NAME);
-#ifndef _WIN32
-    APPEND_EXT(true, VK_EXT_HDR_METADATA_EXTENSION_NAME);
-#endif
-    APPEND_EXT(true, VK_EXT_IMAGE_SLICED_VIEW_OF_3D_EXTENSION_NAME);
-    APPEND_EXT(true, VK_EXT_MEMORY_BUDGET_EXTENSION_NAME);
-    APPEND_EXT(true, VK_EXT_MEMORY_PRIORITY_EXTENSION_NAME);
-    APPEND_EXT(true, VK_EXT_MESH_SHADER_EXTENSION_NAME);
-    APPEND_EXT(true, VK_EXT_PRESENT_MODE_FIFO_LATEST_READY_EXTENSION_NAME);
-    APPEND_EXT(true, VK_EXT_PRESENT_TIMING_EXTENSION_NAME);
-    APPEND_EXT(true, VK_EXT_ROBUSTNESS_2_EXTENSION_NAME); // TODO: use KHR (currently coverage is lower)
-    APPEND_EXT(true, VK_EXT_SAMPLE_LOCATIONS_EXTENSION_NAME);
-    APPEND_EXT(true, VK_EXT_SHADER_ATOMIC_FLOAT_2_EXTENSION_NAME);
-    APPEND_EXT(true, VK_EXT_SHADER_ATOMIC_FLOAT_EXTENSION_NAME);
-    APPEND_EXT(true, VK_EXT_SWAPCHAIN_MAINTENANCE_1_EXTENSION_NAME);
-    APPEND_EXT(true, VK_EXT_ZERO_INITIALIZE_DEVICE_MEMORY_EXTENSION_NAME);
-    APPEND_EXT(true, VK_EXT_MUTABLE_DESCRIPTOR_TYPE_EXTENSION_NAME);
-    APPEND_EXT(true, VK_NVX_BINARY_IMPORT_EXTENSION_NAME);
-    APPEND_EXT(true, VK_NVX_IMAGE_VIEW_HANDLE_EXTENSION_NAME);
-    APPEND_EXT(IsExtensionSupported(VK_KHR_PRESENT_ID_2_EXTENSION_NAME, desiredDeviceExts), VK_NV_LOW_LATENCY_2_EXTENSION_NAME);
-}
-
 DeviceVK::DeviceVK(const CallbackInterface& callbacks, const AllocationCallbacks& allocationCallbacks)
     : DeviceBase(callbacks, allocationCallbacks)
     , m_QueueFamilies{
@@ -765,6 +547,386 @@ DeviceVK::~DeviceVK() {
 
     if (m_Loader)
         UnloadSharedLibrary(*m_Loader);
+}
+
+void DeviceVK::FillCreateInfo(const BufferDesc& bufferDesc, VkBufferCreateInfo& info) const {
+    info = {VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
+    info.size = bufferDesc.size;
+    info.usage = GetBufferUsageFlags(bufferDesc, m_IsSupported.deviceAddress);
+    info.sharingMode = m_NumActiveFamilyIndices <= 1 ? VK_SHARING_MODE_EXCLUSIVE : VK_SHARING_MODE_CONCURRENT;
+    info.queueFamilyIndexCount = m_NumActiveFamilyIndices;
+    info.pQueueFamilyIndices = m_ActiveQueueFamilyIndices.data();
+
+    if (m_IsSupported.videoMaintenance1 && (bufferDesc.usage & (BufferUsageBits::VIDEO_DECODE | BufferUsageBits::VIDEO_ENCODE)))
+        info.flags |= VK_BUFFER_CREATE_VIDEO_PROFILE_INDEPENDENT_BIT_KHR;
+
+    if (bufferDesc.usage & BufferUsageBits::SPARSE)
+        info.flags |= VK_BUFFER_CREATE_SPARSE_BINDING_BIT | VK_BUFFER_CREATE_SPARSE_RESIDENCY_BIT | VK_BUFFER_CREATE_SPARSE_ALIASED_BIT;
+}
+
+void DeviceVK::FillCreateInfo(const TextureDesc& textureDesc, VkImageCreateInfo& info) const {
+    const FormatProps& formatProps = GetFormatProps(textureDesc.format);
+    bool hasVideoUsage = (textureDesc.usage & (TextureUsageBits::VIDEO_DECODE | TextureUsageBits::VIDEO_ENCODE | TextureUsageBits::VIDEO_REFERENCE_ONLY)) != 0;
+    VkImageCreateFlags flags = hasVideoUsage ? 0 : VK_IMAGE_CREATE_MUTABLE_FORMAT_BIT // typeless (basic)
+            | VK_IMAGE_CREATE_EXTENDED_USAGE_BIT                                      // typeless (advanced)
+            | VK_IMAGE_CREATE_ALIAS_BIT;                                              // matches https://learn.microsoft.com/en-us/windows/win32/direct3d12/memory-aliasing-and-data-inheritance#data-inheritance
+
+    if (!hasVideoUsage && formatProps.blockWidth > 1 && (textureDesc.usage & TextureUsageBits::SHADER_RESOURCE_STORAGE))
+        flags |= VK_IMAGE_CREATE_BLOCK_TEXEL_VIEW_COMPATIBLE_BIT; // format can be used to create a view with an uncompressed format (1 texel covers 1 block)
+
+    if (textureDesc.layerNum >= 6 && textureDesc.width == textureDesc.height)
+        flags |= VK_IMAGE_CREATE_CUBE_COMPATIBLE_BIT; // allow cube maps
+
+    if (textureDesc.type == TextureType::TEXTURE_3D && m_IsSupported.imageView2DOn3D && !(textureDesc.usage & TextureUsageBits::SPARSE))
+        flags |= VK_IMAGE_CREATE_2D_ARRAY_COMPATIBLE_BIT; // allow 3D demotion to a set of layers (not allowed with sparse binding) // TODO: hook up "VK_EXT_image_2d_view_of_3d"?
+
+    if (m_Desc.tiers.sampleLocations && formatProps.isDepth)
+        flags |= VK_IMAGE_CREATE_SAMPLE_LOCATIONS_COMPATIBLE_DEPTH_BIT_EXT;
+
+    if (textureDesc.usage & TextureUsageBits::SPARSE)
+        flags |= VK_IMAGE_CREATE_SPARSE_BINDING_BIT | VK_IMAGE_CREATE_SPARSE_RESIDENCY_BIT | VK_IMAGE_CREATE_SPARSE_ALIASED_BIT;
+
+    VkImageUsageFlags usage = GetImageUsageFlags(textureDesc.usage);
+    bool hasVideoDpbUsage = (usage & (VK_IMAGE_USAGE_VIDEO_DECODE_DPB_BIT_KHR | VK_IMAGE_USAGE_VIDEO_ENCODE_DPB_BIT_KHR)) != 0;
+    if (hasVideoUsage && !hasVideoDpbUsage)
+        flags |= VK_IMAGE_CREATE_VIDEO_PROFILE_INDEPENDENT_BIT_KHR;
+
+    info = {VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
+    info.flags = flags;
+    info.imageType = ::GetImageType(textureDesc.type);
+    info.format = ::GetVkFormat(textureDesc.format, true);
+    info.extent.width = textureDesc.width;
+    info.extent.height = std::max(textureDesc.height, (Dim_t)1);
+    info.extent.depth = std::max(textureDesc.depth, (Dim_t)1);
+    info.mipLevels = std::max(textureDesc.mipNum, (Dim_t)1);
+    info.arrayLayers = std::max(textureDesc.layerNum, (Dim_t)1);
+    info.samples = (VkSampleCountFlagBits)std::max(textureDesc.sampleNum, (Sample_t)1);
+    info.tiling = VK_IMAGE_TILING_OPTIMAL;
+    info.usage = usage;
+    if ((textureDesc.usage & TextureUsageBits::HOST_TRANSFER) && m_IsSupported.hostImageCopy)
+        info.usage |= VK_IMAGE_USAGE_HOST_TRANSFER_BIT_EXT;
+    info.sharingMode = (m_NumActiveFamilyIndices <= 1 || textureDesc.sharingMode == SharingMode::EXCLUSIVE) ? VK_SHARING_MODE_EXCLUSIVE : VK_SHARING_MODE_CONCURRENT;
+    info.queueFamilyIndexCount = m_NumActiveFamilyIndices;
+    info.pQueueFamilyIndices = m_ActiveQueueFamilyIndices.data();
+    info.initialLayout = (IsMemoryZeroInitializationEnabled() && !(textureDesc.usage & TextureUsageBits::SPARSE)) ? VK_IMAGE_LAYOUT_ZERO_INITIALIZED_EXT : VK_IMAGE_LAYOUT_UNDEFINED; // newly bound tiles hold undefined data
+}
+
+void DeviceVK::FillCreateInfo(const SamplerDesc& samplerDesc, VkSamplerCreateInfo& info, VkSamplerReductionModeCreateInfo& reductionModeInfo, VkSamplerCustomBorderColorCreateInfoEXT& borderColorInfo) const {
+    info = {VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO};
+    info.magFilter = GetFilter(samplerDesc.filters.mag);
+    info.minFilter = GetFilter(samplerDesc.filters.min);
+    info.mipmapMode = GetSamplerMipmapMode(samplerDesc.filters.mip);
+    info.addressModeU = GetSamplerAddressMode(samplerDesc.addressModes.u);
+    info.addressModeV = GetSamplerAddressMode(samplerDesc.addressModes.v);
+    info.addressModeW = GetSamplerAddressMode(samplerDesc.addressModes.w);
+    info.mipLodBias = samplerDesc.mipBias;
+    info.anisotropyEnable = VkBool32(samplerDesc.anisotropy > 1.0f);
+    info.maxAnisotropy = (float)samplerDesc.anisotropy;
+    info.compareEnable = VkBool32(samplerDesc.compareOp != CompareOp::NONE);
+    info.compareOp = GetCompareOp(samplerDesc.compareOp);
+    info.minLod = samplerDesc.mipMin;
+    info.maxLod = samplerDesc.mipMax;
+    info.unnormalizedCoordinates = samplerDesc.unnormalizedCoordinates ? VK_TRUE : VK_FALSE;
+    PNEXTCHAIN_DECLARE(info.pNext);
+
+    reductionModeInfo = {VK_STRUCTURE_TYPE_SAMPLER_REDUCTION_MODE_CREATE_INFO};
+    if (m_Desc.features.filterOpMinMax) {
+        reductionModeInfo.reductionMode = GetFilterExt(samplerDesc.filters.op);
+
+        PNEXTCHAIN_APPEND_STRUCT(reductionModeInfo);
+    }
+
+    borderColorInfo = {VK_STRUCTURE_TYPE_SAMPLER_CUSTOM_BORDER_COLOR_CREATE_INFO_EXT};
+    const Color& borderColor = samplerDesc.borderColor;
+    if (borderColor.ui.x == 0 && borderColor.ui.y == 0 && borderColor.ui.z == 0 && borderColor.ui.w == 0)
+        info.borderColor = samplerDesc.isInteger ? VK_BORDER_COLOR_INT_TRANSPARENT_BLACK : VK_BORDER_COLOR_FLOAT_TRANSPARENT_BLACK;
+    else if (samplerDesc.isInteger && borderColor.ui.x == 1 && borderColor.ui.y == 1 && borderColor.ui.z == 1 && borderColor.ui.w == 1)
+        info.borderColor = VK_BORDER_COLOR_INT_OPAQUE_WHITE;
+    else if (samplerDesc.isInteger && borderColor.ui.x == 0 && borderColor.ui.y == 0 && borderColor.ui.z == 0 && borderColor.ui.w == 1)
+        info.borderColor = VK_BORDER_COLOR_INT_OPAQUE_BLACK;
+    else if (!samplerDesc.isInteger && borderColor.f.x == 1.0f && borderColor.f.y == 1.0f && borderColor.f.z == 1.0f && borderColor.f.w == 1.0f)
+        info.borderColor = VK_BORDER_COLOR_FLOAT_OPAQUE_WHITE;
+    else if (!samplerDesc.isInteger && borderColor.f.x == 0.0f && borderColor.f.y == 0.0f && borderColor.f.z == 0.0f && borderColor.f.w == 1.0f)
+        info.borderColor = VK_BORDER_COLOR_FLOAT_OPAQUE_BLACK;
+    else if (m_IsSupported.customBorderColor) {
+        info.borderColor = samplerDesc.isInteger ? VK_BORDER_COLOR_INT_CUSTOM_EXT : VK_BORDER_COLOR_FLOAT_CUSTOM_EXT;
+
+        static_assert(sizeof(VkClearColorValue) == sizeof(samplerDesc.borderColor), "Unexpected sizeof");
+        memcpy(&borderColorInfo.customBorderColor, &samplerDesc.borderColor, sizeof(borderColorInfo.customBorderColor));
+
+        PNEXTCHAIN_APPEND_STRUCT(borderColorInfo);
+    }
+}
+
+bool DeviceVK::IsSharedFenceSupported(VkSemaphoreType type) const {
+    VkSemaphoreTypeCreateInfo semaphoreType = {VK_STRUCTURE_TYPE_SEMAPHORE_TYPE_CREATE_INFO};
+    semaphoreType.semaphoreType = type;
+
+    VkPhysicalDeviceExternalSemaphoreInfo info = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_EXTERNAL_SEMAPHORE_INFO};
+    info.pNext = &semaphoreType;
+    info.handleType = SHARED_SEMAPHORE_HANDLE_TYPE;
+
+    VkExternalSemaphoreProperties props = {VK_STRUCTURE_TYPE_EXTERNAL_SEMAPHORE_PROPERTIES};
+    m_VK.GetPhysicalDeviceExternalSemaphoreProperties(m_PhysicalDevice, &info, &props);
+
+    return (props.externalSemaphoreFeatures & VK_EXTERNAL_SEMAPHORE_FEATURE_EXPORTABLE_BIT) != 0;
+}
+
+void DeviceVK::AppendVideoProfileList(const TextureDesc& textureDesc, VkImageCreateInfo& info, VideoResourceProfileListVK& videoProfiles) const {
+    bool isVideoDecode = (textureDesc.usage & TextureUsageBits::VIDEO_DECODE) != 0;
+    bool isVideoEncode = (textureDesc.usage & TextureUsageBits::VIDEO_ENCODE) != 0;
+
+    if (!isVideoDecode && !isVideoEncode)
+        return;
+
+    videoProfiles.Fill(isVideoDecode, isVideoEncode, textureDesc.format, textureDesc.videoCodec, textureDesc.videoAV1FilmGrain, GetVideoCodecOperations(isVideoDecode, isVideoEncode));
+
+    if (videoProfiles.list.profileCount) {
+        videoProfiles.list.pNext = info.pNext;
+        info.pNext = &videoProfiles.list;
+    }
+}
+
+void DeviceVK::GetMemoryDesc2(const BufferDesc& bufferDesc, MemoryLocation memoryLocation, MemoryDesc& memoryDesc) const {
+    VkBufferCreateInfo createInfo = {VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
+    FillCreateInfo(bufferDesc, createInfo);
+
+    VkMemoryDedicatedRequirements dedicatedRequirements = {VK_STRUCTURE_TYPE_MEMORY_DEDICATED_REQUIREMENTS};
+    const auto& vk = GetDispatchTable();
+
+    VkMemoryRequirements2 requirements = {VK_STRUCTURE_TYPE_MEMORY_REQUIREMENTS_2};
+    requirements.pNext = &dedicatedRequirements;
+
+    VkDeviceBufferMemoryRequirements bufferMemoryRequirements = {VK_STRUCTURE_TYPE_DEVICE_BUFFER_MEMORY_REQUIREMENTS};
+    bufferMemoryRequirements.pCreateInfo = &createInfo;
+
+    vk.GetDeviceBufferMemoryRequirements(m_Device, &bufferMemoryRequirements, &requirements);
+
+    if (bufferDesc.usage & BufferUsageBits::SCRATCH) {
+        VkDeviceSize scratchBufferOffset = m_Desc.memoryAlignment.scratchBufferOffset;
+        requirements.memoryRequirements.alignment = std::max(requirements.memoryRequirements.alignment, scratchBufferOffset);
+    }
+
+    memoryDesc = {};
+    GetMemoryDesc(memoryLocation, requirements.memoryRequirements, dedicatedRequirements, memoryDesc);
+}
+
+void DeviceVK::GetMemoryDesc2(const TextureDesc& textureDesc, MemoryLocation memoryLocation, MemoryDesc& memoryDesc) const {
+    VkImageCreateInfo createInfo = {VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
+    FillCreateInfo(textureDesc, createInfo);
+
+    VkMemoryDedicatedRequirements dedicatedRequirements = {VK_STRUCTURE_TYPE_MEMORY_DEDICATED_REQUIREMENTS};
+
+    VkMemoryRequirements2 requirements = {VK_STRUCTURE_TYPE_MEMORY_REQUIREMENTS_2};
+    requirements.pNext = &dedicatedRequirements;
+
+    VideoResourceProfileListVK videoProfiles = {};
+    AppendVideoProfileList(textureDesc, createInfo, videoProfiles);
+
+    VkDeviceImageMemoryRequirements imageMemoryRequirements = {VK_STRUCTURE_TYPE_DEVICE_IMAGE_MEMORY_REQUIREMENTS};
+    imageMemoryRequirements.pCreateInfo = &createInfo;
+
+    const auto& vk = GetDispatchTable();
+    vk.GetDeviceImageMemoryRequirements(m_Device, &imageMemoryRequirements, &requirements);
+
+    memoryDesc = {};
+    GetMemoryDesc(memoryLocation, requirements.memoryRequirements, dedicatedRequirements, memoryDesc);
+}
+
+void DeviceVK::GetMemoryDesc2(const AccelerationStructureDesc& accelerationStructureDesc, MemoryLocation memoryLocation, MemoryDesc& memoryDesc) {
+    VkAccelerationStructureBuildSizesInfoKHR sizesInfo = {VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_BUILD_SIZES_INFO_KHR};
+    GetAccelerationStructureBuildSizesInfo(accelerationStructureDesc, sizesInfo);
+
+    BufferDesc bufferDesc = {};
+    bufferDesc.size = sizesInfo.accelerationStructureSize;
+    bufferDesc.usage = BufferUsageBits::ACCELERATION_STRUCTURE_STORAGE;
+
+    GetMemoryDesc2(bufferDesc, memoryLocation, memoryDesc);
+}
+
+void DeviceVK::GetMemoryDesc2(const MicromapDesc& micromapDesc, MemoryLocation memoryLocation, MemoryDesc& memoryDesc) {
+    VkMicromapBuildSizesInfoEXT sizesInfo = {VK_STRUCTURE_TYPE_MICROMAP_BUILD_SIZES_INFO_EXT};
+    GetMicromapBuildSizesInfo(micromapDesc, sizesInfo);
+
+    BufferDesc bufferDesc = {};
+    bufferDesc.size = sizesInfo.micromapSize;
+    bufferDesc.usage = BufferUsageBits::ACCELERATION_STRUCTURE_STORAGE;
+
+    GetMemoryDesc2(bufferDesc, memoryLocation, memoryDesc);
+}
+
+bool DeviceVK::GetMemoryDesc(MemoryLocation memoryLocation, const VkMemoryRequirements& memoryRequirements, const VkMemoryDedicatedRequirements& memoryDedicatedRequirements, MemoryDesc& memoryDesc) const {
+    memoryDesc = {};
+
+    VkMemoryPropertyFlags requiredFlags = memoryLocation == MemoryLocation::DEVICE ? VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT : VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT;
+    uint32_t memoryTypeIndex = UINT32_MAX;
+    uint8_t bestScore = 0;
+    for (uint32_t i = 0; i < m_MemoryProps.memoryTypeCount; i++) {
+        if (!(memoryRequirements.memoryTypeBits & (1u << i)))
+            continue;
+
+        VkMemoryPropertyFlags flags = m_MemoryProps.memoryTypes[i].propertyFlags;
+        if ((flags & requiredFlags) != requiredFlags)
+            continue;
+
+        // These memory features are not enabled by NRI
+        if (flags & (VK_MEMORY_PROPERTY_DEVICE_COHERENT_BIT_AMD | VK_MEMORY_PROPERTY_PROTECTED_BIT))
+            continue;
+
+        uint8_t score = GetMemoryTypeScore(memoryLocation, flags);
+        if (memoryTypeIndex == UINT32_MAX || score > bestScore) {
+            memoryTypeIndex = i;
+            bestScore = score;
+        }
+    }
+
+    if (memoryTypeIndex == UINT32_MAX) {
+        NRI_CHECK(false, "Can't find suitable memory type");
+
+        return false;
+    }
+
+    MemoryTypeInfo memoryTypeInfo = {};
+    memoryTypeInfo.index = (MemoryTypeIndex)memoryTypeIndex;
+    memoryTypeInfo.location = memoryLocation;
+
+    // "prefersDedicatedAllocation" seems to be "too soft" making more allocations "dedicated", "requiresDedicatedAllocation" better matches D3D12
+    memoryTypeInfo.mustBeDedicated = memoryDedicatedRequirements.requiresDedicatedAllocation;
+
+    memoryDesc.size = memoryRequirements.size;
+    memoryDesc.alignment = (uint32_t)memoryRequirements.alignment;
+    memoryDesc.type = Pack(memoryTypeInfo);
+    memoryDesc.mustBeDedicated = memoryTypeInfo.mustBeDedicated;
+
+    return true;
+}
+
+bool DeviceVK::GetMemoryTypeByIndex(uint32_t index, MemoryTypeInfo& memoryTypeInfo) const {
+    if (index >= m_MemoryProps.memoryTypeCount)
+        return false;
+
+    const VkMemoryType& memoryType = m_MemoryProps.memoryTypes[index];
+    bool isHostVisible = memoryType.propertyFlags & VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT;
+    bool isDevice = memoryType.propertyFlags & VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT;
+
+    memoryTypeInfo.index = (MemoryTypeIndex)index;
+    if (isDevice)
+        memoryTypeInfo.location = isHostVisible ? MemoryLocation::DEVICE_UPLOAD : MemoryLocation::DEVICE;
+    else
+        memoryTypeInfo.location = MemoryLocation::HOST_UPLOAD;
+
+    return true;
+}
+
+void DeviceVK::GetAccelerationStructureBuildSizesInfo(const AccelerationStructureDesc& accelerationStructureDesc, VkAccelerationStructureBuildSizesInfoKHR& sizesInfo) {
+    // Allocate scratch
+    uint32_t geometryNum = 0;
+    uint32_t micromapNum = 0;
+
+    if (accelerationStructureDesc.type == AccelerationStructureType::BOTTOM_LEVEL) {
+        geometryNum = accelerationStructureDesc.geometryOrInstanceNum;
+
+        for (uint32_t i = 0; i < geometryNum; i++) {
+            const BottomLevelGeometryDesc& geometryDesc = accelerationStructureDesc.geometries[i];
+            if (geometryDesc.type == BottomLevelGeometryType::TRIANGLES && geometryDesc.triangles.micromap)
+                micromapNum++;
+        }
+    } else
+        geometryNum = 1;
+
+    Scratch<uint32_t> primitiveNums = NRI_ALLOCATE_SCRATCH(*this, uint32_t, geometryNum);
+    Scratch<VkAccelerationStructureGeometryKHR> geometries = NRI_ALLOCATE_SCRATCH(*this, VkAccelerationStructureGeometryKHR, geometryNum);
+    Scratch<VkAccelerationStructureTrianglesOpacityMicromapEXT> trianglesMicromaps = NRI_ALLOCATE_SCRATCH(*this, VkAccelerationStructureTrianglesOpacityMicromapEXT, micromapNum);
+
+    // Convert geometries
+    if (accelerationStructureDesc.type == AccelerationStructureType::BOTTOM_LEVEL) {
+        micromapNum = ConvertBottomLevelGeometries(nullptr, geometries, trianglesMicromaps, accelerationStructureDesc.geometries, geometryNum);
+
+        for (uint32_t i = 0; i < geometryNum; i++) {
+            const BottomLevelGeometryDesc& in = accelerationStructureDesc.geometries[i];
+            if (in.type == BottomLevelGeometryType::TRIANGLES) {
+                uint32_t triangleNum = (in.triangles.indexNum ? in.triangles.indexNum : in.triangles.vertexNum) / 3;
+                primitiveNums[i] = triangleNum;
+            } else if (in.type == BottomLevelGeometryType::AABBS)
+                primitiveNums[i] = in.aabbs.num;
+        }
+    } else {
+        geometries[0] = {VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_GEOMETRY_KHR};
+        geometries[0].geometryType = VK_GEOMETRY_TYPE_INSTANCES_KHR;
+        geometries[0].geometry.instances.sType = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_GEOMETRY_INSTANCES_DATA_KHR;
+
+        primitiveNums[0] = accelerationStructureDesc.geometryOrInstanceNum;
+    }
+
+    // Get sizes
+    VkAccelerationStructureBuildGeometryInfoKHR buildInfo = {VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_BUILD_GEOMETRY_INFO_KHR};
+    buildInfo.type = GetAccelerationStructureType(accelerationStructureDesc.type);
+    buildInfo.flags = GetBuildAccelerationStructureFlags(accelerationStructureDesc.flags);
+    buildInfo.geometryCount = geometryNum;
+    buildInfo.pGeometries = geometries;
+
+    const auto& vk = GetDispatchTable();
+    vk.GetAccelerationStructureBuildSizesKHR(m_Device, VK_ACCELERATION_STRUCTURE_BUILD_TYPE_DEVICE_KHR, &buildInfo, primitiveNums, &sizesInfo);
+}
+
+void DeviceVK::GetMicromapBuildSizesInfo(const MicromapDesc& micromapDesc, VkMicromapBuildSizesInfoEXT& sizesInfo) {
+    static_assert((uint32_t)MicromapFormat::OPACITY_2_STATE == VK_OPACITY_MICROMAP_FORMAT_2_STATE_EXT, "Format doesn't match");
+    static_assert((uint32_t)MicromapFormat::OPACITY_4_STATE == VK_OPACITY_MICROMAP_FORMAT_4_STATE_EXT, "Format doesn't match");
+
+    Scratch<VkMicromapUsageEXT> usages = NRI_ALLOCATE_SCRATCH(*this, VkMicromapUsageEXT, micromapDesc.usageNum);
+    for (uint32_t i = 0; i < micromapDesc.usageNum; i++) {
+        const MicromapUsageDesc& in = micromapDesc.usages[i];
+
+        VkMicromapUsageEXT& out = usages[i];
+        out = {};
+        out.count = in.triangleNum;
+        out.subdivisionLevel = in.subdivisionLevel;
+        out.format = (VkOpacityMicromapFormatEXT)in.format;
+    }
+
+    VkMicromapBuildInfoEXT buildInfo = {VK_STRUCTURE_TYPE_MICROMAP_BUILD_INFO_EXT};
+    buildInfo.type = VK_MICROMAP_TYPE_OPACITY_MICROMAP_EXT;
+    buildInfo.flags = GetBuildMicromapFlags(micromapDesc.flags);
+    buildInfo.usageCountsCount = micromapDesc.usageNum;
+    buildInfo.pUsageCounts = usages;
+
+    const auto& vk = GetDispatchTable();
+    vk.GetMicromapBuildSizesEXT(m_Device, VK_ACCELERATION_STRUCTURE_BUILD_TYPE_DEVICE_KHR, &buildInfo, &sizesInfo);
+}
+
+void DeviceVK::SetDebugNameToTrivialObject(VkObjectType objectType, uint64_t handle, const char* name) {
+    if (!m_VK.SetDebugUtilsObjectNameEXT || !handle)
+        return;
+
+    VkDebugUtilsObjectNameInfoEXT objectNameInfo = {VK_STRUCTURE_TYPE_DEBUG_UTILS_OBJECT_NAME_INFO_EXT, nullptr, objectType, (uint64_t)handle, name};
+    VkResult vkResult = m_VK.SetDebugUtilsObjectNameEXT(m_Device, &objectNameInfo);
+    NRI_RETURN_VOID_ON_BAD_VKRESULT(this, vkResult, "vkSetDebugUtilsObjectNameEXT");
+}
+
+NRI_INLINE void DeviceVK::DestroyFramebuffers(VkImageView imageView) {
+    ExclusiveScope lock(m_Lock);
+
+    const auto& vk = GetDispatchTable();
+    for (size_t i = 0; i < m_Framebuffers.size(); i++) {
+        FramebufferCacheEntry& entry = m_Framebuffers[i];
+        if (!entry.handle)
+            continue;
+
+        bool found = false;
+
+        for (VkImageView attachment : entry.desc.attachments) {
+            if (attachment == imageView) {
+                found = true;
+                break;
+            }
+        }
+
+        if (found) {
+            vk.DestroyFramebuffer(m_Device, entry.handle, m_AllocationCallbackPtr);
+            entry.handle = VK_NULL_HANDLE;
+            entry.desc.attachments.clear();
+        }
+    }
 }
 
 Result DeviceVK::Create(const DeviceCreationDesc& desc, const DeviceCreationVKDesc& descVK) {
@@ -1928,335 +2090,1703 @@ Result DeviceVK::Create(const DeviceCreationDesc& desc, const DeviceCreationVKDe
     return FillFunctionTable(m_iCore);
 }
 
-void DeviceVK::FillCreateInfo(const BufferDesc& bufferDesc, VkBufferCreateInfo& info) const {
-    info = {VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
-    info.size = bufferDesc.size;
-    info.usage = GetBufferUsageFlags(bufferDesc, m_IsSupported.deviceAddress);
-    info.sharingMode = m_NumActiveFamilyIndices <= 1 ? VK_SHARING_MODE_EXCLUSIVE : VK_SHARING_MODE_CONCURRENT;
-    info.queueFamilyIndexCount = m_NumActiveFamilyIndices;
-    info.pQueueFamilyIndices = m_ActiveQueueFamilyIndices.data();
+// Shared resources are dedicated allocations outside VMA, so the export info can be chained
+Result DeviceVK::AllocateSharedMemory(const MemoryDesc& memoryDesc, float priority, VkBuffer buffer, VkImage image, VkDeviceMemory& memory) {
+    MemoryTypeInfo memoryTypeInfo = Unpack(memoryDesc.type);
 
-    if (m_IsSupported.videoMaintenance1 && (bufferDesc.usage & (BufferUsageBits::VIDEO_DECODE | BufferUsageBits::VIDEO_ENCODE)))
-        info.flags |= VK_BUFFER_CREATE_VIDEO_PROFILE_INDEPENDENT_BIT_KHR;
+    VkExportMemoryAllocateInfo exportInfo = {VK_STRUCTURE_TYPE_EXPORT_MEMORY_ALLOCATE_INFO};
+    exportInfo.handleTypes = SHARED_MEMORY_HANDLE_TYPE;
 
-    if (bufferDesc.usage & BufferUsageBits::SPARSE)
-        info.flags |= VK_BUFFER_CREATE_SPARSE_BINDING_BIT | VK_BUFFER_CREATE_SPARSE_RESIDENCY_BIT | VK_BUFFER_CREATE_SPARSE_ALIASED_BIT;
+    VkMemoryPriorityAllocateInfoEXT priorityInfo = {VK_STRUCTURE_TYPE_MEMORY_PRIORITY_ALLOCATE_INFO_EXT};
+    priorityInfo.pNext = &exportInfo;
+    priorityInfo.priority = priority * 0.5f + 0.5f;
+
+    VkMemoryDedicatedAllocateInfo dedicatedInfo = {VK_STRUCTURE_TYPE_MEMORY_DEDICATED_ALLOCATE_INFO};
+    dedicatedInfo.pNext = m_IsSupported.memoryPriority ? (const void*)&priorityInfo : (const void*)&exportInfo;
+    dedicatedInfo.buffer = buffer;
+    dedicatedInfo.image = image;
+
+    VkMemoryAllocateFlagsInfo flagsInfo = {VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_FLAGS_INFO};
+    flagsInfo.pNext = &dedicatedInfo;
+    flagsInfo.flags = VK_MEMORY_ALLOCATE_DEVICE_ADDRESS_BIT;
+
+    VkMemoryAllocateInfo allocateInfo = {VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};
+    allocateInfo.pNext = (buffer && m_IsSupported.deviceAddress) ? (const void*)&flagsInfo : (const void*)&dedicatedInfo; // buffers get "VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT" (see "FillCreateInfo")
+    allocateInfo.allocationSize = memoryDesc.size;
+    allocateInfo.memoryTypeIndex = memoryTypeInfo.index;
+
+    VkDeviceMemory handle = VK_NULL_HANDLE;
+    VkResult vkResult = m_VK.AllocateMemory(m_Device, &allocateInfo, m_AllocationCallbackPtr, &handle);
+    NRI_RETURN_ON_BAD_VKRESULT(this, vkResult, "vkAllocateMemory");
+
+    memory = handle;
+
+    return Result::SUCCESS;
 }
 
-void DeviceVK::FillCreateInfo(const TextureDesc& textureDesc, VkImageCreateInfo& info) const {
-    const FormatProps& formatProps = GetFormatProps(textureDesc.format);
-    bool hasVideoUsage = (textureDesc.usage & (TextureUsageBits::VIDEO_DECODE | TextureUsageBits::VIDEO_ENCODE | TextureUsageBits::VIDEO_REFERENCE_ONLY)) != 0;
-    VkImageCreateFlags flags = hasVideoUsage ? 0 : VK_IMAGE_CREATE_MUTABLE_FORMAT_BIT // typeless (basic)
-            | VK_IMAGE_CREATE_EXTENDED_USAGE_BIT                                      // typeless (advanced)
-            | VK_IMAGE_CREATE_ALIAS_BIT;                                              // matches https://learn.microsoft.com/en-us/windows/win32/direct3d12/memory-aliasing-and-data-inheritance#data-inheritance
+Result DeviceVK::GetSharedMemoryHandle(VkDeviceMemory memory, uint64_t size, void*& exportedHandle, SharedHandle& sharedHandle) {
+    sharedHandle = {};
+    sharedHandle.size = size;
 
-    if (!hasVideoUsage && formatProps.blockWidth > 1 && (textureDesc.usage & TextureUsageBits::SHADER_RESOURCE_STORAGE))
-        flags |= VK_IMAGE_CREATE_BLOCK_TEXEL_VIEW_COMPATIBLE_BIT; // format can be used to create a view with an uncompressed format (1 texel covers 1 block)
+#ifdef VK_USE_PLATFORM_WIN32_KHR
+    ExclusiveScope lock(m_SharedHandleLock);
 
-    if (textureDesc.layerNum >= 6 && textureDesc.width == textureDesc.height)
-        flags |= VK_IMAGE_CREATE_CUBE_COMPATIBLE_BIT; // allow cube maps
+    if (!exportedHandle) {
+        VkMemoryGetWin32HandleInfoKHR getInfo = {VK_STRUCTURE_TYPE_MEMORY_GET_WIN32_HANDLE_INFO_KHR};
+        getInfo.memory = memory;
+        getInfo.handleType = SHARED_MEMORY_HANDLE_TYPE;
 
-    if (textureDesc.type == TextureType::TEXTURE_3D && m_IsSupported.imageView2DOn3D && !(textureDesc.usage & TextureUsageBits::SPARSE))
-        flags |= VK_IMAGE_CREATE_2D_ARRAY_COMPATIBLE_BIT; // allow 3D demotion to a set of layers (not allowed with sparse binding) // TODO: hook up "VK_EXT_image_2d_view_of_3d"?
+        HANDLE handle = nullptr;
+        VkResult vkResult = m_VK.GetMemoryWin32HandleKHR(m_Device, &getInfo, &handle);
+        NRI_RETURN_ON_BAD_VKRESULT(this, vkResult, "vkGetMemoryWin32HandleKHR");
 
-    if (m_Desc.tiers.sampleLocations && formatProps.isDepth)
-        flags |= VK_IMAGE_CREATE_SAMPLE_LOCATIONS_COMPATIBLE_DEPTH_BIT_EXT;
-
-    if (textureDesc.usage & TextureUsageBits::SPARSE)
-        flags |= VK_IMAGE_CREATE_SPARSE_BINDING_BIT | VK_IMAGE_CREATE_SPARSE_RESIDENCY_BIT | VK_IMAGE_CREATE_SPARSE_ALIASED_BIT;
-
-    VkImageUsageFlags usage = GetImageUsageFlags(textureDesc.usage);
-    bool hasVideoDpbUsage = (usage & (VK_IMAGE_USAGE_VIDEO_DECODE_DPB_BIT_KHR | VK_IMAGE_USAGE_VIDEO_ENCODE_DPB_BIT_KHR)) != 0;
-    if (hasVideoUsage && !hasVideoDpbUsage)
-        flags |= VK_IMAGE_CREATE_VIDEO_PROFILE_INDEPENDENT_BIT_KHR;
-
-    info = {VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
-    info.flags = flags;
-    info.imageType = ::GetImageType(textureDesc.type);
-    info.format = ::GetVkFormat(textureDesc.format, true);
-    info.extent.width = textureDesc.width;
-    info.extent.height = std::max(textureDesc.height, (Dim_t)1);
-    info.extent.depth = std::max(textureDesc.depth, (Dim_t)1);
-    info.mipLevels = std::max(textureDesc.mipNum, (Dim_t)1);
-    info.arrayLayers = std::max(textureDesc.layerNum, (Dim_t)1);
-    info.samples = (VkSampleCountFlagBits)std::max(textureDesc.sampleNum, (Sample_t)1);
-    info.tiling = VK_IMAGE_TILING_OPTIMAL;
-    info.usage = usage;
-    if ((textureDesc.usage & TextureUsageBits::HOST_TRANSFER) && m_IsSupported.hostImageCopy)
-        info.usage |= VK_IMAGE_USAGE_HOST_TRANSFER_BIT_EXT;
-    info.sharingMode = (m_NumActiveFamilyIndices <= 1 || textureDesc.sharingMode == SharingMode::EXCLUSIVE) ? VK_SHARING_MODE_EXCLUSIVE : VK_SHARING_MODE_CONCURRENT;
-    info.queueFamilyIndexCount = m_NumActiveFamilyIndices;
-    info.pQueueFamilyIndices = m_ActiveQueueFamilyIndices.data();
-    info.initialLayout = (IsMemoryZeroInitializationEnabled() && !(textureDesc.usage & TextureUsageBits::SPARSE)) ? VK_IMAGE_LAYOUT_ZERO_INITIALIZED_EXT : VK_IMAGE_LAYOUT_UNDEFINED; // newly bound tiles hold undefined data
-}
-
-void DeviceVK::AppendVideoProfileList(const TextureDesc& textureDesc, VkImageCreateInfo& info, VideoResourceProfileListVK& videoProfiles) const {
-    bool isVideoDecode = (textureDesc.usage & TextureUsageBits::VIDEO_DECODE) != 0;
-    bool isVideoEncode = (textureDesc.usage & TextureUsageBits::VIDEO_ENCODE) != 0;
-
-    if (!isVideoDecode && !isVideoEncode)
-        return;
-
-    videoProfiles.Fill(isVideoDecode, isVideoEncode, textureDesc.format, textureDesc.videoCodec, textureDesc.videoAV1FilmGrain, GetVideoCodecOperations(isVideoDecode, isVideoEncode));
-
-    if (videoProfiles.list.profileCount) {
-        videoProfiles.list.pNext = info.pNext;
-        info.pNext = &videoProfiles.list;
-    }
-}
-
-void DeviceVK::FillCreateInfo(const SamplerDesc& samplerDesc, VkSamplerCreateInfo& info, VkSamplerReductionModeCreateInfo& reductionModeInfo, VkSamplerCustomBorderColorCreateInfoEXT& borderColorInfo) const {
-    info = {VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO};
-    info.magFilter = GetFilter(samplerDesc.filters.mag);
-    info.minFilter = GetFilter(samplerDesc.filters.min);
-    info.mipmapMode = GetSamplerMipmapMode(samplerDesc.filters.mip);
-    info.addressModeU = GetSamplerAddressMode(samplerDesc.addressModes.u);
-    info.addressModeV = GetSamplerAddressMode(samplerDesc.addressModes.v);
-    info.addressModeW = GetSamplerAddressMode(samplerDesc.addressModes.w);
-    info.mipLodBias = samplerDesc.mipBias;
-    info.anisotropyEnable = VkBool32(samplerDesc.anisotropy > 1.0f);
-    info.maxAnisotropy = (float)samplerDesc.anisotropy;
-    info.compareEnable = VkBool32(samplerDesc.compareOp != CompareOp::NONE);
-    info.compareOp = GetCompareOp(samplerDesc.compareOp);
-    info.minLod = samplerDesc.mipMin;
-    info.maxLod = samplerDesc.mipMax;
-    info.unnormalizedCoordinates = samplerDesc.unnormalizedCoordinates ? VK_TRUE : VK_FALSE;
-    PNEXTCHAIN_DECLARE(info.pNext);
-
-    reductionModeInfo = {VK_STRUCTURE_TYPE_SAMPLER_REDUCTION_MODE_CREATE_INFO};
-    if (m_Desc.features.filterOpMinMax) {
-        reductionModeInfo.reductionMode = GetFilterExt(samplerDesc.filters.op);
-
-        PNEXTCHAIN_APPEND_STRUCT(reductionModeInfo);
+        exportedHandle = handle;
     }
 
-    borderColorInfo = {VK_STRUCTURE_TYPE_SAMPLER_CUSTOM_BORDER_COLOR_CREATE_INFO_EXT};
-    const Color& borderColor = samplerDesc.borderColor;
-    if (borderColor.ui.x == 0 && borderColor.ui.y == 0 && borderColor.ui.z == 0 && borderColor.ui.w == 0)
-        info.borderColor = samplerDesc.isInteger ? VK_BORDER_COLOR_INT_TRANSPARENT_BLACK : VK_BORDER_COLOR_FLOAT_TRANSPARENT_BLACK;
-    else if (samplerDesc.isInteger && borderColor.ui.x == 1 && borderColor.ui.y == 1 && borderColor.ui.z == 1 && borderColor.ui.w == 1)
-        info.borderColor = VK_BORDER_COLOR_INT_OPAQUE_WHITE;
-    else if (samplerDesc.isInteger && borderColor.ui.x == 0 && borderColor.ui.y == 0 && borderColor.ui.z == 0 && borderColor.ui.w == 1)
-        info.borderColor = VK_BORDER_COLOR_INT_OPAQUE_BLACK;
-    else if (!samplerDesc.isInteger && borderColor.f.x == 1.0f && borderColor.f.y == 1.0f && borderColor.f.z == 1.0f && borderColor.f.w == 1.0f)
-        info.borderColor = VK_BORDER_COLOR_FLOAT_OPAQUE_WHITE;
-    else if (!samplerDesc.isInteger && borderColor.f.x == 0.0f && borderColor.f.y == 0.0f && borderColor.f.z == 0.0f && borderColor.f.w == 1.0f)
-        info.borderColor = VK_BORDER_COLOR_FLOAT_OPAQUE_BLACK;
-    else if (m_IsSupported.customBorderColor) {
-        info.borderColor = samplerDesc.isInteger ? VK_BORDER_COLOR_INT_CUSTOM_EXT : VK_BORDER_COLOR_FLOAT_CUSTOM_EXT;
+    return DuplicateSharedHandle(*this, exportedHandle, sharedHandle);
+#else
+    MaybeUnused(exportedHandle); // each FD export is independent
 
-        static_assert(sizeof(VkClearColorValue) == sizeof(samplerDesc.borderColor), "Unexpected sizeof");
-        memcpy(&borderColorInfo.customBorderColor, &samplerDesc.borderColor, sizeof(borderColorInfo.customBorderColor));
+    VkMemoryGetFdInfoKHR getInfo = {VK_STRUCTURE_TYPE_MEMORY_GET_FD_INFO_KHR};
+    getInfo.memory = memory;
+    getInfo.handleType = SHARED_MEMORY_HANDLE_TYPE;
 
-        PNEXTCHAIN_APPEND_STRUCT(borderColorInfo);
-    }
+    int fd = -1;
+    VkResult vkResult = m_VK.GetMemoryFdKHR(m_Device, &getInfo, &fd);
+    NRI_RETURN_ON_BAD_VKRESULT(this, vkResult, "vkGetMemoryFdKHR");
+
+    sharedHandle.handle = (void*)(intptr_t)fd;
+    sharedHandle.type = SharedHandleType::OPAQUE_FD;
+
+    return Result::SUCCESS;
+#endif
 }
 
-void DeviceVK::GetMemoryDesc2(const BufferDesc& bufferDesc, MemoryLocation memoryLocation, MemoryDesc& memoryDesc) const {
-    VkBufferCreateInfo createInfo = {VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
-    FillCreateInfo(bufferDesc, createInfo);
+Result DeviceVK::GetSharedSemaphoreHandle(VkSemaphore semaphore, void*& exportedHandle, SharedHandle& sharedHandle) {
+    sharedHandle = {};
 
-    VkMemoryDedicatedRequirements dedicatedRequirements = {VK_STRUCTURE_TYPE_MEMORY_DEDICATED_REQUIREMENTS};
-    const auto& vk = GetDispatchTable();
+#ifdef VK_USE_PLATFORM_WIN32_KHR
+    ExclusiveScope lock(m_SharedHandleLock);
 
-    VkMemoryRequirements2 requirements = {VK_STRUCTURE_TYPE_MEMORY_REQUIREMENTS_2};
-    requirements.pNext = &dedicatedRequirements;
+    if (!exportedHandle) {
+        VkSemaphoreGetWin32HandleInfoKHR getInfo = {VK_STRUCTURE_TYPE_SEMAPHORE_GET_WIN32_HANDLE_INFO_KHR};
+        getInfo.semaphore = semaphore;
+        getInfo.handleType = SHARED_SEMAPHORE_HANDLE_TYPE;
 
-    VkDeviceBufferMemoryRequirements bufferMemoryRequirements = {VK_STRUCTURE_TYPE_DEVICE_BUFFER_MEMORY_REQUIREMENTS};
-    bufferMemoryRequirements.pCreateInfo = &createInfo;
+        HANDLE handle = nullptr;
+        VkResult vkResult = m_VK.GetSemaphoreWin32HandleKHR(m_Device, &getInfo, &handle);
+        NRI_RETURN_ON_BAD_VKRESULT(this, vkResult, "vkGetSemaphoreWin32HandleKHR");
 
-    vk.GetDeviceBufferMemoryRequirements(m_Device, &bufferMemoryRequirements, &requirements);
-
-    if (bufferDesc.usage & BufferUsageBits::SCRATCH) {
-        VkDeviceSize scratchBufferOffset = m_Desc.memoryAlignment.scratchBufferOffset;
-        requirements.memoryRequirements.alignment = std::max(requirements.memoryRequirements.alignment, scratchBufferOffset);
+        exportedHandle = handle;
     }
 
-    memoryDesc = {};
-    GetMemoryDesc(memoryLocation, requirements.memoryRequirements, dedicatedRequirements, memoryDesc);
+    return DuplicateSharedHandle(*this, exportedHandle, sharedHandle);
+#else
+    MaybeUnused(exportedHandle); // each FD export is independent
+
+    VkSemaphoreGetFdInfoKHR getInfo = {VK_STRUCTURE_TYPE_SEMAPHORE_GET_FD_INFO_KHR};
+    getInfo.semaphore = semaphore;
+    getInfo.handleType = SHARED_SEMAPHORE_HANDLE_TYPE;
+
+    int fd = -1;
+    VkResult vkResult = m_VK.GetSemaphoreFdKHR(m_Device, &getInfo, &fd);
+    NRI_RETURN_ON_BAD_VKRESULT(this, vkResult, "vkGetSemaphoreFdKHR");
+
+    sharedHandle.handle = (void*)(intptr_t)fd;
+    sharedHandle.type = SharedHandleType::OPAQUE_FD;
+
+    return Result::SUCCESS;
+#endif
 }
 
-void DeviceVK::GetMemoryDesc2(const TextureDesc& textureDesc, MemoryLocation memoryLocation, MemoryDesc& memoryDesc) const {
+NRI_INLINE VkRenderPass DeviceVK::GetOrCreateRenderPass(const RenderPassDesc& desc) {
+    ExclusiveScope lock(m_Lock);
+
+    for (const RenderPassCacheEntry& entry : m_RenderPasses) {
+        if (entry.desc == desc)
+            return entry.handle;
+    }
+
+    Vector<VkAttachmentDescription2> attachments(GetStdAllocator());
+    Vector<VkAttachmentReference2> colors(GetStdAllocator());
+    Vector<VkAttachmentReference2> colorResolves(GetStdAllocator());
+    Vector<VkAttachmentReference2> inputs(GetStdAllocator());
+    Vector<uint32_t> colorAttachmentIndices(GetStdAllocator());
+    attachments.reserve(desc.colors.size() + desc.colorResolves.size() + 4);
+    colors.reserve(desc.colors.size());
+    colorResolves.reserve(desc.colorResolves.size());
+    inputs.reserve(desc.inputAttachmentIndices.size());
+    colorAttachmentIndices.reserve(desc.colors.size());
+
+    auto addAttachment = [&](const RenderPassAttachmentDesc& attachmentDesc) {
+        VkAttachmentDescription2& attachment = attachments.emplace_back();
+        attachment = {VK_STRUCTURE_TYPE_ATTACHMENT_DESCRIPTION_2};
+        attachment.format = attachmentDesc.format;
+        attachment.samples = attachmentDesc.sampleNum;
+        attachment.loadOp = attachmentDesc.loadOp;
+        attachment.storeOp = attachmentDesc.storeOp;
+        attachment.stencilLoadOp = attachmentDesc.stencilLoadOp;
+        attachment.stencilStoreOp = attachmentDesc.stencilStoreOp;
+        attachment.initialLayout = attachmentDesc.layout;
+        attachment.finalLayout = attachmentDesc.layout;
+
+        return (uint32_t)attachments.size() - 1;
+    };
+
+    for (uint32_t i = 0; i < (uint32_t)desc.colors.size(); i++) {
+        uint32_t attachmentIndex = addAttachment(desc.colors[i]);
+
+        VkAttachmentReference2& color = colors.emplace_back();
+        color = {VK_STRUCTURE_TYPE_ATTACHMENT_REFERENCE_2};
+        color.attachment = attachmentIndex;
+        color.layout = desc.colors[i].layout;
+        color.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
+
+        colorAttachmentIndices.push_back(attachmentIndex);
+    }
+
+    for (uint32_t i = 0; i < (uint32_t)desc.inputAttachmentIndices.size(); i++) {
+        uint32_t index = desc.inputAttachmentIndices[i];
+        bool isUsed = index != RENDER_PASS_UNUSED_ATTACHMENT && index < colorAttachmentIndices.size();
+
+        VkAttachmentReference2& input = inputs.emplace_back();
+        input = {VK_STRUCTURE_TYPE_ATTACHMENT_REFERENCE_2};
+        input.attachment = isUsed ? colorAttachmentIndices[index] : VK_ATTACHMENT_UNUSED;
+        input.layout = isUsed ? desc.colors[index].layout : VK_IMAGE_LAYOUT_UNDEFINED;
+        input.aspectMask = isUsed ? VK_IMAGE_ASPECT_COLOR_BIT : 0;
+    }
+
+    for (uint32_t i = 0; i < (uint32_t)desc.colorResolves.size(); i++) {
+        VkAttachmentReference2& colorResolve = colorResolves.emplace_back();
+        colorResolve = {VK_STRUCTURE_TYPE_ATTACHMENT_REFERENCE_2};
+
+        if (desc.colorResolves[i].format == VK_FORMAT_UNDEFINED) {
+            colorResolve.attachment = VK_ATTACHMENT_UNUSED;
+            colorResolve.layout = VK_IMAGE_LAYOUT_UNDEFINED;
+        } else {
+            colorResolve.attachment = addAttachment(desc.colorResolves[i]);
+            colorResolve.layout = desc.colorResolves[i].layout;
+            colorResolve.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
+        }
+    }
+
+    VkAttachmentReference2 depthStencil = {VK_STRUCTURE_TYPE_ATTACHMENT_REFERENCE_2};
+    if (desc.hasDepth)
+        depthStencil.attachment = addAttachment(desc.depth);
+    else if (desc.hasStencil)
+        depthStencil.attachment = addAttachment(desc.stencil);
+    else
+        depthStencil.attachment = VK_ATTACHMENT_UNUSED;
+
+    if (desc.hasDepth)
+        depthStencil.layout = desc.depth.layout;
+    else if (desc.hasStencil)
+        depthStencil.layout = desc.stencil.layout;
+    else
+        depthStencil.layout = VK_IMAGE_LAYOUT_UNDEFINED;
+
+    if (desc.hasDepth)
+        depthStencil.aspectMask |= VK_IMAGE_ASPECT_DEPTH_BIT;
+    if (desc.hasStencil)
+        depthStencil.aspectMask |= VK_IMAGE_ASPECT_STENCIL_BIT;
+
+    VkAttachmentReference2 depthStencilResolve = {VK_STRUCTURE_TYPE_ATTACHMENT_REFERENCE_2};
+    if (desc.hasDepthResolve) {
+        depthStencilResolve.attachment = addAttachment(desc.depthResolve);
+        depthStencilResolve.layout = desc.depthResolve.layout;
+    } else if (desc.hasStencilResolve) {
+        depthStencilResolve.attachment = addAttachment(desc.stencilResolve);
+        depthStencilResolve.layout = desc.stencilResolve.layout;
+    } else
+        depthStencilResolve.attachment = VK_ATTACHMENT_UNUSED;
+
+    if (desc.hasDepthResolve)
+        depthStencilResolve.aspectMask |= VK_IMAGE_ASPECT_DEPTH_BIT;
+    if (desc.hasStencilResolve)
+        depthStencilResolve.aspectMask |= VK_IMAGE_ASPECT_STENCIL_BIT;
+
+    VkAttachmentReference2 shadingRate = {VK_STRUCTURE_TYPE_ATTACHMENT_REFERENCE_2};
+    if (desc.hasShadingRate) {
+        shadingRate.attachment = addAttachment(desc.shadingRate);
+        shadingRate.layout = desc.shadingRate.layout;
+    }
+
+    VkSubpassDescriptionDepthStencilResolve depthStencilResolveInfo = {VK_STRUCTURE_TYPE_SUBPASS_DESCRIPTION_DEPTH_STENCIL_RESOLVE};
+    if (desc.hasDepthResolve || desc.hasStencilResolve) {
+        depthStencilResolveInfo.depthResolveMode = desc.hasDepthResolve ? desc.depthResolveMode : VK_RESOLVE_MODE_NONE;
+        depthStencilResolveInfo.stencilResolveMode = desc.hasStencilResolve ? desc.stencilResolveMode : VK_RESOLVE_MODE_NONE;
+        depthStencilResolveInfo.pDepthStencilResolveAttachment = &depthStencilResolve;
+    }
+
+    VkFragmentShadingRateAttachmentInfoKHR shadingRateInfo = {VK_STRUCTURE_TYPE_FRAGMENT_SHADING_RATE_ATTACHMENT_INFO_KHR};
+    if (desc.hasShadingRate) {
+        uint32_t tileSize = m_Desc.other.shadingRateAttachmentTileSize;
+        shadingRateInfo.pFragmentShadingRateAttachment = &shadingRate;
+        shadingRateInfo.shadingRateAttachmentTexelSize = {tileSize, tileSize};
+    }
+
+    VkSubpassDescription2 subpass = {VK_STRUCTURE_TYPE_SUBPASS_DESCRIPTION_2};
+    subpass.pipelineBindPoint = VK_PIPELINE_BIND_POINT_GRAPHICS;
+    subpass.viewMask = desc.viewMask;
+    subpass.colorAttachmentCount = (uint32_t)colors.size();
+    subpass.pColorAttachments = colors.data();
+    subpass.inputAttachmentCount = (uint32_t)inputs.size();
+    subpass.pInputAttachments = inputs.empty() ? nullptr : inputs.data();
+    subpass.pResolveAttachments = colorResolves.empty() ? nullptr : colorResolves.data();
+    subpass.pDepthStencilAttachment = depthStencil.attachment == VK_ATTACHMENT_UNUSED ? nullptr : &depthStencil;
+
+    PNEXTCHAIN_DECLARE(subpass.pNext);
+
+    if (desc.hasDepthResolve || desc.hasStencilResolve)
+        PNEXTCHAIN_APPEND_STRUCT(depthStencilResolveInfo);
+
+    if (desc.hasShadingRate)
+        PNEXTCHAIN_APPEND_STRUCT(shadingRateInfo);
+
+    VkSubpassDependency2 dependencies[2] = {};
+    uint32_t dependencyNum = 0;
+
+    if (!inputs.empty()) {
+        VkSubpassDependency2& selfDependency = dependencies[dependencyNum++];
+        selfDependency = {VK_STRUCTURE_TYPE_SUBPASS_DEPENDENCY_2};
+        selfDependency.srcSubpass = 0;
+        selfDependency.dstSubpass = 0;
+        selfDependency.srcStageMask = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
+        selfDependency.dstStageMask = VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT;
+        selfDependency.srcAccessMask = VK_ACCESS_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
+        selfDependency.dstAccessMask = VK_ACCESS_INPUT_ATTACHMENT_READ_BIT;
+        selfDependency.dependencyFlags = VK_DEPENDENCY_BY_REGION_BIT;
+    }
+
+    if (desc.hasShadingRate) {
+        VkSubpassDependency2& dependency = dependencies[dependencyNum++];
+        dependency = {VK_STRUCTURE_TYPE_SUBPASS_DEPENDENCY_2};
+        dependency.srcSubpass = VK_SUBPASS_EXTERNAL;
+        dependency.dstSubpass = 0;
+        dependency.srcStageMask = VK_PIPELINE_STAGE_ALL_COMMANDS_BIT;
+        dependency.dstStageMask = VK_PIPELINE_STAGE_FRAGMENT_SHADING_RATE_ATTACHMENT_BIT_KHR;
+        dependency.srcAccessMask = VK_ACCESS_MEMORY_WRITE_BIT;
+        dependency.dstAccessMask = VK_ACCESS_FRAGMENT_SHADING_RATE_ATTACHMENT_READ_BIT_KHR;
+    }
+
+    VkRenderPassCreateInfo2 renderPassInfo = {VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO_2};
+    renderPassInfo.attachmentCount = (uint32_t)attachments.size();
+    renderPassInfo.pAttachments = attachments.data();
+    renderPassInfo.subpassCount = 1;
+    renderPassInfo.pSubpasses = &subpass;
+    renderPassInfo.dependencyCount = dependencyNum;
+    renderPassInfo.pDependencies = dependencyNum ? dependencies : nullptr;
+
+    if (desc.viewMask) {
+        renderPassInfo.correlatedViewMaskCount = 1;
+        renderPassInfo.pCorrelatedViewMasks = &desc.viewMask;
+    }
+
+    VkRenderPass renderPass = VK_NULL_HANDLE;
+    VkResult vkResult = m_VK.CreateRenderPass2(m_Device, &renderPassInfo, m_AllocationCallbackPtr, &renderPass);
+    if (vkResult < 0) {
+        Result result = GetResultFromVkResult(vkResult);
+        ReportMessage(Message::ERROR, result, __FILE__, __LINE__, "vkCreateRenderPass2(): failed, result = 0x%08X (%d)!", vkResult, vkResult);
+
+        return VK_NULL_HANDLE;
+    }
+
+    RenderPassCacheEntry& entry = m_RenderPasses.emplace_back(GetStdAllocator());
+    CopyRenderPassDesc(entry.desc, desc);
+    entry.handle = renderPass;
+
+    return renderPass;
+}
+
+NRI_INLINE VkFramebuffer DeviceVK::GetOrCreateFramebuffer(const FramebufferDesc& desc) {
+    ExclusiveScope lock(m_Lock);
+
+    for (const FramebufferCacheEntry& entry : m_Framebuffers) {
+        if (entry.handle && entry.desc == desc)
+            return entry.handle;
+    }
+
+    VkFramebufferCreateInfo framebufferInfo = {VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO};
+    framebufferInfo.renderPass = desc.renderPass;
+    framebufferInfo.attachmentCount = (uint32_t)desc.attachments.size();
+    framebufferInfo.pAttachments = desc.attachments.data();
+    framebufferInfo.width = desc.width;
+    framebufferInfo.height = desc.height;
+    framebufferInfo.layers = desc.layerNum;
+
+    VkFramebuffer framebuffer = VK_NULL_HANDLE;
+    VkResult vkResult = m_VK.CreateFramebuffer(m_Device, &framebufferInfo, m_AllocationCallbackPtr, &framebuffer);
+    if (vkResult < 0) {
+        Result result = GetResultFromVkResult(vkResult);
+        ReportMessage(Message::ERROR, result, __FILE__, __LINE__, "vkCreateFramebuffer(): failed, result = 0x%08X (%d)!", vkResult, vkResult);
+
+        return VK_NULL_HANDLE;
+    }
+
+    FramebufferCacheEntry* cacheEntry = nullptr;
+    for (FramebufferCacheEntry& entry : m_Framebuffers) {
+        if (!entry.handle) {
+            cacheEntry = &entry;
+            break;
+        }
+    }
+
+    if (!cacheEntry)
+        cacheEntry = &m_Framebuffers.emplace_back(GetStdAllocator());
+
+    CopyFramebufferDesc(cacheEntry->desc, desc);
+    cacheEntry->handle = framebuffer;
+
+    return framebuffer;
+}
+
+NRI_INLINE void DeviceVK::SetDebugName(const char* name) {
+    SetDebugNameToTrivialObject(VK_OBJECT_TYPE_DEVICE, (uint64_t)m_Device, name);
+}
+
+void DeviceVK::Destruct() {
+    Destroy(GetAllocationCallbacks(), this);
+}
+
+Result DeviceVK::ReportDeviceLostInfo(DeviceLostDump& deviceLostDump) {
+    deviceLostDump = {};
+
+    if (!m_IsSupported.deviceFault)
+        return Result::UNSUPPORTED;
+
+    ExclusiveScope lock(m_DeviceLostLock);
+
+    if (m_IsDeviceLostInfoReported) {
+        deviceLostDump = m_DeviceLostDump;
+
+        return Result::SUCCESS;
+    }
+
+    VkDeviceFaultCountsEXT faultCounts = {VK_STRUCTURE_TYPE_DEVICE_FAULT_COUNTS_EXT};
+    VkResult vkResult = m_VK.GetDeviceFaultInfoEXT(m_Device, &faultCounts, nullptr);
+    if (vkResult < 0)
+        return GetResultFromVkResult(vkResult);
+
+    Scratch<VkDeviceFaultAddressInfoEXT> addressInfos = NRI_ALLOCATE_SCRATCH(*this, VkDeviceFaultAddressInfoEXT, faultCounts.addressInfoCount);
+    Scratch<VkDeviceFaultVendorInfoEXT> vendorInfos = NRI_ALLOCATE_SCRATCH(*this, VkDeviceFaultVendorInfoEXT, faultCounts.vendorInfoCount);
+    if ((faultCounts.addressInfoCount && !addressInfos) || (faultCounts.vendorInfoCount && !vendorInfos))
+        return Result::OUT_OF_MEMORY;
+
+    if (!m_IsSupported.deviceFaultVendorBinary)
+        faultCounts.vendorBinarySize = 0;
+
+    const AllocationCallbacks& allocationCallbacks = GetAllocationCallbacks();
+    uint8_t* deviceLostData = nullptr;
+    if (faultCounts.vendorBinarySize) {
+        deviceLostData = (uint8_t*)allocationCallbacks.Allocate(allocationCallbacks.userArg, (size_t)faultCounts.vendorBinarySize, alignof(uint8_t));
+        if (!deviceLostData) {
+            return Result::OUT_OF_MEMORY;
+        }
+    }
+
+    VkDeviceFaultInfoEXT faultInfo = {VK_STRUCTURE_TYPE_DEVICE_FAULT_INFO_EXT};
+    faultInfo.pAddressInfos = addressInfos;
+    faultInfo.pVendorInfos = vendorInfos;
+    faultInfo.pVendorBinaryData = deviceLostData;
+
+    vkResult = m_VK.GetDeviceFaultInfoEXT(m_Device, &faultCounts, &faultInfo);
+    if (vkResult < 0) {
+        if (deviceLostData)
+            allocationCallbacks.Free(allocationCallbacks.userArg, deviceLostData);
+
+        return GetResultFromVkResult(vkResult);
+    }
+
+    if (vkResult == VK_INCOMPLETE) {
+        if (deviceLostData)
+            allocationCallbacks.Free(allocationCallbacks.userArg, deviceLostData);
+
+        NRI_REPORT_WARNING(this, "Device lost data is incomplete");
+
+        return Result::FAILURE;
+    }
+
+    if (!faultCounts.vendorBinarySize && deviceLostData) {
+        allocationCallbacks.Free(allocationCallbacks.userArg, deviceLostData);
+        deviceLostData = nullptr;
+    }
+
+    m_DeviceLostDump = {deviceLostData, faultCounts.vendorBinarySize};
+    m_IsDeviceLostInfoReported = true;
+
+    deviceLostDump = m_DeviceLostDump;
+
+    NRI_REPORT_DEVICE_LOST_INFO(this,
+        "[DeviceLost] description=%s addressInfoCount=%u vendorInfoCount=%u",
+        faultInfo.description,
+        faultCounts.addressInfoCount,
+        faultCounts.vendorInfoCount);
+
+    for (uint32_t i = 0; i < faultCounts.addressInfoCount; i++) {
+        const VkDeviceFaultAddressInfoEXT& addressInfo = addressInfos[i];
+        NRI_REPORT_DEVICE_LOST_INFO(this,
+            "[DeviceLost]   Address[%u]: type=%s address=0x%016" PRIX64 " precision=0x%016" PRIX64,
+            i,
+            GetDeviceLostAddressTypeName(addressInfo.addressType),
+            addressInfo.reportedAddress,
+            addressInfo.addressPrecision);
+    }
+
+    for (uint32_t i = 0; i < faultCounts.vendorInfoCount; i++) {
+        const VkDeviceFaultVendorInfoEXT& vendorInfo = vendorInfos[i];
+        NRI_REPORT_DEVICE_LOST_INFO(this,
+            "[DeviceLost]   VendorInfo[%u]: code=0x%016" PRIX64 " data=0x%016" PRIX64 " description=%s",
+            i,
+            vendorInfo.vendorFaultCode,
+            vendorInfo.vendorFaultData,
+            vendorInfo.description);
+    }
+
+    if (faultCounts.vendorBinarySize)
+        NRI_REPORT_DEVICE_LOST_INFO(this, "[DeviceLost] vendorBinarySize=%" PRIu64, faultCounts.vendorBinarySize);
+
+    return Result::SUCCESS;
+}
+
+NRI_INLINE void DeviceVK::CopyDescriptorRanges(const CopyDescriptorRangeDesc* copyDescriptorRangeDescs, uint32_t copyDescriptorRangeDescNum) {
+    Scratch<VkCopyDescriptorSet> copies = NRI_ALLOCATE_SCRATCH(*this, VkCopyDescriptorSet, copyDescriptorRangeDescNum);
+    for (uint32_t i = 0; i < copyDescriptorRangeDescNum; i++) {
+        const CopyDescriptorRangeDesc& copyDescriptorSetDesc = copyDescriptorRangeDescs[i];
+        const DescriptorSetVK& dst = *(DescriptorSetVK*)copyDescriptorSetDesc.dstDescriptorSet;
+        const DescriptorSetVK& src = *(DescriptorSetVK*)copyDescriptorSetDesc.srcDescriptorSet;
+        const DescriptorRangeDesc& dstRangeDesc = dst.GetDesc()->ranges[copyDescriptorSetDesc.dstRangeIndex];
+        const DescriptorRangeDesc& srcRangeDesc = src.GetDesc()->ranges[copyDescriptorSetDesc.srcRangeIndex];
+        bool isSrcArray = srcRangeDesc.flags & (DescriptorRangeBits::ARRAY | DescriptorRangeBits::VARIABLE_SIZED_ARRAY);
+        bool isDstArray = dstRangeDesc.flags & (DescriptorRangeBits::ARRAY | DescriptorRangeBits::VARIABLE_SIZED_ARRAY);
+
+        VkCopyDescriptorSet& copy = copies[i];
+        copy = {VK_STRUCTURE_TYPE_COPY_DESCRIPTOR_SET};
+        copy.srcSet = src.GetHandle();
+        copy.srcBinding = srcRangeDesc.baseRegisterIndex;
+        copy.dstSet = dst.GetHandle();
+        copy.dstBinding = dstRangeDesc.baseRegisterIndex;
+        copy.descriptorCount = copyDescriptorSetDesc.descriptorNum;
+
+        if (isSrcArray)
+            copy.srcArrayElement = copyDescriptorSetDesc.srcBaseDescriptor;
+        else
+            copy.srcBinding += copyDescriptorSetDesc.srcBaseDescriptor;
+
+        if (isDstArray)
+            copy.dstArrayElement = copyDescriptorSetDesc.dstBaseDescriptor;
+        else
+            copy.dstBinding += copyDescriptorSetDesc.dstBaseDescriptor;
+    }
+
+    m_VK.UpdateDescriptorSets(m_Device, 0, nullptr, copyDescriptorRangeDescNum, copies);
+}
+
+NRI_INLINE void DeviceVK::UpdateDescriptorRanges(const UpdateDescriptorRangeDesc* updateDescriptorRangeDescs, uint32_t updateDescriptorRangeDescNum) {
+    // Count and allocate scratch memory
+    size_t scratchOffset = updateDescriptorRangeDescNum * sizeof(VkWriteDescriptorSet);
+    size_t scratchSize = scratchOffset;
+    for (uint32_t i = 0; i < updateDescriptorRangeDescNum; i++) {
+        const UpdateDescriptorRangeDesc& updateDescriptorRangeDesc = updateDescriptorRangeDescs[i];
+        const DescriptorVK& descriptor0 = *(DescriptorVK*)updateDescriptorRangeDesc.descriptors[0];
+        DescriptorType descriptorType = descriptor0.GetType();
+        switch (descriptorType) {
+            case DescriptorType::SAMPLER:
+            case DescriptorType::TEXTURE:
+            case DescriptorType::STORAGE_TEXTURE:
+            case DescriptorType::INPUT_ATTACHMENT:
+                scratchSize += sizeof(VkDescriptorImageInfo) * updateDescriptorRangeDesc.descriptorNum;
+                break;
+            case DescriptorType::CONSTANT_BUFFER:
+            case DescriptorType::STRUCTURED_BUFFER:
+            case DescriptorType::STORAGE_STRUCTURED_BUFFER:
+                scratchSize += sizeof(VkDescriptorBufferInfo) * updateDescriptorRangeDesc.descriptorNum;
+                break;
+            case DescriptorType::BUFFER:
+            case DescriptorType::STORAGE_BUFFER:
+                scratchSize += sizeof(VkBufferView) * updateDescriptorRangeDesc.descriptorNum;
+                break;
+            case DescriptorType::ACCELERATION_STRUCTURE:
+                scratchSize += sizeof(VkAccelerationStructureKHR) * updateDescriptorRangeDesc.descriptorNum + sizeof(VkWriteDescriptorSetAccelerationStructureKHR);
+                break;
+            default:
+                NRI_CHECK(false, "Unexpected 'descriptorType'");
+                break;
+        }
+    }
+
+    Scratch<uint8_t> writes = NRI_ALLOCATE_SCRATCH(*this, uint8_t, scratchSize);
+
+    // Update ranges
+    for (uint32_t i = 0; i < updateDescriptorRangeDescNum; i++) {
+        const UpdateDescriptorRangeDesc& updateDescriptorRangeDesc = updateDescriptorRangeDescs[i];
+        const DescriptorSetVK& dst = *(DescriptorSetVK*)updateDescriptorRangeDesc.descriptorSet;
+        const DescriptorRangeDesc& rangeDesc = dst.GetDesc()->ranges[updateDescriptorRangeDesc.rangeIndex];
+        DescriptorType descriptorType = rangeDesc.descriptorType; // this may be MUTABLE
+        if (descriptorType == DescriptorType::MUTABLE) {
+            const DescriptorVK& descriptor0 = *(DescriptorVK*)updateDescriptorRangeDesc.descriptors[0];
+            descriptorType = descriptor0.GetType();
+        }
+
+        VkWriteDescriptorSet& write = *(VkWriteDescriptorSet*)(writes + i * sizeof(VkWriteDescriptorSet)); // must be first and consecutive in "scratch"
+        bool isArray = rangeDesc.flags & (DescriptorRangeBits::ARRAY | DescriptorRangeBits::VARIABLE_SIZED_ARRAY);
+
+        write = {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
+        write.dstSet = dst.GetHandle();
+        write.dstBinding = rangeDesc.baseRegisterIndex;
+        write.descriptorCount = updateDescriptorRangeDesc.descriptorNum;
+        write.descriptorType = GetDescriptorType(descriptorType);
+
+        if (isArray)
+            write.dstArrayElement = updateDescriptorRangeDesc.baseDescriptor;
+        else
+            write.dstBinding += updateDescriptorRangeDesc.baseDescriptor;
+
+        g_WriteFuncs[(uint32_t)descriptorType](write, scratchOffset, writes, updateDescriptorRangeDesc);
+    }
+
+    m_VK.UpdateDescriptorSets(m_Device, updateDescriptorRangeDescNum, (VkWriteDescriptorSet*)(writes + 0), 0, nullptr);
+}
+
+bool DeviceVK::IsSparseTextureSupported(const TextureDesc& textureDesc) const {
     VkImageCreateInfo createInfo = {VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
     FillCreateInfo(textureDesc, createInfo);
 
-    VkMemoryDedicatedRequirements dedicatedRequirements = {VK_STRUCTURE_TYPE_MEMORY_DEDICATED_REQUIREMENTS};
+    // Check the image format and dimensions
+    VkPhysicalDeviceImageFormatInfo2 imageInfo = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_IMAGE_FORMAT_INFO_2};
+    imageInfo.format = createInfo.format;
+    imageInfo.type = createInfo.imageType;
+    imageInfo.tiling = createInfo.tiling;
+    imageInfo.usage = createInfo.usage;
+    imageInfo.flags = createInfo.flags;
 
-    VkMemoryRequirements2 requirements = {VK_STRUCTURE_TYPE_MEMORY_REQUIREMENTS_2};
-    requirements.pNext = &dedicatedRequirements;
+    VkImageFormatProperties2 imageProps = {VK_STRUCTURE_TYPE_IMAGE_FORMAT_PROPERTIES_2};
+    VkResult vkResult = m_VK.GetPhysicalDeviceImageFormatProperties2(m_PhysicalDevice, &imageInfo, &imageProps);
+    const VkImageFormatProperties& limits = imageProps.imageFormatProperties;
 
-    VideoResourceProfileListVK videoProfiles = {};
-    AppendVideoProfileList(textureDesc, createInfo, videoProfiles);
+    if (vkResult != VK_SUCCESS || !(limits.sampleCounts & VK_SAMPLE_COUNT_1_BIT))
+        return false;
 
-    VkDeviceImageMemoryRequirements imageMemoryRequirements = {VK_STRUCTURE_TYPE_DEVICE_IMAGE_MEMORY_REQUIREMENTS};
-    imageMemoryRequirements.pCreateInfo = &createInfo;
+    if ((createInfo.mipLevels > limits.maxMipLevels) || (createInfo.arrayLayers > limits.maxArrayLayers))
+        return false;
+
+    if ((createInfo.extent.width > limits.maxExtent.width) || (createInfo.extent.height > limits.maxExtent.height) || (createInfo.extent.depth > limits.maxExtent.depth))
+        return false;
+
+    // NRI requires standard color blocks and does not expose sparse metadata
+    VkPhysicalDeviceSparseImageFormatInfo2 sparseInfo = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SPARSE_IMAGE_FORMAT_INFO_2};
+    sparseInfo.format = createInfo.format;
+    sparseInfo.type = createInfo.imageType;
+    sparseInfo.samples = VK_SAMPLE_COUNT_1_BIT;
+    sparseInfo.usage = createInfo.usage;
+    sparseInfo.tiling = createInfo.tiling;
+
+    std::array<VkSparseImageFormatProperties2, 4> sparseProps = {};
+
+    for (VkSparseImageFormatProperties2& props : sparseProps)
+        props = {VK_STRUCTURE_TYPE_SPARSE_IMAGE_FORMAT_PROPERTIES_2};
+
+    uint32_t sparsePropNum = (uint32_t)sparseProps.size();
+    m_VK.GetPhysicalDeviceSparseImageFormatProperties2(m_PhysicalDevice, &sparseInfo, &sparsePropNum, sparseProps.data());
+
+    bool hasColor = false;
+    bool hasUnsupported = false;
+
+    for (uint32_t i = 0; i < sparsePropNum; i++) {
+        const VkSparseImageFormatProperties& props = sparseProps[i].properties;
+        hasColor |= (props.aspectMask & VK_IMAGE_ASPECT_COLOR_BIT) != 0;
+        hasUnsupported |= (props.aspectMask & VK_IMAGE_ASPECT_METADATA_BIT) || (props.flags & VK_SPARSE_IMAGE_FORMAT_NONSTANDARD_BLOCK_SIZE_BIT);
+    }
+
+    return hasColor && !hasUnsupported;
+}
+
+NRI_INLINE Result DeviceVK::CreateCommittedBuffer(MemoryLocation memoryLocation, float priority, const BufferDesc& bufferDesc, Buffer*& buffer) {
+    Result result = CreateImplementation<BufferVK>(buffer, bufferDesc);
+
+    if (result == Result::SUCCESS)
+        result = ((BufferVK*)buffer)->AllocateAndBindMemory(memoryLocation, priority, true);
+
+    if (result != Result::SUCCESS) {
+        Destroy((BufferVK*)buffer);
+        buffer = nullptr;
+    }
+
+    return result;
+}
+
+NRI_INLINE Result DeviceVK::CreateCommittedTexture(MemoryLocation memoryLocation, float priority, const TextureDesc& textureDesc, Texture*& texture) {
+    Result result = CreateImplementation<TextureVK>(texture, textureDesc);
+
+    if (result == Result::SUCCESS)
+        result = ((TextureVK*)texture)->AllocateAndBindMemory(memoryLocation, priority, true);
+
+    if (result != Result::SUCCESS) {
+        Destroy((TextureVK*)texture);
+        texture = nullptr;
+    }
+
+    return result;
+}
+
+NRI_INLINE Result DeviceVK::CreatePlacedBuffer(Memory* memory, uint64_t offset, const BufferDesc& bufferDesc, Buffer*& buffer) {
+    Result result = CreateImplementation<BufferVK>(buffer, bufferDesc);
+
+    if (result == Result::SUCCESS) {
+        if (memory)
+            result = ((BufferVK*)buffer)->BindMemory(*(MemoryVK*)memory, offset, true);
+        else
+            result = ((BufferVK*)buffer)->AllocateAndBindMemory((MemoryLocation)offset, 0.0f, false);
+    }
+
+    if (result != Result::SUCCESS) {
+        Destroy((BufferVK*)buffer);
+        buffer = nullptr;
+    }
+
+    return result;
+}
+
+NRI_INLINE Result DeviceVK::CreatePlacedTexture(Memory* memory, uint64_t offset, const TextureDesc& textureDesc, Texture*& texture) {
+    Result result = CreateImplementation<TextureVK>(texture, textureDesc);
+
+    if (result == Result::SUCCESS) {
+        if (memory)
+            result = ((TextureVK*)texture)->BindMemory(*(MemoryVK*)memory, offset);
+        else
+            result = ((TextureVK*)texture)->AllocateAndBindMemory((MemoryLocation)offset, 0.0f, false);
+    }
+
+    if (result != Result::SUCCESS) {
+        Destroy((TextureVK*)texture);
+        texture = nullptr;
+    }
+
+    return result;
+}
+
+NRI_INLINE Result DeviceVK::CreateCommittedAccelerationStructure(MemoryLocation memoryLocation, float priority, const AccelerationStructureDesc& accelerationStructureDesc, AccelerationStructure*& accelerationStructure) {
+    Result result = CreateImplementation<AccelerationStructureVK>(accelerationStructure, accelerationStructureDesc);
+
+    if (result == Result::SUCCESS)
+        result = ((AccelerationStructureVK*)accelerationStructure)->AllocateAndBindMemory(memoryLocation, priority, true);
+
+    if (result != Result::SUCCESS) {
+        Destroy((AccelerationStructureVK*)accelerationStructure);
+        accelerationStructure = nullptr;
+    }
+
+    return result;
+}
+
+NRI_INLINE Result DeviceVK::CreateCommittedMicromap(MemoryLocation memoryLocation, float priority, const MicromapDesc& micromapDesc, Micromap*& micromap) {
+    Result result = CreateImplementation<MicromapVK>(micromap, micromapDesc);
+
+    if (result == Result::SUCCESS)
+        result = ((MicromapVK*)micromap)->AllocateAndBindMemory(memoryLocation, priority, true);
+
+    if (result != Result::SUCCESS) {
+        Destroy((MicromapVK*)micromap);
+        micromap = nullptr;
+    }
+
+    return result;
+}
+
+NRI_INLINE Result DeviceVK::CreatePlacedAccelerationStructure(Memory* memory, uint64_t offset, const AccelerationStructureDesc& accelerationStructureDesc, AccelerationStructure*& accelerationStructure) {
+    Result result = CreateImplementation<AccelerationStructureVK>(accelerationStructure, accelerationStructureDesc);
+
+    if (result == Result::SUCCESS) {
+        if (memory)
+            result = ((AccelerationStructureVK*)accelerationStructure)->BindMemory((MemoryVK*)memory, offset);
+        else
+            result = ((AccelerationStructureVK*)accelerationStructure)->AllocateAndBindMemory((MemoryLocation)offset, 0.0f, false);
+    }
+
+    if (result != Result::SUCCESS) {
+        Destroy((AccelerationStructureVK*)accelerationStructure);
+        accelerationStructure = nullptr;
+    }
+
+    return result;
+}
+
+NRI_INLINE Result DeviceVK::CreatePlacedMicromap(Memory* memory, uint64_t offset, const MicromapDesc& micromapDesc, Micromap*& micromap) {
+    Result result = CreateImplementation<MicromapVK>(micromap, micromapDesc);
+
+    if (result == Result::SUCCESS) {
+        if (memory)
+            result = ((MicromapVK*)micromap)->BindMemory((MemoryVK*)memory, offset);
+        else
+            result = ((MicromapVK*)micromap)->AllocateAndBindMemory((MemoryLocation)offset, 0.0f, false);
+    }
+
+    if (result != Result::SUCCESS) {
+        Destroy((MicromapVK*)micromap);
+        micromap = nullptr;
+    }
+
+    return result;
+}
+
+NRI_INLINE Result DeviceVK::GetQueue(QueueType queueType, uint32_t queueIndex, Queue*& queue) {
+    const auto& queueFamily = m_QueueFamilies[(uint32_t)queueType];
+    if (queueFamily.empty())
+        return Result::UNSUPPORTED;
+
+    if (queueIndex < queueFamily.size()) {
+        QueueVK* queueVK = m_QueueFamilies[(uint32_t)queueType].at(queueIndex);
+        queue = (Queue*)queueVK;
+
+        { // Update active family indices
+            ExclusiveScope lock(m_Lock);
+
+            uint32_t i = 0;
+            for (; i < m_NumActiveFamilyIndices; i++) {
+                if (m_ActiveQueueFamilyIndices[i] == queueVK->GetFamilyIndex())
+                    break;
+            }
+
+            if (i == m_NumActiveFamilyIndices)
+                m_ActiveQueueFamilyIndices[m_NumActiveFamilyIndices++] = queueVK->GetFamilyIndex();
+        }
+
+        return Result::SUCCESS;
+    }
+
+    return Result::INVALID_ARGUMENT;
+}
+
+NRI_INLINE Result DeviceVK::WaitIdle() {
+    // Don't use "vkDeviceWaitIdle" because it requires host access synchronization to all queues, better do it one by one instead
+    for (auto& queueFamily : m_QueueFamilies) {
+        for (auto queue : queueFamily) {
+            Result result = queue->WaitIdle();
+            if (result != Result::SUCCESS)
+                return result;
+        }
+    }
+
+    return Result::SUCCESS;
+}
+
+Result DeviceVK::UploadHostMemoryToTexture(QueueVK& queue, const UploadHostMemoryToTextureDesc* copyDescs, uint32_t copyDescNum) {
+    if (!copyDescNum)
+        return Result::SUCCESS;
+
+    const DispatchTable& vk = GetDispatchTable();
+    if (m_IsSupported.hostImageCopy) {
+        Scratch<VkMemoryToImageCopy> regions = NRI_ALLOCATE_SCRATCH(*this, VkMemoryToImageCopy, copyDescNum);
+        Scratch<uint32_t> sortedIndices = NRI_ALLOCATE_SCRATCH(*this, uint32_t, copyDescNum);
+        for (uint32_t i = 0; i < copyDescNum; i++)
+            sortedIndices[i] = i;
+        std::sort((uint32_t*)sortedIndices, (uint32_t*)sortedIndices + copyDescNum, [copyDescs](uint32_t a, uint32_t b) {
+            return (uintptr_t)copyDescs[a].dstTexture < (uintptr_t)copyDescs[b].dstTexture;
+        });
+
+        for (uint32_t i = 0; i < copyDescNum;) {
+            uint32_t copyIndex = sortedIndices[i];
+            const TextureVK& texture = *(TextureVK*)copyDescs[copyIndex].dstTexture;
+            const TextureDesc& textureDesc = texture.GetDesc();
+            const FormatProps& formatProps = GetFormatProps(textureDesc.format);
+            uint32_t regionNum = 0;
+            uint32_t end = i;
+            for (; end < copyDescNum && copyDescs[sortedIndices[end]].dstTexture == copyDescs[copyIndex].dstTexture; end++) {
+                const UploadHostMemoryToTextureDesc& copyDesc = copyDescs[sortedIndices[end]];
+                uint32_t width = copyDesc.dstRegion.width == WHOLE_SIZE ? texture.GetSize(0, copyDesc.dstRegion.mipOffset) : copyDesc.dstRegion.width;
+                uint32_t rowSize = ((width + formatProps.blockWidth - 1) / formatProps.blockWidth) * formatProps.stride;
+                uint32_t rowPitch = copyDesc.srcRowPitch ? copyDesc.srcRowPitch : rowSize;
+
+                VkMemoryToImageCopy region = {VK_STRUCTURE_TYPE_MEMORY_TO_IMAGE_COPY};
+                region.pHostPointer = copyDesc.srcData;
+                if (copyDesc.srcRowPitch)
+                    region.memoryRowLength = copyDesc.srcRowPitch / formatProps.stride * formatProps.blockWidth;
+                if (copyDesc.srcSlicePitch)
+                    region.memoryImageHeight = copyDesc.srcSlicePitch / rowPitch * formatProps.blockHeight;
+                region.imageSubresource = {
+                    GetImageAspectFlags(copyDesc.dstRegion.planes, textureDesc.format),
+                    copyDesc.dstRegion.mipOffset,
+                    copyDesc.dstRegion.layerOffset,
+                    1,
+                };
+                region.imageOffset = {copyDesc.dstRegion.x, copyDesc.dstRegion.y, copyDesc.dstRegion.z};
+                region.imageExtent = {
+                    width,
+                    copyDesc.dstRegion.height == WHOLE_SIZE ? texture.GetSize(1, copyDesc.dstRegion.mipOffset) : copyDesc.dstRegion.height,
+                    copyDesc.dstRegion.depth == WHOLE_SIZE ? texture.GetSize(2, copyDesc.dstRegion.mipOffset) : copyDesc.dstRegion.depth,
+                };
+                regions[regionNum++] = region;
+            }
+
+            VkCopyMemoryToImageInfo info = {VK_STRUCTURE_TYPE_COPY_MEMORY_TO_IMAGE_INFO};
+            info.dstImage = texture.GetHandle();
+            info.dstImageLayout = VK_IMAGE_LAYOUT_GENERAL;
+            info.regionCount = regionNum;
+            info.pRegions = regions;
+
+            VkResult result = vk.CopyMemoryToImage(*this, &info);
+            if (result != VK_SUCCESS)
+                return GetResultFromVkResult(result);
+
+            i = end;
+        }
+
+        return Result::SUCCESS;
+    }
+
+    TransferContextVK* context = nullptr;
+    Result result = AcquireTransferContext(queue, context);
+    if (result != Result::SUCCESS)
+        return result;
+
+    Scratch<HostCopyLayoutVK> layouts = NRI_ALLOCATE_SCRATCH(*this, HostCopyLayoutVK, copyDescNum);
+    uint64_t stagingSize = 0;
+    for (uint32_t i = 0; i < copyDescNum; i++)
+        layouts[i] = GetHostCopyLayout(*(TextureVK*)copyDescs[i].dstTexture, copyDescs[i].dstRegion, stagingSize);
+
+    result = context->EnsureUploadBuffer(stagingSize);
+    if (result == Result::SUCCESS) {
+        uint8_t* stagingData = (uint8_t*)context->GetUploadBuffer().Map(0, stagingSize);
+        if (!stagingData)
+            result = Result::FAILURE;
+
+        for (uint32_t i = 0; result == Result::SUCCESS && i < copyDescNum; i++) {
+            const UploadHostMemoryToTextureDesc& copyDesc = copyDescs[i];
+            const HostCopyLayoutVK& layout = layouts[i];
+            uint32_t srcRowPitch = copyDesc.srcRowPitch ? copyDesc.srcRowPitch : layout.rowSize;
+            uint32_t srcSlicePitch = copyDesc.srcSlicePitch ? copyDesc.srcSlicePitch : srcRowPitch * layout.rowNum;
+            CopyTextureData(stagingData + layout.dataLayout.offset, layout.dataLayout.rowPitch, layout.slicePitch, copyDesc.srcData, srcRowPitch, srcSlicePitch, layout.rowSize, layout.rowNum, layout.depth);
+        }
+
+        context->GetUploadBuffer().Unmap();
+    }
+
+    CommandBufferVK& commandBuffer = context->GetCommandBuffer();
+    if (result == Result::SUCCESS)
+        result = commandBuffer.Begin(nullptr);
+
+    Scratch<TextureBarrierDesc> textureBarriers = NRI_ALLOCATE_SCRATCH(*this, TextureBarrierDesc, copyDescNum);
+    uint32_t textureBarrierNum = 0;
+    if (result == Result::SUCCESS) {
+        Scratch<uint32_t> sortedIndices = NRI_ALLOCATE_SCRATCH(*this, uint32_t, copyDescNum);
+        for (uint32_t i = 0; i < copyDescNum; i++)
+            sortedIndices[i] = i;
+
+        std::sort((uint32_t*)sortedIndices, (uint32_t*)sortedIndices + copyDescNum, [copyDescs](uint32_t a, uint32_t b) {
+            const UploadHostMemoryToTextureDesc& copyDescA = copyDescs[a];
+            const UploadHostMemoryToTextureDesc& copyDescB = copyDescs[b];
+            if (copyDescA.dstTexture != copyDescB.dstTexture)
+                return (uintptr_t)copyDescA.dstTexture < (uintptr_t)copyDescB.dstTexture;
+            if (copyDescA.dstRegion.layerOffset != copyDescB.dstRegion.layerOffset)
+                return copyDescA.dstRegion.layerOffset < copyDescB.dstRegion.layerOffset;
+
+            return copyDescA.dstRegion.mipOffset < copyDescB.dstRegion.mipOffset;
+        });
+
+        for (uint32_t i = 0; i < copyDescNum; i++) {
+            const UploadHostMemoryToTextureDesc& copyDesc = copyDescs[sortedIndices[i]];
+            if (i) {
+                const UploadHostMemoryToTextureDesc& previousCopyDesc = copyDescs[sortedIndices[i - 1]];
+                if (copyDesc.dstTexture == previousCopyDesc.dstTexture
+                    && copyDesc.dstRegion.layerOffset == previousCopyDesc.dstRegion.layerOffset
+                    && copyDesc.dstRegion.mipOffset == previousCopyDesc.dstRegion.mipOffset)
+                    continue;
+            }
+
+            TextureBarrierDesc& barrier = textureBarriers[textureBarrierNum++];
+            barrier = {};
+            barrier.texture = copyDesc.dstTexture;
+            barrier.mipOffset = copyDesc.dstRegion.mipOffset;
+            barrier.mipNum = 1;
+            barrier.layerOffset = copyDesc.dstRegion.layerOffset;
+            barrier.layerNum = 1;
+            barrier.planes = copyDesc.dstRegion.planes;
+            barrier.before = {AccessBits::HOST_WRITE, Layout::GENERAL, StageBits::HOST};
+            barrier.after = {AccessBits::COPY_DESTINATION, Layout::GENERAL, StageBits::COPY};
+        }
+
+        BufferBarrierDesc bufferBarrier = {};
+        bufferBarrier.buffer = (Buffer*)&context->GetUploadBuffer();
+        bufferBarrier.before = {AccessBits::HOST_WRITE, StageBits::HOST};
+        bufferBarrier.after = {AccessBits::COPY_SOURCE, StageBits::COPY};
+
+        BarrierDesc barrierDesc = {};
+        barrierDesc.buffers = &bufferBarrier;
+        barrierDesc.bufferNum = 1;
+        barrierDesc.textures = textureBarriers;
+        barrierDesc.textureNum = textureBarrierNum;
+        commandBuffer.Barrier(barrierDesc);
+
+        Scratch<VkBufferImageCopy2> regions = NRI_ALLOCATE_SCRATCH(*this, VkBufferImageCopy2, copyDescNum);
+        Scratch<VkBufferImageCopy> legacyRegions = NRI_ALLOCATE_SCRATCH(*this, VkBufferImageCopy, m_IsSupported.copyCommands2 ? 0 : copyDescNum);
+        VkCommandBuffer commandBufferHandle = commandBuffer;
+        for (uint32_t begin = 0; begin < copyDescNum;) {
+            uint32_t firstCopyIndex = sortedIndices[begin];
+            const TextureVK& texture = *(TextureVK*)copyDescs[firstCopyIndex].dstTexture;
+            uint32_t end = begin;
+            uint32_t regionNum = 0;
+            for (; end < copyDescNum && copyDescs[sortedIndices[end]].dstTexture == copyDescs[firstCopyIndex].dstTexture; end++) {
+                uint32_t copyIndex = sortedIndices[end];
+                const UploadHostMemoryToTextureDesc& copyDesc = copyDescs[copyIndex];
+                regions[regionNum] = GetHostCopyBufferImageRegion(texture, copyDesc.dstRegion, layouts[copyIndex]);
+                if (!m_IsSupported.copyCommands2)
+                    legacyRegions[regionNum] = GetLegacyBufferImageCopyRegion(regions[regionNum]);
+                regionNum++;
+            }
+
+            if (m_IsSupported.copyCommands2) {
+                VkCopyBufferToImageInfo2 info = {VK_STRUCTURE_TYPE_COPY_BUFFER_TO_IMAGE_INFO_2};
+                info.srcBuffer = context->GetUploadBuffer().GetHandle();
+                info.dstImage = texture.GetHandle();
+                info.dstImageLayout = VK_IMAGE_LAYOUT_GENERAL;
+                info.regionCount = regionNum;
+                info.pRegions = regions;
+                vk.CmdCopyBufferToImage2(commandBufferHandle, &info);
+            } else {
+                vk.CmdCopyBufferToImage(commandBufferHandle, context->GetUploadBuffer().GetHandle(), texture.GetHandle(), VK_IMAGE_LAYOUT_GENERAL, regionNum, legacyRegions);
+            }
+
+            begin = end;
+        }
+
+        for (uint32_t i = 0; i < textureBarrierNum; i++)
+            std::swap(textureBarriers[i].before, textureBarriers[i].after);
+
+        BarrierDesc barrierDescAfter = {};
+        barrierDescAfter.textures = textureBarriers;
+        barrierDescAfter.textureNum = textureBarrierNum;
+        commandBuffer.Barrier(barrierDescAfter);
+
+        result = commandBuffer.End();
+    }
+
+    if (result == Result::SUCCESS)
+        result = context->SubmitAndWait(queue);
+
+    ReleaseTransferContext(*context);
+
+    return result;
+}
+
+Result DeviceVK::ReadbackTextureToHostMemory(QueueVK& queue, const ReadbackTextureToHostMemoryDesc* copyDescs, uint32_t copyDescNum) {
+    if (!copyDescNum)
+        return Result::SUCCESS;
+
+    const DispatchTable& vk = GetDispatchTable();
+    if (m_IsSupported.hostImageCopy) {
+        Scratch<VkImageToMemoryCopy> regions = NRI_ALLOCATE_SCRATCH(*this, VkImageToMemoryCopy, copyDescNum);
+        for (uint32_t i = 0; i < copyDescNum;) {
+            const TextureVK& texture = *(TextureVK*)copyDescs[i].srcTexture;
+            const TextureDesc& textureDesc = texture.GetDesc();
+            const FormatProps& formatProps = GetFormatProps(textureDesc.format);
+            uint32_t regionNum = 0;
+            uintptr_t hostRangeBegin = UINTPTR_MAX;
+            uintptr_t hostRangeEnd = 0;
+            uint32_t end = i;
+            for (; end < copyDescNum && copyDescs[end].srcTexture == copyDescs[i].srcTexture; end++) {
+                const ReadbackTextureToHostMemoryDesc& copyDesc = copyDescs[end];
+                uint32_t width = copyDesc.srcRegion.width == WHOLE_SIZE ? texture.GetSize(0, copyDesc.srcRegion.mipOffset) : copyDesc.srcRegion.width;
+                uint32_t height = copyDesc.srcRegion.height == WHOLE_SIZE ? texture.GetSize(1, copyDesc.srcRegion.mipOffset) : copyDesc.srcRegion.height;
+                uint32_t depth = copyDesc.srcRegion.depth == WHOLE_SIZE ? texture.GetSize(2, copyDesc.srcRegion.mipOffset) : copyDesc.srcRegion.depth;
+                uint32_t rowSize = ((width + formatProps.blockWidth - 1) / formatProps.blockWidth) * formatProps.stride;
+                uint32_t rowNum = (height + formatProps.blockHeight - 1) / formatProps.blockHeight;
+                uint32_t rowPitch = copyDesc.dstRowPitch ? copyDesc.dstRowPitch : rowSize;
+                uint32_t slicePitch = copyDesc.dstSlicePitch ? copyDesc.dstSlicePitch : rowPitch * rowNum;
+                uintptr_t regionBegin = (uintptr_t)copyDesc.dstData;
+                uintptr_t regionEnd = regionBegin + uint64_t(depth - 1) * slicePitch + uint64_t(rowNum - 1) * rowPitch + rowSize;
+                if (regionNum && regionBegin < hostRangeEnd && hostRangeBegin < regionEnd)
+                    break;
+
+                VkImageToMemoryCopy region = {VK_STRUCTURE_TYPE_IMAGE_TO_MEMORY_COPY};
+                region.imageSubresource = {
+                    GetImageAspectFlags(copyDesc.srcRegion.planes, textureDesc.format),
+                    copyDesc.srcRegion.mipOffset,
+                    copyDesc.srcRegion.layerOffset,
+                    1,
+                };
+                region.imageOffset = {copyDesc.srcRegion.x, copyDesc.srcRegion.y, copyDesc.srcRegion.z};
+                region.imageExtent = {width, height, depth};
+                region.pHostPointer = copyDesc.dstData;
+                if (copyDesc.dstRowPitch)
+                    region.memoryRowLength = copyDesc.dstRowPitch / formatProps.stride * formatProps.blockWidth;
+                if (copyDesc.dstSlicePitch)
+                    region.memoryImageHeight = copyDesc.dstSlicePitch / rowPitch * formatProps.blockHeight;
+                regions[regionNum++] = region;
+
+                hostRangeBegin = std::min(hostRangeBegin, regionBegin);
+                hostRangeEnd = std::max(hostRangeEnd, regionEnd);
+            }
+
+            VkCopyImageToMemoryInfo info = {VK_STRUCTURE_TYPE_COPY_IMAGE_TO_MEMORY_INFO};
+            info.srcImage = texture.GetHandle();
+            info.srcImageLayout = VK_IMAGE_LAYOUT_GENERAL;
+            info.regionCount = regionNum;
+            info.pRegions = regions;
+
+            VkResult result = vk.CopyImageToMemory(*this, &info);
+            if (result != VK_SUCCESS)
+                return GetResultFromVkResult(result);
+
+            i = end;
+        }
+
+        return Result::SUCCESS;
+    }
+
+    TransferContextVK* context = nullptr;
+    Result result = AcquireTransferContext(queue, context);
+    if (result != Result::SUCCESS)
+        return result;
+
+    Scratch<HostCopyLayoutVK> layouts = NRI_ALLOCATE_SCRATCH(*this, HostCopyLayoutVK, copyDescNum);
+    uint64_t stagingSize = 0;
+    for (uint32_t i = 0; i < copyDescNum; i++)
+        layouts[i] = GetHostCopyLayout(*(TextureVK*)copyDescs[i].srcTexture, copyDescs[i].srcRegion, stagingSize);
+
+    result = context->EnsureReadbackBuffer(stagingSize);
+
+    CommandBufferVK& commandBuffer = context->GetCommandBuffer();
+    if (result == Result::SUCCESS)
+        result = commandBuffer.Begin(nullptr);
+
+    Scratch<TextureBarrierDesc> textureBarriers = NRI_ALLOCATE_SCRATCH(*this, TextureBarrierDesc, copyDescNum);
+    uint32_t textureBarrierNum = 0;
+    if (result == Result::SUCCESS) {
+        Scratch<uint32_t> sortedIndices = NRI_ALLOCATE_SCRATCH(*this, uint32_t, copyDescNum);
+        for (uint32_t i = 0; i < copyDescNum; i++)
+            sortedIndices[i] = i;
+
+        std::sort((uint32_t*)sortedIndices, (uint32_t*)sortedIndices + copyDescNum, [copyDescs](uint32_t a, uint32_t b) {
+            const ReadbackTextureToHostMemoryDesc& copyDescA = copyDescs[a];
+            const ReadbackTextureToHostMemoryDesc& copyDescB = copyDescs[b];
+            if (copyDescA.srcTexture != copyDescB.srcTexture)
+                return (uintptr_t)copyDescA.srcTexture < (uintptr_t)copyDescB.srcTexture;
+            if (copyDescA.srcRegion.layerOffset != copyDescB.srcRegion.layerOffset)
+                return copyDescA.srcRegion.layerOffset < copyDescB.srcRegion.layerOffset;
+
+            return copyDescA.srcRegion.mipOffset < copyDescB.srcRegion.mipOffset;
+        });
+
+        for (uint32_t i = 0; i < copyDescNum; i++) {
+            const ReadbackTextureToHostMemoryDesc& copyDesc = copyDescs[sortedIndices[i]];
+            if (i) {
+                const ReadbackTextureToHostMemoryDesc& previousCopyDesc = copyDescs[sortedIndices[i - 1]];
+                if (copyDesc.srcTexture == previousCopyDesc.srcTexture
+                    && copyDesc.srcRegion.layerOffset == previousCopyDesc.srcRegion.layerOffset
+                    && copyDesc.srcRegion.mipOffset == previousCopyDesc.srcRegion.mipOffset)
+                    continue;
+            }
+
+            TextureBarrierDesc& barrier = textureBarriers[textureBarrierNum++];
+            barrier = {};
+            barrier.texture = copyDesc.srcTexture;
+            barrier.mipOffset = copyDesc.srcRegion.mipOffset;
+            barrier.mipNum = 1;
+            barrier.layerOffset = copyDesc.srcRegion.layerOffset;
+            barrier.layerNum = 1;
+            barrier.planes = copyDesc.srcRegion.planes;
+            barrier.before = {AccessBits::HOST_READ, Layout::GENERAL, StageBits::HOST};
+            barrier.after = {AccessBits::COPY_SOURCE, Layout::GENERAL, StageBits::COPY};
+        }
+
+        BarrierDesc barrierDesc = {};
+        barrierDesc.textures = textureBarriers;
+        barrierDesc.textureNum = textureBarrierNum;
+        commandBuffer.Barrier(barrierDesc);
+
+        Scratch<VkBufferImageCopy2> regions = NRI_ALLOCATE_SCRATCH(*this, VkBufferImageCopy2, copyDescNum);
+        Scratch<VkBufferImageCopy> legacyRegions = NRI_ALLOCATE_SCRATCH(*this, VkBufferImageCopy, m_IsSupported.copyCommands2 ? 0 : copyDescNum);
+        VkCommandBuffer commandBufferHandle = commandBuffer;
+        for (uint32_t begin = 0; begin < copyDescNum;) {
+            uint32_t firstCopyIndex = sortedIndices[begin];
+            const TextureVK& texture = *(TextureVK*)copyDescs[firstCopyIndex].srcTexture;
+            uint32_t end = begin;
+            uint32_t regionNum = 0;
+            for (; end < copyDescNum && copyDescs[sortedIndices[end]].srcTexture == copyDescs[firstCopyIndex].srcTexture; end++) {
+                uint32_t copyIndex = sortedIndices[end];
+                const ReadbackTextureToHostMemoryDesc& copyDesc = copyDescs[copyIndex];
+                regions[regionNum] = GetHostCopyBufferImageRegion(texture, copyDesc.srcRegion, layouts[copyIndex]);
+                if (!m_IsSupported.copyCommands2)
+                    legacyRegions[regionNum] = GetLegacyBufferImageCopyRegion(regions[regionNum]);
+                regionNum++;
+            }
+
+            if (m_IsSupported.copyCommands2) {
+                VkCopyImageToBufferInfo2 info = {VK_STRUCTURE_TYPE_COPY_IMAGE_TO_BUFFER_INFO_2};
+                info.srcImage = texture.GetHandle();
+                info.srcImageLayout = VK_IMAGE_LAYOUT_GENERAL;
+                info.dstBuffer = context->GetReadbackBuffer().GetHandle();
+                info.regionCount = regionNum;
+                info.pRegions = regions;
+                vk.CmdCopyImageToBuffer2(commandBufferHandle, &info);
+            } else {
+                vk.CmdCopyImageToBuffer(commandBufferHandle, texture.GetHandle(), VK_IMAGE_LAYOUT_GENERAL, context->GetReadbackBuffer().GetHandle(), regionNum, legacyRegions);
+            }
+
+            begin = end;
+        }
+
+        for (uint32_t i = 0; i < textureBarrierNum; i++)
+            std::swap(textureBarriers[i].before, textureBarriers[i].after);
+
+        BufferBarrierDesc bufferBarrier = {};
+        bufferBarrier.buffer = (Buffer*)&context->GetReadbackBuffer();
+        bufferBarrier.before = {AccessBits::COPY_DESTINATION, StageBits::COPY};
+        bufferBarrier.after = {AccessBits::HOST_READ, StageBits::HOST};
+
+        BarrierDesc barrierDescAfter = {};
+        barrierDescAfter.buffers = &bufferBarrier;
+        barrierDescAfter.bufferNum = 1;
+        barrierDescAfter.textures = textureBarriers;
+        barrierDescAfter.textureNum = textureBarrierNum;
+        commandBuffer.Barrier(barrierDescAfter);
+
+        result = commandBuffer.End();
+    }
+
+    if (result == Result::SUCCESS)
+        result = context->SubmitAndWait(queue);
+
+    if (result == Result::SUCCESS) {
+        const uint8_t* stagingData = (const uint8_t*)context->GetReadbackBuffer().Map(0, stagingSize);
+        if (!stagingData)
+            result = Result::FAILURE;
+
+        for (uint32_t i = 0; result == Result::SUCCESS && i < copyDescNum; i++) {
+            const ReadbackTextureToHostMemoryDesc& copyDesc = copyDescs[i];
+            const HostCopyLayoutVK& layout = layouts[i];
+            uint32_t dstRowPitch = copyDesc.dstRowPitch ? copyDesc.dstRowPitch : layout.rowSize;
+            uint32_t dstSlicePitch = copyDesc.dstSlicePitch ? copyDesc.dstSlicePitch : dstRowPitch * layout.rowNum;
+            CopyTextureData(copyDesc.dstData, dstRowPitch, dstSlicePitch, stagingData + layout.dataLayout.offset, layout.dataLayout.rowPitch, layout.slicePitch, layout.rowSize, layout.rowNum, layout.depth);
+        }
+
+        context->GetReadbackBuffer().Unmap();
+    }
+
+    ReleaseTransferContext(*context);
+
+    return result;
+}
+
+NRI_INLINE Result DeviceVK::BindBufferMemory(const BindBufferMemoryDesc* bindBufferMemoryDescs, uint32_t bindBufferMemoryDescNum) {
+    Scratch<VkBindBufferMemoryInfo> infos = NRI_ALLOCATE_SCRATCH(*this, VkBindBufferMemoryInfo, bindBufferMemoryDescNum);
+    for (uint32_t i = 0; i < bindBufferMemoryDescNum; i++) {
+        const BindBufferMemoryDesc& bindBufferMemoryDesc = bindBufferMemoryDescs[i];
+        BufferVK& bufferVK = *(BufferVK*)bindBufferMemoryDesc.buffer;
+        MemoryVK& memoryVK = *(MemoryVK*)bindBufferMemoryDesc.memory;
+        MemoryTypeInfo memoryTypeInfo = Unpack(memoryVK.GetType());
+        if (memoryTypeInfo.mustBeDedicated) {
+            Result result = memoryVK.CreateDedicated(&bufferVK, nullptr);
+            if (result != Result::SUCCESS)
+                return result;
+        }
+
+        VkBindBufferMemoryInfo& info = infos[i];
+        info = {VK_STRUCTURE_TYPE_BIND_BUFFER_MEMORY_INFO};
+        info.buffer = bufferVK.GetHandle();
+        info.memory = memoryVK.GetHandle();
+        info.memoryOffset = memoryVK.GetOffset() + bindBufferMemoryDesc.memoryOffset;
+    }
+
+    VkResult vkResult = m_VK.BindBufferMemory2(m_Device, bindBufferMemoryDescNum, infos);
+    NRI_RETURN_ON_BAD_VKRESULT(this, vkResult, "vkBindBufferMemory2");
+
+    for (uint32_t i = 0; i < bindBufferMemoryDescNum; i++) {
+        const BindBufferMemoryDesc& bindBufferMemoryDesc = bindBufferMemoryDescs[i];
+        BufferVK& bufferVK = *(BufferVK*)bindBufferMemoryDesc.buffer;
+        MemoryVK& memoryVK = *(MemoryVK*)bindBufferMemoryDesc.memory;
+
+        bufferVK.BindMemory(memoryVK, bindBufferMemoryDesc.memoryOffset, false);
+    }
+
+    return Result::SUCCESS;
+}
+
+NRI_INLINE Result DeviceVK::BindTextureMemory(const BindTextureMemoryDesc* bindTextureMemoryDescs, uint32_t bindTextureMemoryDescNum) {
+    Scratch<VkBindImageMemoryInfo> infos = NRI_ALLOCATE_SCRATCH(*this, VkBindImageMemoryInfo, bindTextureMemoryDescNum);
+    for (uint32_t i = 0; i < bindTextureMemoryDescNum; i++) {
+        const BindTextureMemoryDesc& bindTextureMemoryDesc = bindTextureMemoryDescs[i];
+        MemoryVK& memoryVK = *(MemoryVK*)bindTextureMemoryDesc.memory;
+        TextureVK& textureVK = *(TextureVK*)bindTextureMemoryDesc.texture;
+        MemoryTypeInfo memoryTypeInfo = Unpack(memoryVK.GetType());
+        if (memoryTypeInfo.mustBeDedicated) {
+            Result result = memoryVK.CreateDedicated(nullptr, &textureVK);
+            if (result != Result::SUCCESS)
+                return result;
+        }
+
+        VkBindImageMemoryInfo& info = infos[i];
+        info = {VK_STRUCTURE_TYPE_BIND_IMAGE_MEMORY_INFO};
+        info.image = textureVK.GetHandle();
+        info.memory = memoryVK.GetHandle();
+        info.memoryOffset = memoryVK.GetOffset() + bindTextureMemoryDesc.memoryOffset;
+    }
+
+    VkResult vkResult = m_VK.BindImageMemory2(m_Device, bindTextureMemoryDescNum, infos);
+    NRI_RETURN_ON_BAD_VKRESULT(this, vkResult, "vkBindImageMemory2");
+
+    return Result::SUCCESS;
+}
+
+NRI_INLINE Result DeviceVK::QueryVideoMemoryInfo(MemoryLocation memoryLocation, VideoMemoryInfo& videoMemoryInfo) const {
+    videoMemoryInfo = {};
+
+    if (!m_IsSupported.memoryBudget)
+        return Result::UNSUPPORTED;
+
+    VkPhysicalDeviceMemoryBudgetPropertiesEXT budgetProps = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MEMORY_BUDGET_PROPERTIES_EXT};
+
+    VkPhysicalDeviceMemoryProperties2 memoryProps = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MEMORY_PROPERTIES_2};
+    memoryProps.pNext = &budgetProps;
 
     const auto& vk = GetDispatchTable();
-    vk.GetDeviceImageMemoryRequirements(m_Device, &imageMemoryRequirements, &requirements);
+    vk.GetPhysicalDeviceMemoryProperties2(m_PhysicalDevice, &memoryProps);
 
-    memoryDesc = {};
-    GetMemoryDesc(memoryLocation, requirements.memoryRequirements, dedicatedRequirements, memoryDesc);
+    bool isLocal = memoryLocation == MemoryLocation::DEVICE || memoryLocation == MemoryLocation::DEVICE_UPLOAD;
+
+    for (uint32_t i = 0; i < GetCountOf(budgetProps.heapBudget); i++) {
+        VkDeviceSize size = budgetProps.heapBudget[i];
+        bool state = m_MemoryProps.memoryHeaps[i].flags & VK_MEMORY_HEAP_DEVICE_LOCAL_BIT;
+        if (size && state == isLocal)
+            videoMemoryInfo.budgetSize += size;
+    }
+
+    for (uint32_t i = 0; i < GetCountOf(budgetProps.heapUsage); i++) {
+        VkDeviceSize size = budgetProps.heapUsage[i];
+        bool state = m_MemoryProps.memoryHeaps[i].flags & VK_MEMORY_HEAP_DEVICE_LOCAL_BIT;
+        if (size && state == isLocal)
+            videoMemoryInfo.usageSize += size;
+    }
+
+    return Result::SUCCESS;
 }
 
-void DeviceVK::GetMemoryDesc2(const AccelerationStructureDesc& accelerationStructureDesc, MemoryLocation memoryLocation, MemoryDesc& memoryDesc) {
-    VkAccelerationStructureBuildSizesInfoKHR sizesInfo = {VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_BUILD_SIZES_INFO_KHR};
-    GetAccelerationStructureBuildSizesInfo(accelerationStructureDesc, sizesInfo);
+NRI_INLINE Result DeviceVK::BindAccelerationStructureMemory(const BindAccelerationStructureMemoryDesc* bindAccelerationStructureMemoryDescs, uint32_t bindAccelerationStructureMemoryDescNum) {
+    Scratch<BindBufferMemoryDesc> bufferMemoryBindingDescs = NRI_ALLOCATE_SCRATCH(*this, BindBufferMemoryDesc, bindAccelerationStructureMemoryDescNum);
+    for (uint32_t i = 0; i < bindAccelerationStructureMemoryDescNum; i++) {
+        const BindAccelerationStructureMemoryDesc& bindAccelerationStructureMemoryDesc = bindAccelerationStructureMemoryDescs[i];
+        AccelerationStructureVK& accelerationStructureVK = *(AccelerationStructureVK*)bindAccelerationStructureMemoryDesc.accelerationStructure;
+        BindBufferMemoryDesc& desc = bufferMemoryBindingDescs[i];
 
-    BufferDesc bufferDesc = {};
-    bufferDesc.size = sizesInfo.accelerationStructureSize;
-    bufferDesc.usage = BufferUsageBits::ACCELERATION_STRUCTURE_STORAGE;
+        desc = {};
+        desc.buffer = (Buffer*)accelerationStructureVK.GetBuffer();
+        desc.memory = bindAccelerationStructureMemoryDesc.memory;
+        desc.memoryOffset = bindAccelerationStructureMemoryDesc.memoryOffset;
+    }
 
-    GetMemoryDesc2(bufferDesc, memoryLocation, memoryDesc);
+    Result result = BindBufferMemory(bufferMemoryBindingDescs, bindAccelerationStructureMemoryDescNum);
+
+    for (uint32_t i = 0; i < bindAccelerationStructureMemoryDescNum && result == Result::SUCCESS; i++) {
+        const BindAccelerationStructureMemoryDesc& bindAccelerationStructureMemoryDesc = bindAccelerationStructureMemoryDescs[i];
+        AccelerationStructureVK& accelerationStructureVK = *(AccelerationStructureVK*)bindAccelerationStructureMemoryDesc.accelerationStructure;
+
+        result = accelerationStructureVK.BindMemory(nullptr, 0);
+    }
+
+    return result;
 }
 
-void DeviceVK::GetMemoryDesc2(const MicromapDesc& micromapDesc, MemoryLocation memoryLocation, MemoryDesc& memoryDesc) {
-    VkMicromapBuildSizesInfoEXT sizesInfo = {VK_STRUCTURE_TYPE_MICROMAP_BUILD_SIZES_INFO_EXT};
-    GetMicromapBuildSizesInfo(micromapDesc, sizesInfo);
+NRI_INLINE Result DeviceVK::BindMicromapMemory(const BindMicromapMemoryDesc* bindMicromapMemoryDescs, uint32_t bindMicromapMemoryDescNum) {
+    Scratch<BindBufferMemoryDesc> bindBufferMemoryDescs = NRI_ALLOCATE_SCRATCH(*this, BindBufferMemoryDesc, bindMicromapMemoryDescNum);
+    for (uint32_t i = 0; i < bindMicromapMemoryDescNum; i++) {
+        const BindMicromapMemoryDesc& bindMicromapMemoryDesc = bindMicromapMemoryDescs[i];
+        MicromapVK& micromapVK = *(MicromapVK*)bindMicromapMemoryDesc.micromap;
+        BindBufferMemoryDesc& desc = bindBufferMemoryDescs[i];
 
-    BufferDesc bufferDesc = {};
-    bufferDesc.size = sizesInfo.micromapSize;
-    bufferDesc.usage = BufferUsageBits::ACCELERATION_STRUCTURE_STORAGE;
+        desc = {};
+        desc.buffer = (Buffer*)micromapVK.GetBuffer();
+        desc.memory = bindMicromapMemoryDesc.memory;
+        desc.memoryOffset = bindMicromapMemoryDesc.memoryOffset;
+    }
 
-    GetMemoryDesc2(bufferDesc, memoryLocation, memoryDesc);
+    Result result = BindBufferMemory(bindBufferMemoryDescs, bindMicromapMemoryDescNum);
+
+    for (uint32_t i = 0; i < bindMicromapMemoryDescNum && result == Result::SUCCESS; i++) {
+        const BindMicromapMemoryDesc& bindMicromapMemoryDesc = bindMicromapMemoryDescs[i];
+        MicromapVK& micromap = *(MicromapVK*)bindMicromapMemoryDesc.micromap;
+
+        result = micromap.BindMemory(nullptr, 0);
+    }
+
+    return result;
 }
 
-bool DeviceVK::GetMemoryDesc(MemoryLocation memoryLocation, const VkMemoryRequirements& memoryRequirements, const VkMemoryDedicatedRequirements& memoryDedicatedRequirements, MemoryDesc& memoryDesc) const {
-    memoryDesc = {};
+#define UPDATE_TEXTURE_SUPPORT_BITS(required, bit) \
+    if ((props3.optimalTilingFeatures & (required)) == (required)) \
+        supportBits |= bit;
 
-    VkMemoryPropertyFlags requiredFlags = memoryLocation == MemoryLocation::DEVICE ? VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT : VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT;
-    uint32_t memoryTypeIndex = UINT32_MAX;
-    uint8_t bestScore = 0;
+#define UPDATE_BUFFER_SUPPORT_BITS(required, bit) \
+    if ((props3.bufferFeatures & (required)) == (required)) \
+        supportBits |= bit;
+
+NRI_INLINE FormatSupportBits DeviceVK::GetFormatSupport(Format format) const {
+    FormatSupportBits supportBits = FormatSupportBits::UNSUPPORTED;
+    VkFormat vkFormat = GetVkFormat(format);
+    if (vkFormat == VK_FORMAT_UNDEFINED)
+        return FormatSupportBits::UNSUPPORTED;
+
+    VkFormatProperties3 props3 = {VK_STRUCTURE_TYPE_FORMAT_PROPERTIES_3};
+    VkFormatProperties2 props2 = {VK_STRUCTURE_TYPE_FORMAT_PROPERTIES_2, &props3};
+    m_VK.GetPhysicalDeviceFormatProperties2(m_PhysicalDevice, vkFormat, &props2);
+
+    UPDATE_TEXTURE_SUPPORT_BITS(VK_FORMAT_FEATURE_2_SAMPLED_IMAGE_BIT, FormatSupportBits::TEXTURE);
+    UPDATE_TEXTURE_SUPPORT_BITS(VK_FORMAT_FEATURE_2_STORAGE_IMAGE_BIT, FormatSupportBits::STORAGE_TEXTURE);
+    UPDATE_TEXTURE_SUPPORT_BITS(VK_FORMAT_FEATURE_2_COLOR_ATTACHMENT_BIT, FormatSupportBits::COLOR_ATTACHMENT);
+    UPDATE_TEXTURE_SUPPORT_BITS(VK_FORMAT_FEATURE_2_DEPTH_STENCIL_ATTACHMENT_BIT, FormatSupportBits::DEPTH_STENCIL_ATTACHMENT);
+    UPDATE_TEXTURE_SUPPORT_BITS(VK_FORMAT_FEATURE_2_COLOR_ATTACHMENT_BLEND_BIT, FormatSupportBits::BLEND);
+    UPDATE_TEXTURE_SUPPORT_BITS(VK_FORMAT_FEATURE_2_STORAGE_IMAGE_ATOMIC_BIT, FormatSupportBits::STORAGE_TEXTURE_ATOMICS);
+
+    const FormatProps& formatProps = GetFormatProps(format);
+    if (!formatProps.isDepth && !formatProps.isStencil) {
+        VkFormatFeatureFlags2 hostCopyFeatures = m_IsSupported.hostImageCopy
+            ? VK_FORMAT_FEATURE_2_HOST_IMAGE_TRANSFER_BIT_EXT
+            : (VK_FORMAT_FEATURE_2_TRANSFER_SRC_BIT | VK_FORMAT_FEATURE_2_TRANSFER_DST_BIT);
+        UPDATE_TEXTURE_SUPPORT_BITS(hostCopyFeatures, FormatSupportBits::HOST_COPY);
+    }
+
+    UPDATE_BUFFER_SUPPORT_BITS(VK_FORMAT_FEATURE_2_UNIFORM_TEXEL_BUFFER_BIT, FormatSupportBits::BUFFER);
+    UPDATE_BUFFER_SUPPORT_BITS(VK_FORMAT_FEATURE_2_STORAGE_TEXEL_BUFFER_BIT, FormatSupportBits::STORAGE_BUFFER);
+    UPDATE_BUFFER_SUPPORT_BITS(VK_FORMAT_FEATURE_2_VERTEX_BUFFER_BIT, FormatSupportBits::VERTEX_BUFFER);
+    UPDATE_BUFFER_SUPPORT_BITS(VK_FORMAT_FEATURE_2_STORAGE_TEXEL_BUFFER_ATOMIC_BIT, FormatSupportBits::STORAGE_BUFFER_ATOMICS);
+
+    // Integer color formats can be resolved only with "SAMPLE_ZERO", which "vkCmdResolveImage" guarantees only with "maintenance10" and
+    // legacy render passes can't express (no resolve modes for color)
+    bool isSampleZeroColorResolveSupported = m_IsSupported.maintenance10 && m_IsSupported.dynamicRendering;
+    if ((supportBits & FormatSupportBits::COLOR_ATTACHMENT) && (!formatProps.isInteger || isSampleZeroColorResolveSupported))
+        supportBits |= FormatSupportBits::MULTISAMPLE_RESOLVE;
+    if ((supportBits & FormatSupportBits::DEPTH_STENCIL_ATTACHMENT) && m_IsSupported.maintenance10)
+        supportBits |= FormatSupportBits::MULTISAMPLE_RESOLVE;
+
+    if ((props3.optimalTilingFeatures | props3.bufferFeatures) & VK_FORMAT_FEATURE_2_STORAGE_READ_WITHOUT_FORMAT_BIT)
+        supportBits |= FormatSupportBits::STORAGE_READ_WITHOUT_FORMAT;
+
+    if ((props3.optimalTilingFeatures | props3.bufferFeatures) & VK_FORMAT_FEATURE_2_STORAGE_WRITE_WITHOUT_FORMAT_BIT)
+        supportBits |= FormatSupportBits::STORAGE_WRITE_WITHOUT_FORMAT;
+
+    VkPhysicalDeviceImageFormatInfo2 imageInfo = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_IMAGE_FORMAT_INFO_2};
+    imageInfo.format = vkFormat;
+    imageInfo.type = VK_IMAGE_TYPE_2D;
+    imageInfo.tiling = VK_IMAGE_TILING_OPTIMAL;
+    imageInfo.flags = 0; // TODO: kinda needed, but unknown here
+
+    imageInfo.usage = VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
+    if (supportBits & FormatSupportBits::TEXTURE)
+        imageInfo.usage |= VK_IMAGE_USAGE_SAMPLED_BIT;
+    if (supportBits & FormatSupportBits::DEPTH_STENCIL_ATTACHMENT)
+        imageInfo.usage |= VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT;
+    if (supportBits & FormatSupportBits::COLOR_ATTACHMENT)
+        imageInfo.usage |= VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
+
+    VkImageFormatProperties2 imageProps = {VK_STRUCTURE_TYPE_IMAGE_FORMAT_PROPERTIES_2};
+    m_VK.GetPhysicalDeviceImageFormatProperties2(m_PhysicalDevice, &imageInfo, &imageProps);
+
+    if (imageProps.imageFormatProperties.sampleCounts & VK_SAMPLE_COUNT_2_BIT)
+        supportBits |= FormatSupportBits::MULTISAMPLE_2X;
+    if (imageProps.imageFormatProperties.sampleCounts & VK_SAMPLE_COUNT_4_BIT)
+        supportBits |= FormatSupportBits::MULTISAMPLE_4X;
+
+    if (imageProps.imageFormatProperties.sampleCounts & VK_SAMPLE_COUNT_8_BIT)
+        supportBits |= FormatSupportBits::MULTISAMPLE_8X;
+
+    // Sparse depth-stencil textures are not exposed
+    if (m_Desc.tiers.sparseResources && (supportBits & FormatSupportBits::TEXTURE) && !formatProps.isDepth && !formatProps.isStencil) {
+        TextureDesc textureDesc = {};
+        textureDesc.type = TextureType::TEXTURE_2D;
+        textureDesc.usage = TextureUsageBits::SPARSE | TextureUsageBits::SHADER_RESOURCE;
+        textureDesc.format = format;
+        textureDesc.width = 1;
+
+        if (IsSparseTextureSupported(FixTextureDesc(textureDesc)))
+            supportBits |= FormatSupportBits::SPARSE;
+
+        textureDesc.type = TextureType::TEXTURE_3D;
+
+        if (m_Desc.tiers.sparseResources >= 3 && IsSparseTextureSupported(FixTextureDesc(textureDesc)))
+            supportBits |= FormatSupportBits::SPARSE_3D;
+    }
+
+    return supportBits;
+}
+
+#undef UPDATE_TEXTURE_SUPPORT_BITS
+#undef UPDATE_BUFFER_SUPPORT_BITS
+
+NRI_INLINE VkVideoCodecOperationFlagsKHR DeviceVK::GetVideoCodecOperations(bool decode, bool encode) const {
+    VkVideoCodecOperationFlagsKHR operations = 0;
+    operations |= decode ? m_VideoCodecOperations[(size_t)QueueType::VIDEO_DECODE] : 0;
+    operations |= encode ? m_VideoCodecOperations[(size_t)QueueType::VIDEO_ENCODE] : 0;
+
+    if (!m_IsSupported.videoEncodeAV1)
+        operations &= ~VK_VIDEO_CODEC_OPERATION_ENCODE_AV1_BIT_KHR;
+
+    return operations;
+}
+
+void DeviceVK::ReleaseTransferContext(TransferContextVK& context) {
+    context.Trim();
+
+    ExclusiveScope lock(m_TransferContextLock);
+    context.SetInUse(false);
+}
+
+void DeviceVK::FilterInstanceLayers(Vector<const char*>& layers) {
+    uint32_t layerNum = 0;
+    m_VK.EnumerateInstanceLayerProperties(&layerNum, nullptr);
+
+    Vector<VkLayerProperties> supportedLayers(layerNum, GetStdAllocator());
+    m_VK.EnumerateInstanceLayerProperties(&layerNum, supportedLayers.data());
+
+    for (size_t i = 0; i < layers.size(); i++) {
+        bool found = false;
+        for (uint32_t j = 0; j < layerNum && !found; j++) {
+            if (strcmp(supportedLayers[j].layerName, layers[i]) == 0)
+                found = true;
+        }
+
+        if (!found)
+            layers.erase(layers.begin() + i--);
+    }
+}
+
+void DeviceVK::ProcessInstanceExtensions(Vector<const char*>& desiredInstanceExts) {
+    // Query extensions
+    uint32_t extensionNum = 0;
+    m_VK.EnumerateInstanceExtensionProperties(nullptr, &extensionNum, nullptr);
+
+    Vector<VkExtensionProperties> supportedExts(extensionNum, GetStdAllocator());
+    m_VK.EnumerateInstanceExtensionProperties(nullptr, &extensionNum, supportedExts.data());
+
+    if constexpr (VERBOSE) {
+        NRI_REPORT_INFO(this, "Supported instance extensions:");
+        for (const VkExtensionProperties& props : supportedExts)
+            NRI_REPORT_INFO(this, "    %s (v%u)", props.extensionName, props.specVersion);
+    }
+
+#ifdef __APPLE__
+    // Mandatory
+    desiredInstanceExts.push_back(VK_KHR_PORTABILITY_ENUMERATION_EXTENSION_NAME);
+    desiredInstanceExts.push_back(VK_KHR_GET_PHYSICAL_DEVICE_PROPERTIES_2_EXTENSION_NAME);
+#endif
+
+    // Optional
+    if (IsExtensionSupported(VK_KHR_GET_SURFACE_CAPABILITIES_2_EXTENSION_NAME, supportedExts))
+        desiredInstanceExts.push_back(VK_KHR_GET_SURFACE_CAPABILITIES_2_EXTENSION_NAME);
+
+    if (IsExtensionSupported(VK_KHR_SURFACE_EXTENSION_NAME, supportedExts)) {
+        desiredInstanceExts.push_back(VK_KHR_SURFACE_EXTENSION_NAME);
+
+#ifdef VK_USE_PLATFORM_WIN32_KHR
+        desiredInstanceExts.push_back(VK_KHR_WIN32_SURFACE_EXTENSION_NAME);
+#endif
+#ifdef VK_USE_PLATFORM_XLIB_KHR
+        desiredInstanceExts.push_back(VK_KHR_XLIB_SURFACE_EXTENSION_NAME);
+#endif
+#ifdef VK_USE_PLATFORM_WAYLAND_KHR
+        desiredInstanceExts.push_back(VK_KHR_WAYLAND_SURFACE_EXTENSION_NAME);
+#endif
+#ifdef VK_USE_PLATFORM_METAL_EXT
+        desiredInstanceExts.push_back(VK_EXT_METAL_SURFACE_EXTENSION_NAME);
+#endif
+#ifdef VK_USE_PLATFORM_ANDROID_KHR
+        desiredInstanceExts.push_back(VK_KHR_ANDROID_SURFACE_EXTENSION_NAME);
+#endif
+    }
+
+    if (IsExtensionSupported(VK_EXT_SURFACE_MAINTENANCE_1_EXTENSION_NAME, supportedExts))
+        desiredInstanceExts.push_back(VK_EXT_SURFACE_MAINTENANCE_1_EXTENSION_NAME);
+
+    if (IsExtensionSupported(VK_EXT_SWAPCHAIN_COLOR_SPACE_EXTENSION_NAME, supportedExts))
+        desiredInstanceExts.push_back(VK_EXT_SWAPCHAIN_COLOR_SPACE_EXTENSION_NAME);
+
+    if (IsExtensionSupported(VK_EXT_DEBUG_UTILS_EXTENSION_NAME, supportedExts))
+        desiredInstanceExts.push_back(VK_EXT_DEBUG_UTILS_EXTENSION_NAME);
+}
+
+void DeviceVK::ProcessDeviceExtensions(Vector<const char*>& desiredDeviceExts, bool disableRayTracing, DeviceLostInfoLevel deviceLostInfoLevel) {
+    // Query extensions
+    uint32_t extensionNum = 0;
+    m_VK.EnumerateDeviceExtensionProperties(m_PhysicalDevice, nullptr, &extensionNum, nullptr);
+
+    Vector<VkExtensionProperties> supportedExts(extensionNum, GetStdAllocator());
+    m_VK.EnumerateDeviceExtensionProperties(m_PhysicalDevice, nullptr, &extensionNum, supportedExts.data());
+
+    if constexpr (VERBOSE) {
+        NRI_REPORT_INFO(this, "Supported device extensions:");
+        for (const VkExtensionProperties& props : supportedExts)
+            NRI_REPORT_INFO(this, "    %s (v%u)", props.extensionName, props.specVersion);
+    }
+
+#ifdef __APPLE__
+    APPEND_EXT(true, VK_KHR_PORTABILITY_SUBSET_EXTENSION_NAME);
+#endif
+
+    APPEND_EXT(m_MinorVersion < 3, VK_KHR_COPY_COMMANDS_2_EXTENSION_NAME);
+    APPEND_EXT(m_MinorVersion < 3, VK_KHR_DYNAMIC_RENDERING_EXTENSION_NAME);
+    APPEND_EXT(m_MinorVersion < 3, VK_KHR_SYNCHRONIZATION_2_EXTENSION_NAME);
+    APPEND_EXT(m_MinorVersion < 3, VK_KHR_MAINTENANCE_4_EXTENSION_NAME);
+    APPEND_EXT(m_MinorVersion < 3, VK_KHR_FORMAT_FEATURE_FLAGS_2_EXTENSION_NAME);
+    APPEND_EXT(m_MinorVersion < 3, VK_KHR_SHADER_INTEGER_DOT_PRODUCT_EXTENSION_NAME);
+    APPEND_EXT(m_MinorVersion < 3, VK_EXT_IMAGE_ROBUSTNESS_EXTENSION_NAME);
+    APPEND_EXT(m_MinorVersion < 3, VK_EXT_EXTENDED_DYNAMIC_STATE_EXTENSION_NAME); // TODO: there are 2 and 3 versions...
+    APPEND_EXT(m_MinorVersion < 3, VK_EXT_SUBGROUP_SIZE_CONTROL_EXTENSION_NAME);
+    APPEND_EXT(m_MinorVersion < 3, VK_EXT_PIPELINE_CREATION_CACHE_CONTROL_EXTENSION_NAME);
+
+    APPEND_EXT(m_MinorVersion < 4, VK_KHR_LINE_RASTERIZATION_EXTENSION_NAME);
+    APPEND_EXT(m_MinorVersion < 4, VK_KHR_MAINTENANCE_5_EXTENSION_NAME);
+    APPEND_EXT(m_MinorVersion < 4, VK_KHR_VERTEX_ATTRIBUTE_DIVISOR_EXTENSION_NAME);
+    APPEND_EXT(m_MinorVersion < 4, VK_KHR_EXTENDED_FLAGS_EXTENSION_NAME);
+    APPEND_EXT(m_MinorVersion < 4, VK_KHR_MAINTENANCE_6_EXTENSION_NAME);
+    APPEND_EXT(m_MinorVersion < 4, VK_KHR_PUSH_DESCRIPTOR_EXTENSION_NAME);
+    APPEND_EXT(m_MinorVersion < 4, VK_KHR_DYNAMIC_RENDERING_LOCAL_READ_EXTENSION_NAME);
+    APPEND_EXT(m_MinorVersion < 4, VK_KHR_LOAD_STORE_OP_NONE_EXTENSION_NAME);
+    APPEND_EXT(m_MinorVersion < 4, VK_EXT_PIPELINE_ROBUSTNESS_EXTENSION_NAME);
+    APPEND_EXT(m_MinorVersion < 4, VK_EXT_HOST_IMAGE_COPY_EXTENSION_NAME);
+    APPEND_EXT(m_MinorVersion < 4, VK_EXT_LOAD_STORE_OP_NONE_EXTENSION_NAME);
+
+    APPEND_EXT(!disableRayTracing, VK_KHR_ACCELERATION_STRUCTURE_EXTENSION_NAME);
+    APPEND_EXT(!disableRayTracing, VK_KHR_RAY_QUERY_EXTENSION_NAME);
+    APPEND_EXT(!disableRayTracing, VK_KHR_RAY_TRACING_MAINTENANCE_1_EXTENSION_NAME);
+    APPEND_EXT(!disableRayTracing, VK_KHR_RAY_TRACING_PIPELINE_EXTENSION_NAME);
+    APPEND_EXT(!disableRayTracing, VK_KHR_RAY_TRACING_POSITION_FETCH_EXTENSION_NAME);
+    APPEND_EXT(!disableRayTracing, VK_EXT_OPACITY_MICROMAP_EXTENSION_NAME);
+    APPEND_EXT(!disableRayTracing, VK_EXT_RAY_TRACING_INVOCATION_REORDER_EXTENSION_NAME);
+
+    APPEND_EXT(deviceLostInfoLevel != DeviceLostInfoLevel::NONE, VK_EXT_DEVICE_FAULT_EXTENSION_NAME);
+
+    // Shared handles (skipped if the app already asked for them via "vkExtensions")
+#ifdef VK_USE_PLATFORM_WIN32_KHR
+    APPEND_EXT(!IsExtensionSupported(VK_KHR_EXTERNAL_MEMORY_WIN32_EXTENSION_NAME, desiredDeviceExts), VK_KHR_EXTERNAL_MEMORY_WIN32_EXTENSION_NAME);
+    APPEND_EXT(!IsExtensionSupported(VK_KHR_EXTERNAL_SEMAPHORE_WIN32_EXTENSION_NAME, desiredDeviceExts), VK_KHR_EXTERNAL_SEMAPHORE_WIN32_EXTENSION_NAME);
+#else
+    APPEND_EXT(!IsExtensionSupported(VK_KHR_EXTERNAL_MEMORY_FD_EXTENSION_NAME, desiredDeviceExts), VK_KHR_EXTERNAL_MEMORY_FD_EXTENSION_NAME);
+    APPEND_EXT(!IsExtensionSupported(VK_KHR_EXTERNAL_SEMAPHORE_FD_EXTENSION_NAME, desiredDeviceExts), VK_KHR_EXTERNAL_SEMAPHORE_FD_EXTENSION_NAME);
+#endif
+
+    APPEND_EXT(true, VK_KHR_COMPUTE_SHADER_DERIVATIVES_EXTENSION_NAME);
+    APPEND_EXT(true, VK_KHR_DEFERRED_HOST_OPERATIONS_EXTENSION_NAME);
+    APPEND_EXT(true, VK_KHR_FRAGMENT_SHADER_BARYCENTRIC_EXTENSION_NAME);
+    APPEND_EXT(true, VK_KHR_FRAGMENT_SHADING_RATE_EXTENSION_NAME);
+    APPEND_EXT(true, VK_KHR_MAINTENANCE_7_EXTENSION_NAME);
+    APPEND_EXT(true, VK_KHR_MAINTENANCE_8_EXTENSION_NAME);
+    APPEND_EXT(true, VK_KHR_MAINTENANCE_9_EXTENSION_NAME);
+    APPEND_EXT(true, VK_KHR_MAINTENANCE_10_EXTENSION_NAME);
+    APPEND_EXT(true, VK_KHR_PIPELINE_LIBRARY_EXTENSION_NAME);
+    APPEND_EXT(true, VK_KHR_PRESENT_ID_2_EXTENSION_NAME);
+    APPEND_EXT(true, VK_KHR_PRESENT_WAIT_2_EXTENSION_NAME);
+    APPEND_EXT(true, VK_KHR_SHADER_CLOCK_EXTENSION_NAME);
+    APPEND_EXT(true, VK_KHR_SHADER_UNTYPED_POINTERS_EXTENSION_NAME);
+    APPEND_EXT(true, VK_KHR_SWAPCHAIN_EXTENSION_NAME);
+    APPEND_EXT(true, VK_GOOGLE_DISPLAY_TIMING_EXTENSION_NAME);
+    APPEND_EXT(true, VK_KHR_SWAPCHAIN_MUTABLE_FORMAT_EXTENSION_NAME);
+    APPEND_EXT(true, VK_KHR_UNIFIED_IMAGE_LAYOUTS_EXTENSION_NAME);
+    APPEND_EXT(true, VK_KHR_SAMPLER_YCBCR_CONVERSION_EXTENSION_NAME);
+    APPEND_EXT(true, VK_KHR_VIDEO_QUEUE_EXTENSION_NAME);
+    APPEND_EXT(true, VK_KHR_VIDEO_DECODE_QUEUE_EXTENSION_NAME);
+    APPEND_EXT(true, VK_EXT_DESCRIPTOR_HEAP_EXTENSION_NAME);
+    APPEND_EXT(true, VK_KHR_VIDEO_DECODE_H264_EXTENSION_NAME);
+    APPEND_EXT(true, VK_KHR_VIDEO_DECODE_H265_EXTENSION_NAME);
+    APPEND_EXT(true, VK_KHR_VIDEO_DECODE_AV1_EXTENSION_NAME);
+    APPEND_EXT(true, VK_KHR_VIDEO_ENCODE_QUEUE_EXTENSION_NAME);
+    APPEND_EXT(true, VK_KHR_VIDEO_ENCODE_H264_EXTENSION_NAME);
+    APPEND_EXT(true, VK_KHR_VIDEO_ENCODE_H265_EXTENSION_NAME);
+    APPEND_EXT(true, VK_KHR_VIDEO_ENCODE_AV1_EXTENSION_NAME);
+    APPEND_EXT(true, VK_KHR_VIDEO_MAINTENANCE_1_EXTENSION_NAME);
+    APPEND_EXT(true, VK_KHR_VIDEO_MAINTENANCE_2_EXTENSION_NAME);
+    APPEND_EXT(true, VK_EXT_CALIBRATED_TIMESTAMPS_EXTENSION_NAME); // TODO: use KHR (currently coverage is lower)
+    APPEND_EXT(true, VK_KHR_CALIBRATED_TIMESTAMPS_EXTENSION_NAME); // required by "VK_EXT_present_timing"
+    APPEND_EXT(true, VK_EXT_CONSERVATIVE_RASTERIZATION_EXTENSION_NAME);
+    APPEND_EXT(true, VK_EXT_CUSTOM_BORDER_COLOR_EXTENSION_NAME);
+    APPEND_EXT(true, VK_EXT_FRAGMENT_SHADER_INTERLOCK_EXTENSION_NAME);
+#ifndef _WIN32
+    APPEND_EXT(true, VK_EXT_HDR_METADATA_EXTENSION_NAME);
+#endif
+    APPEND_EXT(true, VK_EXT_IMAGE_SLICED_VIEW_OF_3D_EXTENSION_NAME);
+    APPEND_EXT(true, VK_EXT_MEMORY_BUDGET_EXTENSION_NAME);
+    APPEND_EXT(true, VK_EXT_MEMORY_PRIORITY_EXTENSION_NAME);
+    APPEND_EXT(true, VK_EXT_MESH_SHADER_EXTENSION_NAME);
+    APPEND_EXT(true, VK_EXT_PRESENT_MODE_FIFO_LATEST_READY_EXTENSION_NAME);
+    APPEND_EXT(true, VK_EXT_PRESENT_TIMING_EXTENSION_NAME);
+    APPEND_EXT(true, VK_EXT_ROBUSTNESS_2_EXTENSION_NAME); // TODO: use KHR (currently coverage is lower)
+    APPEND_EXT(true, VK_EXT_SAMPLE_LOCATIONS_EXTENSION_NAME);
+    APPEND_EXT(true, VK_EXT_SHADER_ATOMIC_FLOAT_2_EXTENSION_NAME);
+    APPEND_EXT(true, VK_EXT_SHADER_ATOMIC_FLOAT_EXTENSION_NAME);
+    APPEND_EXT(true, VK_EXT_SWAPCHAIN_MAINTENANCE_1_EXTENSION_NAME);
+    APPEND_EXT(true, VK_EXT_ZERO_INITIALIZE_DEVICE_MEMORY_EXTENSION_NAME);
+    APPEND_EXT(true, VK_EXT_MUTABLE_DESCRIPTOR_TYPE_EXTENSION_NAME);
+    APPEND_EXT(true, VK_NVX_BINARY_IMPORT_EXTENSION_NAME);
+    APPEND_EXT(true, VK_NVX_IMAGE_VIEW_HANDLE_EXTENSION_NAME);
+    APPEND_EXT(IsExtensionSupported(VK_KHR_PRESENT_ID_2_EXTENSION_NAME, desiredDeviceExts), VK_NV_LOW_LATENCY_2_EXTENSION_NAME);
+}
+
+void DeviceVK::ReportMemoryTypes() {
+    String text(GetStdAllocator());
+
+    NRI_REPORT_INFO(this, "Memory heaps:");
+    for (uint32_t i = 0; i < m_MemoryProps.memoryHeapCount; i++) {
+        text.clear();
+
+        if (m_MemoryProps.memoryHeaps[i].flags == 0)
+            text += "*SYSMEM* ";
+        if (m_MemoryProps.memoryHeaps[i].flags & VK_MEMORY_HEAP_DEVICE_LOCAL_BIT)
+            text += "DEVICE_LOCAL_BIT ";
+        if (m_MemoryProps.memoryHeaps[i].flags & VK_MEMORY_HEAP_MULTI_INSTANCE_BIT)
+            text += "MULTI_INSTANCE_BIT ";
+
+        double size = double(m_MemoryProps.memoryHeaps[i].size) / (1024.0 * 1024.0);
+        NRI_REPORT_INFO(this, "  Heap #%u: %.f Mb - %s", i, size, text.c_str());
+    }
+
+    NRI_REPORT_INFO(this, "Memory types:");
     for (uint32_t i = 0; i < m_MemoryProps.memoryTypeCount; i++) {
-        if (!(memoryRequirements.memoryTypeBits & (1u << i)))
-            continue;
+        text.clear();
+
+        NRI_REPORT_INFO(this, "  Memory type #%u", i);
+        NRI_REPORT_INFO(this, "    Heap #%u", m_MemoryProps.memoryTypes[i].heapIndex);
 
         VkMemoryPropertyFlags flags = m_MemoryProps.memoryTypes[i].propertyFlags;
-        if ((flags & requiredFlags) != requiredFlags)
-            continue;
+        if (flags & VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT)
+            text += "DEVICE_LOCAL_BIT ";
+        if (flags & VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT)
+            text += "HOST_VISIBLE_BIT ";
+        if (flags & VK_MEMORY_PROPERTY_HOST_COHERENT_BIT)
+            text += "HOST_COHERENT_BIT ";
+        if (flags & VK_MEMORY_PROPERTY_HOST_CACHED_BIT)
+            text += "HOST_CACHED_BIT ";
+        if (flags & VK_MEMORY_PROPERTY_LAZILY_ALLOCATED_BIT)
+            text += "LAZILY_ALLOCATED_BIT ";
+        if (flags & VK_MEMORY_PROPERTY_PROTECTED_BIT)
+            text += "PROTECTED_BIT ";
+        if (flags & VK_MEMORY_PROPERTY_DEVICE_COHERENT_BIT_AMD)
+            text += "DEVICE_COHERENT_BIT_AMD ";
+        if (flags & VK_MEMORY_PROPERTY_DEVICE_UNCACHED_BIT_AMD)
+            text += "DEVICE_UNCACHED_BIT_AMD ";
+        if (flags & VK_MEMORY_PROPERTY_RDMA_CAPABLE_BIT_NV)
+            text += "RDMA_CAPABLE_BIT_NV ";
 
-        // These memory features are not enabled by NRI
-        if (flags & (VK_MEMORY_PROPERTY_DEVICE_COHERENT_BIT_AMD | VK_MEMORY_PROPERTY_PROTECTED_BIT))
-            continue;
+        if (!text.empty())
+            NRI_REPORT_INFO(this, "    %s", text.c_str());
+    }
+}
 
-        uint8_t score = GetMemoryTypeScore(memoryLocation, flags);
-        if (memoryTypeIndex == UINT32_MAX || score > bestScore) {
-            memoryTypeIndex = i;
-            bestScore = score;
+Result DeviceVK::AcquireTransferContext(QueueVK& queue, TransferContextVK*& context) {
+    ExclusiveScope lock(m_TransferContextLock);
+
+    for (TransferContextVK* candidate : m_TransferContexts) {
+        if (!candidate->IsInUse() && candidate->GetFamilyIndex() == queue.GetFamilyIndex() && candidate->TryRecover()) {
+            candidate->SetInUse(true);
+            context = candidate;
+
+            return Result::SUCCESS;
         }
     }
 
-    if (memoryTypeIndex == UINT32_MAX) {
-        NRI_CHECK(false, "Can't find suitable memory type");
+    Result result = CreateImplementation<TransferContextVK>(context, queue);
+    if (result != Result::SUCCESS)
+        return result;
 
-        return false;
-    }
+    context->SetInUse(true);
+    m_TransferContexts.push_back(context);
 
-    MemoryTypeInfo memoryTypeInfo = {};
-    memoryTypeInfo.index = (MemoryTypeIndex)memoryTypeIndex;
-    memoryTypeInfo.location = memoryLocation;
-
-    // "prefersDedicatedAllocation" seems to be "too soft" making more allocations "dedicated", "requiresDedicatedAllocation" better matches D3D12
-    memoryTypeInfo.mustBeDedicated = memoryDedicatedRequirements.requiresDedicatedAllocation;
-
-    memoryDesc.size = memoryRequirements.size;
-    memoryDesc.alignment = (uint32_t)memoryRequirements.alignment;
-    memoryDesc.type = Pack(memoryTypeInfo);
-    memoryDesc.mustBeDedicated = memoryTypeInfo.mustBeDedicated;
-
-    return true;
-}
-
-bool DeviceVK::GetMemoryTypeByIndex(uint32_t index, MemoryTypeInfo& memoryTypeInfo) const {
-    if (index >= m_MemoryProps.memoryTypeCount)
-        return false;
-
-    const VkMemoryType& memoryType = m_MemoryProps.memoryTypes[index];
-    bool isHostVisible = memoryType.propertyFlags & VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT;
-    bool isDevice = memoryType.propertyFlags & VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT;
-
-    memoryTypeInfo.index = (MemoryTypeIndex)index;
-    if (isDevice)
-        memoryTypeInfo.location = isHostVisible ? MemoryLocation::DEVICE_UPLOAD : MemoryLocation::DEVICE;
-    else
-        memoryTypeInfo.location = MemoryLocation::HOST_UPLOAD;
-
-    return true;
-}
-
-void DeviceVK::GetAccelerationStructureBuildSizesInfo(const AccelerationStructureDesc& accelerationStructureDesc, VkAccelerationStructureBuildSizesInfoKHR& sizesInfo) {
-    // Allocate scratch
-    uint32_t geometryNum = 0;
-    uint32_t micromapNum = 0;
-
-    if (accelerationStructureDesc.type == AccelerationStructureType::BOTTOM_LEVEL) {
-        geometryNum = accelerationStructureDesc.geometryOrInstanceNum;
-
-        for (uint32_t i = 0; i < geometryNum; i++) {
-            const BottomLevelGeometryDesc& geometryDesc = accelerationStructureDesc.geometries[i];
-            if (geometryDesc.type == BottomLevelGeometryType::TRIANGLES && geometryDesc.triangles.micromap)
-                micromapNum++;
-        }
-    } else
-        geometryNum = 1;
-
-    Scratch<uint32_t> primitiveNums = NRI_ALLOCATE_SCRATCH(*this, uint32_t, geometryNum);
-    Scratch<VkAccelerationStructureGeometryKHR> geometries = NRI_ALLOCATE_SCRATCH(*this, VkAccelerationStructureGeometryKHR, geometryNum);
-    Scratch<VkAccelerationStructureTrianglesOpacityMicromapEXT> trianglesMicromaps = NRI_ALLOCATE_SCRATCH(*this, VkAccelerationStructureTrianglesOpacityMicromapEXT, micromapNum);
-
-    // Convert geometries
-    if (accelerationStructureDesc.type == AccelerationStructureType::BOTTOM_LEVEL) {
-        micromapNum = ConvertBottomLevelGeometries(nullptr, geometries, trianglesMicromaps, accelerationStructureDesc.geometries, geometryNum);
-
-        for (uint32_t i = 0; i < geometryNum; i++) {
-            const BottomLevelGeometryDesc& in = accelerationStructureDesc.geometries[i];
-            if (in.type == BottomLevelGeometryType::TRIANGLES) {
-                uint32_t triangleNum = (in.triangles.indexNum ? in.triangles.indexNum : in.triangles.vertexNum) / 3;
-                primitiveNums[i] = triangleNum;
-            } else if (in.type == BottomLevelGeometryType::AABBS)
-                primitiveNums[i] = in.aabbs.num;
-        }
-    } else {
-        geometries[0] = {VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_GEOMETRY_KHR};
-        geometries[0].geometryType = VK_GEOMETRY_TYPE_INSTANCES_KHR;
-        geometries[0].geometry.instances.sType = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_GEOMETRY_INSTANCES_DATA_KHR;
-
-        primitiveNums[0] = accelerationStructureDesc.geometryOrInstanceNum;
-    }
-
-    // Get sizes
-    VkAccelerationStructureBuildGeometryInfoKHR buildInfo = {VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_BUILD_GEOMETRY_INFO_KHR};
-    buildInfo.type = GetAccelerationStructureType(accelerationStructureDesc.type);
-    buildInfo.flags = GetBuildAccelerationStructureFlags(accelerationStructureDesc.flags);
-    buildInfo.geometryCount = geometryNum;
-    buildInfo.pGeometries = geometries;
-
-    const auto& vk = GetDispatchTable();
-    vk.GetAccelerationStructureBuildSizesKHR(m_Device, VK_ACCELERATION_STRUCTURE_BUILD_TYPE_DEVICE_KHR, &buildInfo, primitiveNums, &sizesInfo);
-}
-
-void DeviceVK::GetMicromapBuildSizesInfo(const MicromapDesc& micromapDesc, VkMicromapBuildSizesInfoEXT& sizesInfo) {
-    static_assert((uint32_t)MicromapFormat::OPACITY_2_STATE == VK_OPACITY_MICROMAP_FORMAT_2_STATE_EXT, "Format doesn't match");
-    static_assert((uint32_t)MicromapFormat::OPACITY_4_STATE == VK_OPACITY_MICROMAP_FORMAT_4_STATE_EXT, "Format doesn't match");
-
-    Scratch<VkMicromapUsageEXT> usages = NRI_ALLOCATE_SCRATCH(*this, VkMicromapUsageEXT, micromapDesc.usageNum);
-    for (uint32_t i = 0; i < micromapDesc.usageNum; i++) {
-        const MicromapUsageDesc& in = micromapDesc.usages[i];
-
-        VkMicromapUsageEXT& out = usages[i];
-        out = {};
-        out.count = in.triangleNum;
-        out.subdivisionLevel = in.subdivisionLevel;
-        out.format = (VkOpacityMicromapFormatEXT)in.format;
-    }
-
-    VkMicromapBuildInfoEXT buildInfo = {VK_STRUCTURE_TYPE_MICROMAP_BUILD_INFO_EXT};
-    buildInfo.type = VK_MICROMAP_TYPE_OPACITY_MICROMAP_EXT;
-    buildInfo.flags = GetBuildMicromapFlags(micromapDesc.flags);
-    buildInfo.usageCountsCount = micromapDesc.usageNum;
-    buildInfo.pUsageCounts = usages;
-
-    const auto& vk = GetDispatchTable();
-    vk.GetMicromapBuildSizesEXT(m_Device, VK_ACCELERATION_STRUCTURE_BUILD_TYPE_DEVICE_KHR, &buildInfo, &sizesInfo);
+    return Result::SUCCESS;
 }
 
 Result DeviceVK::CreateInstance(bool enableGraphicsAPIValidation, const Vector<const char*>& desiredInstanceExts, const void* instanceCreateInfoNext) {
@@ -2326,65 +3856,6 @@ Result DeviceVK::CreateInstance(bool enableGraphicsAPIValidation, const Vector<c
     }
 
     return Result::SUCCESS;
-}
-
-void DeviceVK::SetDebugNameToTrivialObject(VkObjectType objectType, uint64_t handle, const char* name) {
-    if (!m_VK.SetDebugUtilsObjectNameEXT || !handle)
-        return;
-
-    VkDebugUtilsObjectNameInfoEXT objectNameInfo = {VK_STRUCTURE_TYPE_DEBUG_UTILS_OBJECT_NAME_INFO_EXT, nullptr, objectType, (uint64_t)handle, name};
-    VkResult vkResult = m_VK.SetDebugUtilsObjectNameEXT(m_Device, &objectNameInfo);
-    NRI_RETURN_VOID_ON_BAD_VKRESULT(this, vkResult, "vkSetDebugUtilsObjectNameEXT");
-}
-
-void DeviceVK::ReportMemoryTypes() {
-    String text(GetStdAllocator());
-
-    NRI_REPORT_INFO(this, "Memory heaps:");
-    for (uint32_t i = 0; i < m_MemoryProps.memoryHeapCount; i++) {
-        text.clear();
-
-        if (m_MemoryProps.memoryHeaps[i].flags == 0)
-            text += "*SYSMEM* ";
-        if (m_MemoryProps.memoryHeaps[i].flags & VK_MEMORY_HEAP_DEVICE_LOCAL_BIT)
-            text += "DEVICE_LOCAL_BIT ";
-        if (m_MemoryProps.memoryHeaps[i].flags & VK_MEMORY_HEAP_MULTI_INSTANCE_BIT)
-            text += "MULTI_INSTANCE_BIT ";
-
-        double size = double(m_MemoryProps.memoryHeaps[i].size) / (1024.0 * 1024.0);
-        NRI_REPORT_INFO(this, "  Heap #%u: %.f Mb - %s", i, size, text.c_str());
-    }
-
-    NRI_REPORT_INFO(this, "Memory types:");
-    for (uint32_t i = 0; i < m_MemoryProps.memoryTypeCount; i++) {
-        text.clear();
-
-        NRI_REPORT_INFO(this, "  Memory type #%u", i);
-        NRI_REPORT_INFO(this, "    Heap #%u", m_MemoryProps.memoryTypes[i].heapIndex);
-
-        VkMemoryPropertyFlags flags = m_MemoryProps.memoryTypes[i].propertyFlags;
-        if (flags & VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT)
-            text += "DEVICE_LOCAL_BIT ";
-        if (flags & VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT)
-            text += "HOST_VISIBLE_BIT ";
-        if (flags & VK_MEMORY_PROPERTY_HOST_COHERENT_BIT)
-            text += "HOST_COHERENT_BIT ";
-        if (flags & VK_MEMORY_PROPERTY_HOST_CACHED_BIT)
-            text += "HOST_CACHED_BIT ";
-        if (flags & VK_MEMORY_PROPERTY_LAZILY_ALLOCATED_BIT)
-            text += "LAZILY_ALLOCATED_BIT ";
-        if (flags & VK_MEMORY_PROPERTY_PROTECTED_BIT)
-            text += "PROTECTED_BIT ";
-        if (flags & VK_MEMORY_PROPERTY_DEVICE_COHERENT_BIT_AMD)
-            text += "DEVICE_COHERENT_BIT_AMD ";
-        if (flags & VK_MEMORY_PROPERTY_DEVICE_UNCACHED_BIT_AMD)
-            text += "DEVICE_UNCACHED_BIT_AMD ";
-        if (flags & VK_MEMORY_PROPERTY_RDMA_CAPABLE_BIT_NV)
-            text += "RDMA_CAPABLE_BIT_NV ";
-
-        if (!text.empty())
-            NRI_REPORT_INFO(this, "    %s", text.c_str());
-    }
 }
 
 #define MERGE_TOKENS2(a, b)    a##b
@@ -2790,682 +4261,33 @@ Result DeviceVK::ResolveDispatchTable(const Vector<const char*>& desiredDeviceEx
 #undef GET_DEVICE_FUNC
 #undef GET_INSTANCE_FUNC
 
-Result DeviceVK::ReportDeviceLostInfo(DeviceLostDump& deviceLostDump) {
-    deviceLostDump = {};
-
-    if (!m_IsSupported.deviceFault)
-        return Result::UNSUPPORTED;
-
-    ExclusiveScope lock(m_DeviceLostLock);
-
-    if (m_IsDeviceLostInfoReported) {
-        deviceLostDump = m_DeviceLostDump;
-
-        return Result::SUCCESS;
-    }
-
-    VkDeviceFaultCountsEXT faultCounts = {VK_STRUCTURE_TYPE_DEVICE_FAULT_COUNTS_EXT};
-    VkResult vkResult = m_VK.GetDeviceFaultInfoEXT(m_Device, &faultCounts, nullptr);
-    if (vkResult < 0)
-        return GetResultFromVkResult(vkResult);
-
-    Scratch<VkDeviceFaultAddressInfoEXT> addressInfos = NRI_ALLOCATE_SCRATCH(*this, VkDeviceFaultAddressInfoEXT, faultCounts.addressInfoCount);
-    Scratch<VkDeviceFaultVendorInfoEXT> vendorInfos = NRI_ALLOCATE_SCRATCH(*this, VkDeviceFaultVendorInfoEXT, faultCounts.vendorInfoCount);
-    if ((faultCounts.addressInfoCount && !addressInfos) || (faultCounts.vendorInfoCount && !vendorInfos))
-        return Result::OUT_OF_MEMORY;
-
-    if (!m_IsSupported.deviceFaultVendorBinary)
-        faultCounts.vendorBinarySize = 0;
-
-    const AllocationCallbacks& allocationCallbacks = GetAllocationCallbacks();
-    uint8_t* deviceLostData = nullptr;
-    if (faultCounts.vendorBinarySize) {
-        deviceLostData = (uint8_t*)allocationCallbacks.Allocate(allocationCallbacks.userArg, (size_t)faultCounts.vendorBinarySize, alignof(uint8_t));
-        if (!deviceLostData) {
-            return Result::OUT_OF_MEMORY;
-        }
-    }
-
-    VkDeviceFaultInfoEXT faultInfo = {VK_STRUCTURE_TYPE_DEVICE_FAULT_INFO_EXT};
-    faultInfo.pAddressInfos = addressInfos;
-    faultInfo.pVendorInfos = vendorInfos;
-    faultInfo.pVendorBinaryData = deviceLostData;
-
-    vkResult = m_VK.GetDeviceFaultInfoEXT(m_Device, &faultCounts, &faultInfo);
-    if (vkResult < 0) {
-        if (deviceLostData)
-            allocationCallbacks.Free(allocationCallbacks.userArg, deviceLostData);
-
-        return GetResultFromVkResult(vkResult);
-    }
-
-    if (vkResult == VK_INCOMPLETE) {
-        if (deviceLostData)
-            allocationCallbacks.Free(allocationCallbacks.userArg, deviceLostData);
-
-        NRI_REPORT_WARNING(this, "Device lost data is incomplete");
-
-        return Result::FAILURE;
-    }
-
-    if (!faultCounts.vendorBinarySize && deviceLostData) {
-        allocationCallbacks.Free(allocationCallbacks.userArg, deviceLostData);
-        deviceLostData = nullptr;
-    }
-
-    m_DeviceLostDump = {deviceLostData, faultCounts.vendorBinarySize};
-    m_IsDeviceLostInfoReported = true;
-
-    deviceLostDump = m_DeviceLostDump;
-
-    NRI_REPORT_DEVICE_LOST_INFO(this,
-        "[DeviceLost] description=%s addressInfoCount=%u vendorInfoCount=%u",
-        faultInfo.description,
-        faultCounts.addressInfoCount,
-        faultCounts.vendorInfoCount);
-
-    for (uint32_t i = 0; i < faultCounts.addressInfoCount; i++) {
-        const VkDeviceFaultAddressInfoEXT& addressInfo = addressInfos[i];
-        NRI_REPORT_DEVICE_LOST_INFO(this,
-            "[DeviceLost]   Address[%u]: type=%s address=0x%016" PRIX64 " precision=0x%016" PRIX64,
-            i,
-            GetDeviceLostAddressTypeName(addressInfo.addressType),
-            addressInfo.reportedAddress,
-            addressInfo.addressPrecision);
-    }
-
-    for (uint32_t i = 0; i < faultCounts.vendorInfoCount; i++) {
-        const VkDeviceFaultVendorInfoEXT& vendorInfo = vendorInfos[i];
-        NRI_REPORT_DEVICE_LOST_INFO(this,
-            "[DeviceLost]   VendorInfo[%u]: code=0x%016" PRIX64 " data=0x%016" PRIX64 " description=%s",
-            i,
-            vendorInfo.vendorFaultCode,
-            vendorInfo.vendorFaultData,
-            vendorInfo.description);
-    }
-
-    if (faultCounts.vendorBinarySize)
-        NRI_REPORT_DEVICE_LOST_INFO(this, "[DeviceLost] vendorBinarySize=%" PRIu64, faultCounts.vendorBinarySize);
-
-    return Result::SUCCESS;
-}
-
-void DeviceVK::Destruct() {
-    Destroy(GetAllocationCallbacks(), this);
-}
-
-NRI_INLINE void DeviceVK::SetDebugName(const char* name) {
-    SetDebugNameToTrivialObject(VK_OBJECT_TYPE_DEVICE, (uint64_t)m_Device, name);
-}
-
-NRI_INLINE VkRenderPass DeviceVK::GetOrCreateRenderPass(const RenderPassDesc& desc) {
-    ExclusiveScope lock(m_Lock);
-
-    for (const RenderPassCacheEntry& entry : m_RenderPasses) {
-        if (entry.desc == desc)
-            return entry.handle;
-    }
-
-    Vector<VkAttachmentDescription2> attachments(GetStdAllocator());
-    Vector<VkAttachmentReference2> colors(GetStdAllocator());
-    Vector<VkAttachmentReference2> colorResolves(GetStdAllocator());
-    Vector<VkAttachmentReference2> inputs(GetStdAllocator());
-    Vector<uint32_t> colorAttachmentIndices(GetStdAllocator());
-    attachments.reserve(desc.colors.size() + desc.colorResolves.size() + 4);
-    colors.reserve(desc.colors.size());
-    colorResolves.reserve(desc.colorResolves.size());
-    inputs.reserve(desc.inputAttachmentIndices.size());
-    colorAttachmentIndices.reserve(desc.colors.size());
-
-    auto addAttachment = [&](const RenderPassAttachmentDesc& attachmentDesc) {
-        VkAttachmentDescription2& attachment = attachments.emplace_back();
-        attachment = {VK_STRUCTURE_TYPE_ATTACHMENT_DESCRIPTION_2};
-        attachment.format = attachmentDesc.format;
-        attachment.samples = attachmentDesc.sampleNum;
-        attachment.loadOp = attachmentDesc.loadOp;
-        attachment.storeOp = attachmentDesc.storeOp;
-        attachment.stencilLoadOp = attachmentDesc.stencilLoadOp;
-        attachment.stencilStoreOp = attachmentDesc.stencilStoreOp;
-        attachment.initialLayout = attachmentDesc.layout;
-        attachment.finalLayout = attachmentDesc.layout;
-
-        return (uint32_t)attachments.size() - 1;
-    };
-
-    for (uint32_t i = 0; i < (uint32_t)desc.colors.size(); i++) {
-        uint32_t attachmentIndex = addAttachment(desc.colors[i]);
-
-        VkAttachmentReference2& color = colors.emplace_back();
-        color = {VK_STRUCTURE_TYPE_ATTACHMENT_REFERENCE_2};
-        color.attachment = attachmentIndex;
-        color.layout = desc.colors[i].layout;
-        color.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
-
-        colorAttachmentIndices.push_back(attachmentIndex);
-    }
-
-    for (uint32_t i = 0; i < (uint32_t)desc.inputAttachmentIndices.size(); i++) {
-        uint32_t index = desc.inputAttachmentIndices[i];
-        bool isUsed = index != RENDER_PASS_UNUSED_ATTACHMENT && index < colorAttachmentIndices.size();
-
-        VkAttachmentReference2& input = inputs.emplace_back();
-        input = {VK_STRUCTURE_TYPE_ATTACHMENT_REFERENCE_2};
-        input.attachment = isUsed ? colorAttachmentIndices[index] : VK_ATTACHMENT_UNUSED;
-        input.layout = isUsed ? desc.colors[index].layout : VK_IMAGE_LAYOUT_UNDEFINED;
-        input.aspectMask = isUsed ? VK_IMAGE_ASPECT_COLOR_BIT : 0;
-    }
-
-    for (uint32_t i = 0; i < (uint32_t)desc.colorResolves.size(); i++) {
-        VkAttachmentReference2& colorResolve = colorResolves.emplace_back();
-        colorResolve = {VK_STRUCTURE_TYPE_ATTACHMENT_REFERENCE_2};
-
-        if (desc.colorResolves[i].format == VK_FORMAT_UNDEFINED) {
-            colorResolve.attachment = VK_ATTACHMENT_UNUSED;
-            colorResolve.layout = VK_IMAGE_LAYOUT_UNDEFINED;
-        } else {
-            colorResolve.attachment = addAttachment(desc.colorResolves[i]);
-            colorResolve.layout = desc.colorResolves[i].layout;
-            colorResolve.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
-        }
-    }
-
-    VkAttachmentReference2 depthStencil = {VK_STRUCTURE_TYPE_ATTACHMENT_REFERENCE_2};
-    if (desc.hasDepth)
-        depthStencil.attachment = addAttachment(desc.depth);
-    else if (desc.hasStencil)
-        depthStencil.attachment = addAttachment(desc.stencil);
-    else
-        depthStencil.attachment = VK_ATTACHMENT_UNUSED;
-
-    if (desc.hasDepth)
-        depthStencil.layout = desc.depth.layout;
-    else if (desc.hasStencil)
-        depthStencil.layout = desc.stencil.layout;
-    else
-        depthStencil.layout = VK_IMAGE_LAYOUT_UNDEFINED;
-
-    if (desc.hasDepth)
-        depthStencil.aspectMask |= VK_IMAGE_ASPECT_DEPTH_BIT;
-    if (desc.hasStencil)
-        depthStencil.aspectMask |= VK_IMAGE_ASPECT_STENCIL_BIT;
-
-    VkAttachmentReference2 depthStencilResolve = {VK_STRUCTURE_TYPE_ATTACHMENT_REFERENCE_2};
-    if (desc.hasDepthResolve) {
-        depthStencilResolve.attachment = addAttachment(desc.depthResolve);
-        depthStencilResolve.layout = desc.depthResolve.layout;
-    } else if (desc.hasStencilResolve) {
-        depthStencilResolve.attachment = addAttachment(desc.stencilResolve);
-        depthStencilResolve.layout = desc.stencilResolve.layout;
-    } else
-        depthStencilResolve.attachment = VK_ATTACHMENT_UNUSED;
-
-    if (desc.hasDepthResolve)
-        depthStencilResolve.aspectMask |= VK_IMAGE_ASPECT_DEPTH_BIT;
-    if (desc.hasStencilResolve)
-        depthStencilResolve.aspectMask |= VK_IMAGE_ASPECT_STENCIL_BIT;
-
-    VkAttachmentReference2 shadingRate = {VK_STRUCTURE_TYPE_ATTACHMENT_REFERENCE_2};
-    if (desc.hasShadingRate) {
-        shadingRate.attachment = addAttachment(desc.shadingRate);
-        shadingRate.layout = desc.shadingRate.layout;
-    }
-
-    VkSubpassDescriptionDepthStencilResolve depthStencilResolveInfo = {VK_STRUCTURE_TYPE_SUBPASS_DESCRIPTION_DEPTH_STENCIL_RESOLVE};
-    if (desc.hasDepthResolve || desc.hasStencilResolve) {
-        depthStencilResolveInfo.depthResolveMode = desc.hasDepthResolve ? desc.depthResolveMode : VK_RESOLVE_MODE_NONE;
-        depthStencilResolveInfo.stencilResolveMode = desc.hasStencilResolve ? desc.stencilResolveMode : VK_RESOLVE_MODE_NONE;
-        depthStencilResolveInfo.pDepthStencilResolveAttachment = &depthStencilResolve;
-    }
-
-    VkFragmentShadingRateAttachmentInfoKHR shadingRateInfo = {VK_STRUCTURE_TYPE_FRAGMENT_SHADING_RATE_ATTACHMENT_INFO_KHR};
-    if (desc.hasShadingRate) {
-        uint32_t tileSize = m_Desc.other.shadingRateAttachmentTileSize;
-        shadingRateInfo.pFragmentShadingRateAttachment = &shadingRate;
-        shadingRateInfo.shadingRateAttachmentTexelSize = {tileSize, tileSize};
-    }
-
-    VkSubpassDescription2 subpass = {VK_STRUCTURE_TYPE_SUBPASS_DESCRIPTION_2};
-    subpass.pipelineBindPoint = VK_PIPELINE_BIND_POINT_GRAPHICS;
-    subpass.viewMask = desc.viewMask;
-    subpass.colorAttachmentCount = (uint32_t)colors.size();
-    subpass.pColorAttachments = colors.data();
-    subpass.inputAttachmentCount = (uint32_t)inputs.size();
-    subpass.pInputAttachments = inputs.empty() ? nullptr : inputs.data();
-    subpass.pResolveAttachments = colorResolves.empty() ? nullptr : colorResolves.data();
-    subpass.pDepthStencilAttachment = depthStencil.attachment == VK_ATTACHMENT_UNUSED ? nullptr : &depthStencil;
-
-    PNEXTCHAIN_DECLARE(subpass.pNext);
-
-    if (desc.hasDepthResolve || desc.hasStencilResolve)
-        PNEXTCHAIN_APPEND_STRUCT(depthStencilResolveInfo);
-
-    if (desc.hasShadingRate)
-        PNEXTCHAIN_APPEND_STRUCT(shadingRateInfo);
-
-    VkSubpassDependency2 dependencies[2] = {};
-    uint32_t dependencyNum = 0;
-
-    if (!inputs.empty()) {
-        VkSubpassDependency2& selfDependency = dependencies[dependencyNum++];
-        selfDependency = {VK_STRUCTURE_TYPE_SUBPASS_DEPENDENCY_2};
-        selfDependency.srcSubpass = 0;
-        selfDependency.dstSubpass = 0;
-        selfDependency.srcStageMask = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
-        selfDependency.dstStageMask = VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT;
-        selfDependency.srcAccessMask = VK_ACCESS_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
-        selfDependency.dstAccessMask = VK_ACCESS_INPUT_ATTACHMENT_READ_BIT;
-        selfDependency.dependencyFlags = VK_DEPENDENCY_BY_REGION_BIT;
-    }
-
-    if (desc.hasShadingRate) {
-        VkSubpassDependency2& dependency = dependencies[dependencyNum++];
-        dependency = {VK_STRUCTURE_TYPE_SUBPASS_DEPENDENCY_2};
-        dependency.srcSubpass = VK_SUBPASS_EXTERNAL;
-        dependency.dstSubpass = 0;
-        dependency.srcStageMask = VK_PIPELINE_STAGE_ALL_COMMANDS_BIT;
-        dependency.dstStageMask = VK_PIPELINE_STAGE_FRAGMENT_SHADING_RATE_ATTACHMENT_BIT_KHR;
-        dependency.srcAccessMask = VK_ACCESS_MEMORY_WRITE_BIT;
-        dependency.dstAccessMask = VK_ACCESS_FRAGMENT_SHADING_RATE_ATTACHMENT_READ_BIT_KHR;
-    }
-
-    VkRenderPassCreateInfo2 renderPassInfo = {VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO_2};
-    renderPassInfo.attachmentCount = (uint32_t)attachments.size();
-    renderPassInfo.pAttachments = attachments.data();
-    renderPassInfo.subpassCount = 1;
-    renderPassInfo.pSubpasses = &subpass;
-    renderPassInfo.dependencyCount = dependencyNum;
-    renderPassInfo.pDependencies = dependencyNum ? dependencies : nullptr;
-
-    if (desc.viewMask) {
-        renderPassInfo.correlatedViewMaskCount = 1;
-        renderPassInfo.pCorrelatedViewMasks = &desc.viewMask;
-    }
-
-    VkRenderPass renderPass = VK_NULL_HANDLE;
-    VkResult vkResult = m_VK.CreateRenderPass2(m_Device, &renderPassInfo, m_AllocationCallbackPtr, &renderPass);
-    if (vkResult < 0) {
-        Result result = GetResultFromVkResult(vkResult);
-        ReportMessage(Message::ERROR, result, __FILE__, __LINE__, "vkCreateRenderPass2(): failed, result = 0x%08X (%d)!", vkResult, vkResult);
-
-        return VK_NULL_HANDLE;
-    }
-
-    RenderPassCacheEntry& entry = m_RenderPasses.emplace_back(GetStdAllocator());
-    CopyRenderPassDesc(entry.desc, desc);
-    entry.handle = renderPass;
-
-    return renderPass;
-}
-
-NRI_INLINE VkFramebuffer DeviceVK::GetOrCreateFramebuffer(const FramebufferDesc& desc) {
-    ExclusiveScope lock(m_Lock);
-
-    for (const FramebufferCacheEntry& entry : m_Framebuffers) {
-        if (entry.handle && entry.desc == desc)
-            return entry.handle;
-    }
-
-    VkFramebufferCreateInfo framebufferInfo = {VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO};
-    framebufferInfo.renderPass = desc.renderPass;
-    framebufferInfo.attachmentCount = (uint32_t)desc.attachments.size();
-    framebufferInfo.pAttachments = desc.attachments.data();
-    framebufferInfo.width = desc.width;
-    framebufferInfo.height = desc.height;
-    framebufferInfo.layers = desc.layerNum;
-
-    VkFramebuffer framebuffer = VK_NULL_HANDLE;
-    VkResult vkResult = m_VK.CreateFramebuffer(m_Device, &framebufferInfo, m_AllocationCallbackPtr, &framebuffer);
-    if (vkResult < 0) {
-        Result result = GetResultFromVkResult(vkResult);
-        ReportMessage(Message::ERROR, result, __FILE__, __LINE__, "vkCreateFramebuffer(): failed, result = 0x%08X (%d)!", vkResult, vkResult);
-
-        return VK_NULL_HANDLE;
-    }
-
-    FramebufferCacheEntry* cacheEntry = nullptr;
-    for (FramebufferCacheEntry& entry : m_Framebuffers) {
-        if (!entry.handle) {
-            cacheEntry = &entry;
-            break;
-        }
-    }
-
-    if (!cacheEntry)
-        cacheEntry = &m_Framebuffers.emplace_back(GetStdAllocator());
-
-    CopyFramebufferDesc(cacheEntry->desc, desc);
-    cacheEntry->handle = framebuffer;
-
-    return framebuffer;
-}
-
-NRI_INLINE void DeviceVK::DestroyFramebuffers(VkImageView imageView) {
-    ExclusiveScope lock(m_Lock);
-
-    const auto& vk = GetDispatchTable();
-    for (size_t i = 0; i < m_Framebuffers.size(); i++) {
-        FramebufferCacheEntry& entry = m_Framebuffers[i];
-        if (!entry.handle)
-            continue;
-
-        bool found = false;
-
-        for (VkImageView attachment : entry.desc.attachments) {
-            if (attachment == imageView) {
-                found = true;
-                break;
-            }
-        }
-
-        if (found) {
-            vk.DestroyFramebuffer(m_Device, entry.handle, m_AllocationCallbackPtr);
-            entry.handle = VK_NULL_HANDLE;
-            entry.desc.attachments.clear();
-        }
-    }
-}
-
-bool DeviceVK::IsSharedFenceSupported(VkSemaphoreType type) const {
-    VkSemaphoreTypeCreateInfo semaphoreType = {VK_STRUCTURE_TYPE_SEMAPHORE_TYPE_CREATE_INFO};
-    semaphoreType.semaphoreType = type;
-
-    VkPhysicalDeviceExternalSemaphoreInfo info = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_EXTERNAL_SEMAPHORE_INFO};
-    info.pNext = &semaphoreType;
-    info.handleType = SHARED_SEMAPHORE_HANDLE_TYPE;
-
-    VkExternalSemaphoreProperties props = {VK_STRUCTURE_TYPE_EXTERNAL_SEMAPHORE_PROPERTIES};
-    m_VK.GetPhysicalDeviceExternalSemaphoreProperties(m_PhysicalDevice, &info, &props);
-
-    return (props.externalSemaphoreFeatures & VK_EXTERNAL_SEMAPHORE_FEATURE_EXPORTABLE_BIT) != 0;
-}
-
-// Shared resources are dedicated allocations outside VMA, so the export info can be chained
-Result DeviceVK::AllocateSharedMemory(const MemoryDesc& memoryDesc, float priority, VkBuffer buffer, VkImage image, VkDeviceMemory& memory) {
-    MemoryTypeInfo memoryTypeInfo = Unpack(memoryDesc.type);
-
-    VkExportMemoryAllocateInfo exportInfo = {VK_STRUCTURE_TYPE_EXPORT_MEMORY_ALLOCATE_INFO};
-    exportInfo.handleTypes = SHARED_MEMORY_HANDLE_TYPE;
-
-    VkMemoryPriorityAllocateInfoEXT priorityInfo = {VK_STRUCTURE_TYPE_MEMORY_PRIORITY_ALLOCATE_INFO_EXT};
-    priorityInfo.pNext = &exportInfo;
-    priorityInfo.priority = priority * 0.5f + 0.5f;
-
-    VkMemoryDedicatedAllocateInfo dedicatedInfo = {VK_STRUCTURE_TYPE_MEMORY_DEDICATED_ALLOCATE_INFO};
-    dedicatedInfo.pNext = m_IsSupported.memoryPriority ? (const void*)&priorityInfo : (const void*)&exportInfo;
-    dedicatedInfo.buffer = buffer;
-    dedicatedInfo.image = image;
-
-    VkMemoryAllocateFlagsInfo flagsInfo = {VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_FLAGS_INFO};
-    flagsInfo.pNext = &dedicatedInfo;
-    flagsInfo.flags = VK_MEMORY_ALLOCATE_DEVICE_ADDRESS_BIT;
-
-    VkMemoryAllocateInfo allocateInfo = {VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};
-    allocateInfo.pNext = (buffer && m_IsSupported.deviceAddress) ? (const void*)&flagsInfo : (const void*)&dedicatedInfo; // buffers get "VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT" (see "FillCreateInfo")
-    allocateInfo.allocationSize = memoryDesc.size;
-    allocateInfo.memoryTypeIndex = memoryTypeInfo.index;
-
-    VkDeviceMemory handle = VK_NULL_HANDLE;
-    VkResult vkResult = m_VK.AllocateMemory(m_Device, &allocateInfo, m_AllocationCallbackPtr, &handle);
-    NRI_RETURN_ON_BAD_VKRESULT(this, vkResult, "vkAllocateMemory");
-
-    memory = handle;
-
-    return Result::SUCCESS;
-}
-
-Result DeviceVK::GetSharedMemoryHandle(VkDeviceMemory memory, uint64_t size, void*& exportedHandle, SharedHandle& sharedHandle) {
-    sharedHandle = {};
-    sharedHandle.size = size;
-
-#ifdef VK_USE_PLATFORM_WIN32_KHR
-    ExclusiveScope lock(m_SharedHandleLock);
-
-    if (!exportedHandle) {
-        VkMemoryGetWin32HandleInfoKHR getInfo = {VK_STRUCTURE_TYPE_MEMORY_GET_WIN32_HANDLE_INFO_KHR};
-        getInfo.memory = memory;
-        getInfo.handleType = SHARED_MEMORY_HANDLE_TYPE;
-
-        HANDLE handle = nullptr;
-        VkResult vkResult = m_VK.GetMemoryWin32HandleKHR(m_Device, &getInfo, &handle);
-        NRI_RETURN_ON_BAD_VKRESULT(this, vkResult, "vkGetMemoryWin32HandleKHR");
-
-        exportedHandle = handle;
-    }
-
-    return DuplicateSharedHandle(*this, exportedHandle, sharedHandle);
-#else
-    MaybeUnused(exportedHandle); // each FD export is independent
-
-    VkMemoryGetFdInfoKHR getInfo = {VK_STRUCTURE_TYPE_MEMORY_GET_FD_INFO_KHR};
-    getInfo.memory = memory;
-    getInfo.handleType = SHARED_MEMORY_HANDLE_TYPE;
-
-    int fd = -1;
-    VkResult vkResult = m_VK.GetMemoryFdKHR(m_Device, &getInfo, &fd);
-    NRI_RETURN_ON_BAD_VKRESULT(this, vkResult, "vkGetMemoryFdKHR");
-
-    sharedHandle.handle = (void*)(intptr_t)fd;
-    sharedHandle.type = SharedHandleType::OPAQUE_FD;
-
-    return Result::SUCCESS;
-#endif
-}
-
-Result DeviceVK::GetSharedSemaphoreHandle(VkSemaphore semaphore, void*& exportedHandle, SharedHandle& sharedHandle) {
-    sharedHandle = {};
-
-#ifdef VK_USE_PLATFORM_WIN32_KHR
-    ExclusiveScope lock(m_SharedHandleLock);
-
-    if (!exportedHandle) {
-        VkSemaphoreGetWin32HandleInfoKHR getInfo = {VK_STRUCTURE_TYPE_SEMAPHORE_GET_WIN32_HANDLE_INFO_KHR};
-        getInfo.semaphore = semaphore;
-        getInfo.handleType = SHARED_SEMAPHORE_HANDLE_TYPE;
-
-        HANDLE handle = nullptr;
-        VkResult vkResult = m_VK.GetSemaphoreWin32HandleKHR(m_Device, &getInfo, &handle);
-        NRI_RETURN_ON_BAD_VKRESULT(this, vkResult, "vkGetSemaphoreWin32HandleKHR");
-
-        exportedHandle = handle;
-    }
-
-    return DuplicateSharedHandle(*this, exportedHandle, sharedHandle);
-#else
-    MaybeUnused(exportedHandle); // each FD export is independent
-
-    VkSemaphoreGetFdInfoKHR getInfo = {VK_STRUCTURE_TYPE_SEMAPHORE_GET_FD_INFO_KHR};
-    getInfo.semaphore = semaphore;
-    getInfo.handleType = SHARED_SEMAPHORE_HANDLE_TYPE;
-
-    int fd = -1;
-    VkResult vkResult = m_VK.GetSemaphoreFdKHR(m_Device, &getInfo, &fd);
-    NRI_RETURN_ON_BAD_VKRESULT(this, vkResult, "vkGetSemaphoreFdKHR");
-
-    sharedHandle.handle = (void*)(intptr_t)fd;
-    sharedHandle.type = SharedHandleType::OPAQUE_FD;
-
-    return Result::SUCCESS;
-#endif
-}
-
-NRI_INLINE Result DeviceVK::CreateCommittedBuffer(MemoryLocation memoryLocation, float priority, const BufferDesc& bufferDesc, Buffer*& buffer) {
-    Result result = CreateImplementation<BufferVK>(buffer, bufferDesc);
-
-    if (result == Result::SUCCESS)
-        result = ((BufferVK*)buffer)->AllocateAndBindMemory(memoryLocation, priority, true);
-
-    if (result != Result::SUCCESS) {
-        Destroy((BufferVK*)buffer);
-        buffer = nullptr;
-    }
-
-    return result;
-}
-
-NRI_INLINE Result DeviceVK::CreateCommittedTexture(MemoryLocation memoryLocation, float priority, const TextureDesc& textureDesc, Texture*& texture) {
-    Result result = CreateImplementation<TextureVK>(texture, textureDesc);
-
-    if (result == Result::SUCCESS)
-        result = ((TextureVK*)texture)->AllocateAndBindMemory(memoryLocation, priority, true);
-
-    if (result != Result::SUCCESS) {
-        Destroy((TextureVK*)texture);
-        texture = nullptr;
-    }
-
-    return result;
-}
-
-NRI_INLINE Result DeviceVK::CreatePlacedBuffer(Memory* memory, uint64_t offset, const BufferDesc& bufferDesc, Buffer*& buffer) {
-    Result result = CreateImplementation<BufferVK>(buffer, bufferDesc);
-
-    if (result == Result::SUCCESS) {
-        if (memory)
-            result = ((BufferVK*)buffer)->BindMemory(*(MemoryVK*)memory, offset, true);
-        else
-            result = ((BufferVK*)buffer)->AllocateAndBindMemory((MemoryLocation)offset, 0.0f, false);
-    }
-
-    if (result != Result::SUCCESS) {
-        Destroy((BufferVK*)buffer);
-        buffer = nullptr;
-    }
-
-    return result;
-}
-
-NRI_INLINE Result DeviceVK::CreatePlacedTexture(Memory* memory, uint64_t offset, const TextureDesc& textureDesc, Texture*& texture) {
-    Result result = CreateImplementation<TextureVK>(texture, textureDesc);
-
-    if (result == Result::SUCCESS) {
-        if (memory)
-            result = ((TextureVK*)texture)->BindMemory(*(MemoryVK*)memory, offset);
-        else
-            result = ((TextureVK*)texture)->AllocateAndBindMemory((MemoryLocation)offset, 0.0f, false);
-    }
-
-    if (result != Result::SUCCESS) {
-        Destroy((TextureVK*)texture);
-        texture = nullptr;
-    }
-
-    return result;
-}
-
-NRI_INLINE Result DeviceVK::CreateCommittedAccelerationStructure(MemoryLocation memoryLocation, float priority, const AccelerationStructureDesc& accelerationStructureDesc, AccelerationStructure*& accelerationStructure) {
-    Result result = CreateImplementation<AccelerationStructureVK>(accelerationStructure, accelerationStructureDesc);
-
-    if (result == Result::SUCCESS)
-        result = ((AccelerationStructureVK*)accelerationStructure)->AllocateAndBindMemory(memoryLocation, priority, true);
-
-    if (result != Result::SUCCESS) {
-        Destroy((AccelerationStructureVK*)accelerationStructure);
-        accelerationStructure = nullptr;
-    }
-
-    return result;
-}
-
-NRI_INLINE Result DeviceVK::CreateCommittedMicromap(MemoryLocation memoryLocation, float priority, const MicromapDesc& micromapDesc, Micromap*& micromap) {
-    Result result = CreateImplementation<MicromapVK>(micromap, micromapDesc);
-
-    if (result == Result::SUCCESS)
-        result = ((MicromapVK*)micromap)->AllocateAndBindMemory(memoryLocation, priority, true);
-
-    if (result != Result::SUCCESS) {
-        Destroy((MicromapVK*)micromap);
-        micromap = nullptr;
-    }
-
-    return result;
-}
-
-NRI_INLINE Result DeviceVK::CreatePlacedAccelerationStructure(Memory* memory, uint64_t offset, const AccelerationStructureDesc& accelerationStructureDesc, AccelerationStructure*& accelerationStructure) {
-    Result result = CreateImplementation<AccelerationStructureVK>(accelerationStructure, accelerationStructureDesc);
-
-    if (result == Result::SUCCESS) {
-        if (memory)
-            result = ((AccelerationStructureVK*)accelerationStructure)->BindMemory((MemoryVK*)memory, offset);
-        else
-            result = ((AccelerationStructureVK*)accelerationStructure)->AllocateAndBindMemory((MemoryLocation)offset, 0.0f, false);
-    }
-
-    if (result != Result::SUCCESS) {
-        Destroy((AccelerationStructureVK*)accelerationStructure);
-        accelerationStructure = nullptr;
-    }
-
-    return result;
-}
-
-NRI_INLINE Result DeviceVK::CreatePlacedMicromap(Memory* memory, uint64_t offset, const MicromapDesc& micromapDesc, Micromap*& micromap) {
-    Result result = CreateImplementation<MicromapVK>(micromap, micromapDesc);
-
-    if (result == Result::SUCCESS) {
-        if (memory)
-            result = ((MicromapVK*)micromap)->BindMemory((MemoryVK*)memory, offset);
-        else
-            result = ((MicromapVK*)micromap)->AllocateAndBindMemory((MemoryLocation)offset, 0.0f, false);
-    }
-
-    if (result != Result::SUCCESS) {
-        Destroy((MicromapVK*)micromap);
-        micromap = nullptr;
-    }
-
-    return result;
-}
-
-NRI_INLINE Result DeviceVK::GetQueue(QueueType queueType, uint32_t queueIndex, Queue*& queue) {
-    const auto& queueFamily = m_QueueFamilies[(uint32_t)queueType];
-    if (queueFamily.empty())
-        return Result::UNSUPPORTED;
-
-    if (queueIndex < queueFamily.size()) {
-        QueueVK* queueVK = m_QueueFamilies[(uint32_t)queueType].at(queueIndex);
-        queue = (Queue*)queueVK;
-
-        { // Update active family indices
-            ExclusiveScope lock(m_Lock);
-
-            uint32_t i = 0;
-            for (; i < m_NumActiveFamilyIndices; i++) {
-                if (m_ActiveQueueFamilyIndices[i] == queueVK->GetFamilyIndex())
-                    break;
-            }
-
-            if (i == m_NumActiveFamilyIndices)
-                m_ActiveQueueFamilyIndices[m_NumActiveFamilyIndices++] = queueVK->GetFamilyIndex();
-        }
-
-        return Result::SUCCESS;
-    }
-
-    return Result::INVALID_ARGUMENT;
-}
-
-NRI_INLINE VkVideoCodecOperationFlagsKHR DeviceVK::GetVideoCodecOperations(bool decode, bool encode) const {
-    VkVideoCodecOperationFlagsKHR operations = 0;
-    operations |= decode ? m_VideoCodecOperations[(size_t)QueueType::VIDEO_DECODE] : 0;
-    operations |= encode ? m_VideoCodecOperations[(size_t)QueueType::VIDEO_ENCODE] : 0;
-
-    if (!m_IsSupported.videoEncodeAV1)
-        operations &= ~VK_VIDEO_CODEC_OPERATION_ENCODE_AV1_BIT_KHR;
-
-    return operations;
-}
-
-NRI_INLINE Result DeviceVK::WaitIdle() {
-    // Don't use "vkDeviceWaitIdle" because it requires host access synchronization to all queues, better do it one by one instead
-    for (auto& queueFamily : m_QueueFamilies) {
-        for (auto queue : queueFamily) {
-            Result result = queue->WaitIdle();
-            if (result != Result::SUCCESS)
-                return result;
-        }
-    }
-
-    return Result::SUCCESS;
+VkResult DeviceVK::CreateVma() {
+    VmaVulkanFunctions vulkanFunctions = {};
+    vulkanFunctions.vkGetInstanceProcAddr = m_VK.GetInstanceProcAddr;
+    vulkanFunctions.vkGetDeviceProcAddr = m_VK.GetDeviceProcAddr;
+
+    VmaAllocatorCreateInfo allocatorCreateInfo = {};
+    allocatorCreateInfo.vulkanApiVersion = VK_MAKE_API_VERSION(0, 1, m_MinorVersion, 0);
+    allocatorCreateInfo.physicalDevice = m_PhysicalDevice;
+    allocatorCreateInfo.device = m_Device;
+    allocatorCreateInfo.instance = m_Instance;
+    allocatorCreateInfo.pVulkanFunctions = &vulkanFunctions;
+    allocatorCreateInfo.pAllocationCallbacks = m_AllocationCallbackPtr;
+    allocatorCreateInfo.preferredLargeHeapBlockSize = 0; // = "VMA_DEFAULT_LARGE_HEAP_BLOCK_SIZE"
+
+    allocatorCreateInfo.flags = 0;
+    if (m_IsSupported.memoryBudget)
+        allocatorCreateInfo.flags |= VMA_ALLOCATOR_CREATE_EXT_MEMORY_BUDGET_BIT;
+    if (m_IsSupported.deviceAddress)
+        allocatorCreateInfo.flags |= VMA_ALLOCATOR_CREATE_BUFFER_DEVICE_ADDRESS_BIT;
+    if (m_IsSupported.memoryPriority)
+        allocatorCreateInfo.flags |= VMA_ALLOCATOR_CREATE_EXT_MEMORY_PRIORITY_BIT;
+    if (m_IsSupported.maintenance4)
+        allocatorCreateInfo.flags |= VMA_ALLOCATOR_CREATE_KHR_MAINTENANCE4_BIT;
+    if (m_IsSupported.maintenance5)
+        allocatorCreateInfo.flags |= VMA_ALLOCATOR_CREATE_KHR_MAINTENANCE5_BIT;
+
+    return vmaCreateAllocator(&allocatorCreateInfo, &m_Vma);
 }
 
 HostCopyLayoutVK DeviceVK::GetHostCopyLayout(const TextureVK& texture, const TextureRegionDesc& region, uint64_t& offset) const {
@@ -3492,826 +4314,4 @@ HostCopyLayoutVK DeviceVK::GetHostCopyLayout(const TextureVK& texture, const Tex
     offset += layout.slicePitch * depth;
 
     return layout;
-}
-
-Result DeviceVK::UploadHostMemoryToTexture(QueueVK& queue, const UploadHostMemoryToTextureDesc* copyDescs, uint32_t copyDescNum) {
-    if (!copyDescNum)
-        return Result::SUCCESS;
-
-    const DispatchTable& vk = GetDispatchTable();
-    if (m_IsSupported.hostImageCopy) {
-        Scratch<VkMemoryToImageCopy> regions = NRI_ALLOCATE_SCRATCH(*this, VkMemoryToImageCopy, copyDescNum);
-        Scratch<uint32_t> sortedIndices = NRI_ALLOCATE_SCRATCH(*this, uint32_t, copyDescNum);
-        for (uint32_t i = 0; i < copyDescNum; i++)
-            sortedIndices[i] = i;
-        std::sort((uint32_t*)sortedIndices, (uint32_t*)sortedIndices + copyDescNum, [copyDescs](uint32_t a, uint32_t b) {
-            return (uintptr_t)copyDescs[a].dstTexture < (uintptr_t)copyDescs[b].dstTexture;
-        });
-
-        for (uint32_t i = 0; i < copyDescNum;) {
-            uint32_t copyIndex = sortedIndices[i];
-            const TextureVK& texture = *(TextureVK*)copyDescs[copyIndex].dstTexture;
-            const TextureDesc& textureDesc = texture.GetDesc();
-            const FormatProps& formatProps = GetFormatProps(textureDesc.format);
-            uint32_t regionNum = 0;
-            uint32_t end = i;
-            for (; end < copyDescNum && copyDescs[sortedIndices[end]].dstTexture == copyDescs[copyIndex].dstTexture; end++) {
-                const UploadHostMemoryToTextureDesc& copyDesc = copyDescs[sortedIndices[end]];
-                uint32_t width = copyDesc.dstRegion.width == WHOLE_SIZE ? texture.GetSize(0, copyDesc.dstRegion.mipOffset) : copyDesc.dstRegion.width;
-                uint32_t rowSize = ((width + formatProps.blockWidth - 1) / formatProps.blockWidth) * formatProps.stride;
-                uint32_t rowPitch = copyDesc.srcRowPitch ? copyDesc.srcRowPitch : rowSize;
-
-                VkMemoryToImageCopy region = {VK_STRUCTURE_TYPE_MEMORY_TO_IMAGE_COPY};
-                region.pHostPointer = copyDesc.srcData;
-                if (copyDesc.srcRowPitch)
-                    region.memoryRowLength = copyDesc.srcRowPitch / formatProps.stride * formatProps.blockWidth;
-                if (copyDesc.srcSlicePitch)
-                    region.memoryImageHeight = copyDesc.srcSlicePitch / rowPitch * formatProps.blockHeight;
-                region.imageSubresource = {
-                    GetImageAspectFlags(copyDesc.dstRegion.planes, textureDesc.format),
-                    copyDesc.dstRegion.mipOffset,
-                    copyDesc.dstRegion.layerOffset,
-                    1,
-                };
-                region.imageOffset = {copyDesc.dstRegion.x, copyDesc.dstRegion.y, copyDesc.dstRegion.z};
-                region.imageExtent = {
-                    width,
-                    copyDesc.dstRegion.height == WHOLE_SIZE ? texture.GetSize(1, copyDesc.dstRegion.mipOffset) : copyDesc.dstRegion.height,
-                    copyDesc.dstRegion.depth == WHOLE_SIZE ? texture.GetSize(2, copyDesc.dstRegion.mipOffset) : copyDesc.dstRegion.depth,
-                };
-                regions[regionNum++] = region;
-            }
-
-            VkCopyMemoryToImageInfo info = {VK_STRUCTURE_TYPE_COPY_MEMORY_TO_IMAGE_INFO};
-            info.dstImage = texture.GetHandle();
-            info.dstImageLayout = VK_IMAGE_LAYOUT_GENERAL;
-            info.regionCount = regionNum;
-            info.pRegions = regions;
-
-            VkResult result = vk.CopyMemoryToImage(*this, &info);
-            if (result != VK_SUCCESS)
-                return GetResultFromVkResult(result);
-
-            i = end;
-        }
-
-        return Result::SUCCESS;
-    }
-
-    TransferContextVK* context = nullptr;
-    Result result = AcquireTransferContext(queue, context);
-    if (result != Result::SUCCESS)
-        return result;
-
-    Scratch<HostCopyLayoutVK> layouts = NRI_ALLOCATE_SCRATCH(*this, HostCopyLayoutVK, copyDescNum);
-    uint64_t stagingSize = 0;
-    for (uint32_t i = 0; i < copyDescNum; i++)
-        layouts[i] = GetHostCopyLayout(*(TextureVK*)copyDescs[i].dstTexture, copyDescs[i].dstRegion, stagingSize);
-
-    result = context->EnsureUploadBuffer(stagingSize);
-    if (result == Result::SUCCESS) {
-        uint8_t* stagingData = (uint8_t*)context->GetUploadBuffer().Map(0, stagingSize);
-        if (!stagingData)
-            result = Result::FAILURE;
-
-        for (uint32_t i = 0; result == Result::SUCCESS && i < copyDescNum; i++) {
-            const UploadHostMemoryToTextureDesc& copyDesc = copyDescs[i];
-            const HostCopyLayoutVK& layout = layouts[i];
-            uint32_t srcRowPitch = copyDesc.srcRowPitch ? copyDesc.srcRowPitch : layout.rowSize;
-            uint32_t srcSlicePitch = copyDesc.srcSlicePitch ? copyDesc.srcSlicePitch : srcRowPitch * layout.rowNum;
-            CopyTextureData(stagingData + layout.dataLayout.offset, layout.dataLayout.rowPitch, layout.slicePitch, copyDesc.srcData, srcRowPitch, srcSlicePitch, layout.rowSize, layout.rowNum, layout.depth);
-        }
-
-        context->GetUploadBuffer().Unmap();
-    }
-
-    CommandBufferVK& commandBuffer = context->GetCommandBuffer();
-    if (result == Result::SUCCESS)
-        result = commandBuffer.Begin(nullptr);
-
-    Scratch<TextureBarrierDesc> textureBarriers = NRI_ALLOCATE_SCRATCH(*this, TextureBarrierDesc, copyDescNum);
-    uint32_t textureBarrierNum = 0;
-    if (result == Result::SUCCESS) {
-        Scratch<uint32_t> sortedIndices = NRI_ALLOCATE_SCRATCH(*this, uint32_t, copyDescNum);
-        for (uint32_t i = 0; i < copyDescNum; i++)
-            sortedIndices[i] = i;
-
-        std::sort((uint32_t*)sortedIndices, (uint32_t*)sortedIndices + copyDescNum, [copyDescs](uint32_t a, uint32_t b) {
-            const UploadHostMemoryToTextureDesc& copyDescA = copyDescs[a];
-            const UploadHostMemoryToTextureDesc& copyDescB = copyDescs[b];
-            if (copyDescA.dstTexture != copyDescB.dstTexture)
-                return (uintptr_t)copyDescA.dstTexture < (uintptr_t)copyDescB.dstTexture;
-            if (copyDescA.dstRegion.layerOffset != copyDescB.dstRegion.layerOffset)
-                return copyDescA.dstRegion.layerOffset < copyDescB.dstRegion.layerOffset;
-
-            return copyDescA.dstRegion.mipOffset < copyDescB.dstRegion.mipOffset;
-        });
-
-        for (uint32_t i = 0; i < copyDescNum; i++) {
-            const UploadHostMemoryToTextureDesc& copyDesc = copyDescs[sortedIndices[i]];
-            if (i) {
-                const UploadHostMemoryToTextureDesc& previousCopyDesc = copyDescs[sortedIndices[i - 1]];
-                if (copyDesc.dstTexture == previousCopyDesc.dstTexture
-                    && copyDesc.dstRegion.layerOffset == previousCopyDesc.dstRegion.layerOffset
-                    && copyDesc.dstRegion.mipOffset == previousCopyDesc.dstRegion.mipOffset)
-                    continue;
-            }
-
-            TextureBarrierDesc& barrier = textureBarriers[textureBarrierNum++];
-            barrier = {};
-            barrier.texture = copyDesc.dstTexture;
-            barrier.mipOffset = copyDesc.dstRegion.mipOffset;
-            barrier.mipNum = 1;
-            barrier.layerOffset = copyDesc.dstRegion.layerOffset;
-            barrier.layerNum = 1;
-            barrier.planes = copyDesc.dstRegion.planes;
-            barrier.before = {AccessBits::HOST_WRITE, Layout::GENERAL, StageBits::HOST};
-            barrier.after = {AccessBits::COPY_DESTINATION, Layout::GENERAL, StageBits::COPY};
-        }
-
-        BufferBarrierDesc bufferBarrier = {};
-        bufferBarrier.buffer = (Buffer*)&context->GetUploadBuffer();
-        bufferBarrier.before = {AccessBits::HOST_WRITE, StageBits::HOST};
-        bufferBarrier.after = {AccessBits::COPY_SOURCE, StageBits::COPY};
-
-        BarrierDesc barrierDesc = {};
-        barrierDesc.buffers = &bufferBarrier;
-        barrierDesc.bufferNum = 1;
-        barrierDesc.textures = textureBarriers;
-        barrierDesc.textureNum = textureBarrierNum;
-        commandBuffer.Barrier(barrierDesc);
-
-        Scratch<VkBufferImageCopy2> regions = NRI_ALLOCATE_SCRATCH(*this, VkBufferImageCopy2, copyDescNum);
-        Scratch<VkBufferImageCopy> legacyRegions = NRI_ALLOCATE_SCRATCH(*this, VkBufferImageCopy, m_IsSupported.copyCommands2 ? 0 : copyDescNum);
-        VkCommandBuffer commandBufferHandle = commandBuffer;
-        for (uint32_t begin = 0; begin < copyDescNum;) {
-            uint32_t firstCopyIndex = sortedIndices[begin];
-            const TextureVK& texture = *(TextureVK*)copyDescs[firstCopyIndex].dstTexture;
-            uint32_t end = begin;
-            uint32_t regionNum = 0;
-            for (; end < copyDescNum && copyDescs[sortedIndices[end]].dstTexture == copyDescs[firstCopyIndex].dstTexture; end++) {
-                uint32_t copyIndex = sortedIndices[end];
-                const UploadHostMemoryToTextureDesc& copyDesc = copyDescs[copyIndex];
-                regions[regionNum] = GetHostCopyBufferImageRegion(texture, copyDesc.dstRegion, layouts[copyIndex]);
-                if (!m_IsSupported.copyCommands2)
-                    legacyRegions[regionNum] = GetLegacyBufferImageCopyRegion(regions[regionNum]);
-                regionNum++;
-            }
-
-            if (m_IsSupported.copyCommands2) {
-                VkCopyBufferToImageInfo2 info = {VK_STRUCTURE_TYPE_COPY_BUFFER_TO_IMAGE_INFO_2};
-                info.srcBuffer = context->GetUploadBuffer().GetHandle();
-                info.dstImage = texture.GetHandle();
-                info.dstImageLayout = VK_IMAGE_LAYOUT_GENERAL;
-                info.regionCount = regionNum;
-                info.pRegions = regions;
-                vk.CmdCopyBufferToImage2(commandBufferHandle, &info);
-            } else {
-                vk.CmdCopyBufferToImage(commandBufferHandle, context->GetUploadBuffer().GetHandle(), texture.GetHandle(), VK_IMAGE_LAYOUT_GENERAL, regionNum, legacyRegions);
-            }
-
-            begin = end;
-        }
-
-        for (uint32_t i = 0; i < textureBarrierNum; i++)
-            std::swap(textureBarriers[i].before, textureBarriers[i].after);
-
-        BarrierDesc barrierDescAfter = {};
-        barrierDescAfter.textures = textureBarriers;
-        barrierDescAfter.textureNum = textureBarrierNum;
-        commandBuffer.Barrier(barrierDescAfter);
-
-        result = commandBuffer.End();
-    }
-
-    if (result == Result::SUCCESS)
-        result = context->SubmitAndWait(queue);
-
-    ReleaseTransferContext(*context);
-
-    return result;
-}
-
-Result DeviceVK::ReadbackTextureToHostMemory(QueueVK& queue, const ReadbackTextureToHostMemoryDesc* copyDescs, uint32_t copyDescNum) {
-    if (!copyDescNum)
-        return Result::SUCCESS;
-
-    const DispatchTable& vk = GetDispatchTable();
-    if (m_IsSupported.hostImageCopy) {
-        Scratch<VkImageToMemoryCopy> regions = NRI_ALLOCATE_SCRATCH(*this, VkImageToMemoryCopy, copyDescNum);
-        for (uint32_t i = 0; i < copyDescNum;) {
-            const TextureVK& texture = *(TextureVK*)copyDescs[i].srcTexture;
-            const TextureDesc& textureDesc = texture.GetDesc();
-            const FormatProps& formatProps = GetFormatProps(textureDesc.format);
-            uint32_t regionNum = 0;
-            uintptr_t hostRangeBegin = UINTPTR_MAX;
-            uintptr_t hostRangeEnd = 0;
-            uint32_t end = i;
-            for (; end < copyDescNum && copyDescs[end].srcTexture == copyDescs[i].srcTexture; end++) {
-                const ReadbackTextureToHostMemoryDesc& copyDesc = copyDescs[end];
-                uint32_t width = copyDesc.srcRegion.width == WHOLE_SIZE ? texture.GetSize(0, copyDesc.srcRegion.mipOffset) : copyDesc.srcRegion.width;
-                uint32_t height = copyDesc.srcRegion.height == WHOLE_SIZE ? texture.GetSize(1, copyDesc.srcRegion.mipOffset) : copyDesc.srcRegion.height;
-                uint32_t depth = copyDesc.srcRegion.depth == WHOLE_SIZE ? texture.GetSize(2, copyDesc.srcRegion.mipOffset) : copyDesc.srcRegion.depth;
-                uint32_t rowSize = ((width + formatProps.blockWidth - 1) / formatProps.blockWidth) * formatProps.stride;
-                uint32_t rowNum = (height + formatProps.blockHeight - 1) / formatProps.blockHeight;
-                uint32_t rowPitch = copyDesc.dstRowPitch ? copyDesc.dstRowPitch : rowSize;
-                uint32_t slicePitch = copyDesc.dstSlicePitch ? copyDesc.dstSlicePitch : rowPitch * rowNum;
-                uintptr_t regionBegin = (uintptr_t)copyDesc.dstData;
-                uintptr_t regionEnd = regionBegin + uint64_t(depth - 1) * slicePitch + uint64_t(rowNum - 1) * rowPitch + rowSize;
-                if (regionNum && regionBegin < hostRangeEnd && hostRangeBegin < regionEnd)
-                    break;
-
-                VkImageToMemoryCopy region = {VK_STRUCTURE_TYPE_IMAGE_TO_MEMORY_COPY};
-                region.imageSubresource = {
-                    GetImageAspectFlags(copyDesc.srcRegion.planes, textureDesc.format),
-                    copyDesc.srcRegion.mipOffset,
-                    copyDesc.srcRegion.layerOffset,
-                    1,
-                };
-                region.imageOffset = {copyDesc.srcRegion.x, copyDesc.srcRegion.y, copyDesc.srcRegion.z};
-                region.imageExtent = {width, height, depth};
-                region.pHostPointer = copyDesc.dstData;
-                if (copyDesc.dstRowPitch)
-                    region.memoryRowLength = copyDesc.dstRowPitch / formatProps.stride * formatProps.blockWidth;
-                if (copyDesc.dstSlicePitch)
-                    region.memoryImageHeight = copyDesc.dstSlicePitch / rowPitch * formatProps.blockHeight;
-                regions[regionNum++] = region;
-
-                hostRangeBegin = std::min(hostRangeBegin, regionBegin);
-                hostRangeEnd = std::max(hostRangeEnd, regionEnd);
-            }
-
-            VkCopyImageToMemoryInfo info = {VK_STRUCTURE_TYPE_COPY_IMAGE_TO_MEMORY_INFO};
-            info.srcImage = texture.GetHandle();
-            info.srcImageLayout = VK_IMAGE_LAYOUT_GENERAL;
-            info.regionCount = regionNum;
-            info.pRegions = regions;
-
-            VkResult result = vk.CopyImageToMemory(*this, &info);
-            if (result != VK_SUCCESS)
-                return GetResultFromVkResult(result);
-
-            i = end;
-        }
-
-        return Result::SUCCESS;
-    }
-
-    TransferContextVK* context = nullptr;
-    Result result = AcquireTransferContext(queue, context);
-    if (result != Result::SUCCESS)
-        return result;
-
-    Scratch<HostCopyLayoutVK> layouts = NRI_ALLOCATE_SCRATCH(*this, HostCopyLayoutVK, copyDescNum);
-    uint64_t stagingSize = 0;
-    for (uint32_t i = 0; i < copyDescNum; i++)
-        layouts[i] = GetHostCopyLayout(*(TextureVK*)copyDescs[i].srcTexture, copyDescs[i].srcRegion, stagingSize);
-
-    result = context->EnsureReadbackBuffer(stagingSize);
-
-    CommandBufferVK& commandBuffer = context->GetCommandBuffer();
-    if (result == Result::SUCCESS)
-        result = commandBuffer.Begin(nullptr);
-
-    Scratch<TextureBarrierDesc> textureBarriers = NRI_ALLOCATE_SCRATCH(*this, TextureBarrierDesc, copyDescNum);
-    uint32_t textureBarrierNum = 0;
-    if (result == Result::SUCCESS) {
-        Scratch<uint32_t> sortedIndices = NRI_ALLOCATE_SCRATCH(*this, uint32_t, copyDescNum);
-        for (uint32_t i = 0; i < copyDescNum; i++)
-            sortedIndices[i] = i;
-
-        std::sort((uint32_t*)sortedIndices, (uint32_t*)sortedIndices + copyDescNum, [copyDescs](uint32_t a, uint32_t b) {
-            const ReadbackTextureToHostMemoryDesc& copyDescA = copyDescs[a];
-            const ReadbackTextureToHostMemoryDesc& copyDescB = copyDescs[b];
-            if (copyDescA.srcTexture != copyDescB.srcTexture)
-                return (uintptr_t)copyDescA.srcTexture < (uintptr_t)copyDescB.srcTexture;
-            if (copyDescA.srcRegion.layerOffset != copyDescB.srcRegion.layerOffset)
-                return copyDescA.srcRegion.layerOffset < copyDescB.srcRegion.layerOffset;
-
-            return copyDescA.srcRegion.mipOffset < copyDescB.srcRegion.mipOffset;
-        });
-
-        for (uint32_t i = 0; i < copyDescNum; i++) {
-            const ReadbackTextureToHostMemoryDesc& copyDesc = copyDescs[sortedIndices[i]];
-            if (i) {
-                const ReadbackTextureToHostMemoryDesc& previousCopyDesc = copyDescs[sortedIndices[i - 1]];
-                if (copyDesc.srcTexture == previousCopyDesc.srcTexture
-                    && copyDesc.srcRegion.layerOffset == previousCopyDesc.srcRegion.layerOffset
-                    && copyDesc.srcRegion.mipOffset == previousCopyDesc.srcRegion.mipOffset)
-                    continue;
-            }
-
-            TextureBarrierDesc& barrier = textureBarriers[textureBarrierNum++];
-            barrier = {};
-            barrier.texture = copyDesc.srcTexture;
-            barrier.mipOffset = copyDesc.srcRegion.mipOffset;
-            barrier.mipNum = 1;
-            barrier.layerOffset = copyDesc.srcRegion.layerOffset;
-            barrier.layerNum = 1;
-            barrier.planes = copyDesc.srcRegion.planes;
-            barrier.before = {AccessBits::HOST_READ, Layout::GENERAL, StageBits::HOST};
-            barrier.after = {AccessBits::COPY_SOURCE, Layout::GENERAL, StageBits::COPY};
-        }
-
-        BarrierDesc barrierDesc = {};
-        barrierDesc.textures = textureBarriers;
-        barrierDesc.textureNum = textureBarrierNum;
-        commandBuffer.Barrier(barrierDesc);
-
-        Scratch<VkBufferImageCopy2> regions = NRI_ALLOCATE_SCRATCH(*this, VkBufferImageCopy2, copyDescNum);
-        Scratch<VkBufferImageCopy> legacyRegions = NRI_ALLOCATE_SCRATCH(*this, VkBufferImageCopy, m_IsSupported.copyCommands2 ? 0 : copyDescNum);
-        VkCommandBuffer commandBufferHandle = commandBuffer;
-        for (uint32_t begin = 0; begin < copyDescNum;) {
-            uint32_t firstCopyIndex = sortedIndices[begin];
-            const TextureVK& texture = *(TextureVK*)copyDescs[firstCopyIndex].srcTexture;
-            uint32_t end = begin;
-            uint32_t regionNum = 0;
-            for (; end < copyDescNum && copyDescs[sortedIndices[end]].srcTexture == copyDescs[firstCopyIndex].srcTexture; end++) {
-                uint32_t copyIndex = sortedIndices[end];
-                const ReadbackTextureToHostMemoryDesc& copyDesc = copyDescs[copyIndex];
-                regions[regionNum] = GetHostCopyBufferImageRegion(texture, copyDesc.srcRegion, layouts[copyIndex]);
-                if (!m_IsSupported.copyCommands2)
-                    legacyRegions[regionNum] = GetLegacyBufferImageCopyRegion(regions[regionNum]);
-                regionNum++;
-            }
-
-            if (m_IsSupported.copyCommands2) {
-                VkCopyImageToBufferInfo2 info = {VK_STRUCTURE_TYPE_COPY_IMAGE_TO_BUFFER_INFO_2};
-                info.srcImage = texture.GetHandle();
-                info.srcImageLayout = VK_IMAGE_LAYOUT_GENERAL;
-                info.dstBuffer = context->GetReadbackBuffer().GetHandle();
-                info.regionCount = regionNum;
-                info.pRegions = regions;
-                vk.CmdCopyImageToBuffer2(commandBufferHandle, &info);
-            } else {
-                vk.CmdCopyImageToBuffer(commandBufferHandle, texture.GetHandle(), VK_IMAGE_LAYOUT_GENERAL, context->GetReadbackBuffer().GetHandle(), regionNum, legacyRegions);
-            }
-
-            begin = end;
-        }
-
-        for (uint32_t i = 0; i < textureBarrierNum; i++)
-            std::swap(textureBarriers[i].before, textureBarriers[i].after);
-
-        BufferBarrierDesc bufferBarrier = {};
-        bufferBarrier.buffer = (Buffer*)&context->GetReadbackBuffer();
-        bufferBarrier.before = {AccessBits::COPY_DESTINATION, StageBits::COPY};
-        bufferBarrier.after = {AccessBits::HOST_READ, StageBits::HOST};
-
-        BarrierDesc barrierDescAfter = {};
-        barrierDescAfter.buffers = &bufferBarrier;
-        barrierDescAfter.bufferNum = 1;
-        barrierDescAfter.textures = textureBarriers;
-        barrierDescAfter.textureNum = textureBarrierNum;
-        commandBuffer.Barrier(barrierDescAfter);
-
-        result = commandBuffer.End();
-    }
-
-    if (result == Result::SUCCESS)
-        result = context->SubmitAndWait(queue);
-
-    if (result == Result::SUCCESS) {
-        const uint8_t* stagingData = (const uint8_t*)context->GetReadbackBuffer().Map(0, stagingSize);
-        if (!stagingData)
-            result = Result::FAILURE;
-
-        for (uint32_t i = 0; result == Result::SUCCESS && i < copyDescNum; i++) {
-            const ReadbackTextureToHostMemoryDesc& copyDesc = copyDescs[i];
-            const HostCopyLayoutVK& layout = layouts[i];
-            uint32_t dstRowPitch = copyDesc.dstRowPitch ? copyDesc.dstRowPitch : layout.rowSize;
-            uint32_t dstSlicePitch = copyDesc.dstSlicePitch ? copyDesc.dstSlicePitch : dstRowPitch * layout.rowNum;
-            CopyTextureData(copyDesc.dstData, dstRowPitch, dstSlicePitch, stagingData + layout.dataLayout.offset, layout.dataLayout.rowPitch, layout.slicePitch, layout.rowSize, layout.rowNum, layout.depth);
-        }
-
-        context->GetReadbackBuffer().Unmap();
-    }
-
-    ReleaseTransferContext(*context);
-
-    return result;
-}
-
-Result DeviceVK::AcquireTransferContext(QueueVK& queue, TransferContextVK*& context) {
-    ExclusiveScope lock(m_TransferContextLock);
-
-    for (TransferContextVK* candidate : m_TransferContexts) {
-        if (!candidate->IsInUse() && candidate->GetFamilyIndex() == queue.GetFamilyIndex() && candidate->TryRecover()) {
-            candidate->SetInUse(true);
-            context = candidate;
-
-            return Result::SUCCESS;
-        }
-    }
-
-    Result result = CreateImplementation<TransferContextVK>(context, queue);
-    if (result != Result::SUCCESS)
-        return result;
-
-    context->SetInUse(true);
-    m_TransferContexts.push_back(context);
-
-    return Result::SUCCESS;
-}
-
-void DeviceVK::ReleaseTransferContext(TransferContextVK& context) {
-    context.Trim();
-
-    ExclusiveScope lock(m_TransferContextLock);
-    context.SetInUse(false);
-}
-
-NRI_INLINE void DeviceVK::CopyDescriptorRanges(const CopyDescriptorRangeDesc* copyDescriptorRangeDescs, uint32_t copyDescriptorRangeDescNum) {
-    Scratch<VkCopyDescriptorSet> copies = NRI_ALLOCATE_SCRATCH(*this, VkCopyDescriptorSet, copyDescriptorRangeDescNum);
-    for (uint32_t i = 0; i < copyDescriptorRangeDescNum; i++) {
-        const CopyDescriptorRangeDesc& copyDescriptorSetDesc = copyDescriptorRangeDescs[i];
-        const DescriptorSetVK& dst = *(DescriptorSetVK*)copyDescriptorSetDesc.dstDescriptorSet;
-        const DescriptorSetVK& src = *(DescriptorSetVK*)copyDescriptorSetDesc.srcDescriptorSet;
-        const DescriptorRangeDesc& dstRangeDesc = dst.GetDesc()->ranges[copyDescriptorSetDesc.dstRangeIndex];
-        const DescriptorRangeDesc& srcRangeDesc = src.GetDesc()->ranges[copyDescriptorSetDesc.srcRangeIndex];
-        bool isSrcArray = srcRangeDesc.flags & (DescriptorRangeBits::ARRAY | DescriptorRangeBits::VARIABLE_SIZED_ARRAY);
-        bool isDstArray = dstRangeDesc.flags & (DescriptorRangeBits::ARRAY | DescriptorRangeBits::VARIABLE_SIZED_ARRAY);
-
-        VkCopyDescriptorSet& copy = copies[i];
-        copy = {VK_STRUCTURE_TYPE_COPY_DESCRIPTOR_SET};
-        copy.srcSet = src.GetHandle();
-        copy.srcBinding = srcRangeDesc.baseRegisterIndex;
-        copy.dstSet = dst.GetHandle();
-        copy.dstBinding = dstRangeDesc.baseRegisterIndex;
-        copy.descriptorCount = copyDescriptorSetDesc.descriptorNum;
-
-        if (isSrcArray)
-            copy.srcArrayElement = copyDescriptorSetDesc.srcBaseDescriptor;
-        else
-            copy.srcBinding += copyDescriptorSetDesc.srcBaseDescriptor;
-
-        if (isDstArray)
-            copy.dstArrayElement = copyDescriptorSetDesc.dstBaseDescriptor;
-        else
-            copy.dstBinding += copyDescriptorSetDesc.dstBaseDescriptor;
-    }
-
-    m_VK.UpdateDescriptorSets(m_Device, 0, nullptr, copyDescriptorRangeDescNum, copies);
-}
-
-NRI_INLINE void DeviceVK::UpdateDescriptorRanges(const UpdateDescriptorRangeDesc* updateDescriptorRangeDescs, uint32_t updateDescriptorRangeDescNum) {
-    // Count and allocate scratch memory
-    size_t scratchOffset = updateDescriptorRangeDescNum * sizeof(VkWriteDescriptorSet);
-    size_t scratchSize = scratchOffset;
-    for (uint32_t i = 0; i < updateDescriptorRangeDescNum; i++) {
-        const UpdateDescriptorRangeDesc& updateDescriptorRangeDesc = updateDescriptorRangeDescs[i];
-        const DescriptorVK& descriptor0 = *(DescriptorVK*)updateDescriptorRangeDesc.descriptors[0];
-        DescriptorType descriptorType = descriptor0.GetType();
-        switch (descriptorType) {
-            case DescriptorType::SAMPLER:
-            case DescriptorType::TEXTURE:
-            case DescriptorType::STORAGE_TEXTURE:
-            case DescriptorType::INPUT_ATTACHMENT:
-                scratchSize += sizeof(VkDescriptorImageInfo) * updateDescriptorRangeDesc.descriptorNum;
-                break;
-            case DescriptorType::CONSTANT_BUFFER:
-            case DescriptorType::STRUCTURED_BUFFER:
-            case DescriptorType::STORAGE_STRUCTURED_BUFFER:
-                scratchSize += sizeof(VkDescriptorBufferInfo) * updateDescriptorRangeDesc.descriptorNum;
-                break;
-            case DescriptorType::BUFFER:
-            case DescriptorType::STORAGE_BUFFER:
-                scratchSize += sizeof(VkBufferView) * updateDescriptorRangeDesc.descriptorNum;
-                break;
-            case DescriptorType::ACCELERATION_STRUCTURE:
-                scratchSize += sizeof(VkAccelerationStructureKHR) * updateDescriptorRangeDesc.descriptorNum + sizeof(VkWriteDescriptorSetAccelerationStructureKHR);
-                break;
-            default:
-                NRI_CHECK(false, "Unexpected 'descriptorType'");
-                break;
-        }
-    }
-
-    Scratch<uint8_t> writes = NRI_ALLOCATE_SCRATCH(*this, uint8_t, scratchSize);
-
-    // Update ranges
-    for (uint32_t i = 0; i < updateDescriptorRangeDescNum; i++) {
-        const UpdateDescriptorRangeDesc& updateDescriptorRangeDesc = updateDescriptorRangeDescs[i];
-        const DescriptorSetVK& dst = *(DescriptorSetVK*)updateDescriptorRangeDesc.descriptorSet;
-        const DescriptorRangeDesc& rangeDesc = dst.GetDesc()->ranges[updateDescriptorRangeDesc.rangeIndex];
-        DescriptorType descriptorType = rangeDesc.descriptorType; // this may be MUTABLE
-        if (descriptorType == DescriptorType::MUTABLE) {
-            const DescriptorVK& descriptor0 = *(DescriptorVK*)updateDescriptorRangeDesc.descriptors[0];
-            descriptorType = descriptor0.GetType();
-        }
-
-        VkWriteDescriptorSet& write = *(VkWriteDescriptorSet*)(writes + i * sizeof(VkWriteDescriptorSet)); // must be first and consecutive in "scratch"
-        bool isArray = rangeDesc.flags & (DescriptorRangeBits::ARRAY | DescriptorRangeBits::VARIABLE_SIZED_ARRAY);
-
-        write = {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
-        write.dstSet = dst.GetHandle();
-        write.dstBinding = rangeDesc.baseRegisterIndex;
-        write.descriptorCount = updateDescriptorRangeDesc.descriptorNum;
-        write.descriptorType = GetDescriptorType(descriptorType);
-
-        if (isArray)
-            write.dstArrayElement = updateDescriptorRangeDesc.baseDescriptor;
-        else
-            write.dstBinding += updateDescriptorRangeDesc.baseDescriptor;
-
-        g_WriteFuncs[(uint32_t)descriptorType](write, scratchOffset, writes, updateDescriptorRangeDesc);
-    }
-
-    m_VK.UpdateDescriptorSets(m_Device, updateDescriptorRangeDescNum, (VkWriteDescriptorSet*)(writes + 0), 0, nullptr);
-}
-
-NRI_INLINE Result DeviceVK::BindBufferMemory(const BindBufferMemoryDesc* bindBufferMemoryDescs, uint32_t bindBufferMemoryDescNum) {
-    Scratch<VkBindBufferMemoryInfo> infos = NRI_ALLOCATE_SCRATCH(*this, VkBindBufferMemoryInfo, bindBufferMemoryDescNum);
-    for (uint32_t i = 0; i < bindBufferMemoryDescNum; i++) {
-        const BindBufferMemoryDesc& bindBufferMemoryDesc = bindBufferMemoryDescs[i];
-        BufferVK& bufferVK = *(BufferVK*)bindBufferMemoryDesc.buffer;
-        MemoryVK& memoryVK = *(MemoryVK*)bindBufferMemoryDesc.memory;
-        MemoryTypeInfo memoryTypeInfo = Unpack(memoryVK.GetType());
-        if (memoryTypeInfo.mustBeDedicated) {
-            Result result = memoryVK.CreateDedicated(&bufferVK, nullptr);
-            if (result != Result::SUCCESS)
-                return result;
-        }
-
-        VkBindBufferMemoryInfo& info = infos[i];
-        info = {VK_STRUCTURE_TYPE_BIND_BUFFER_MEMORY_INFO};
-        info.buffer = bufferVK.GetHandle();
-        info.memory = memoryVK.GetHandle();
-        info.memoryOffset = memoryVK.GetOffset() + bindBufferMemoryDesc.memoryOffset;
-    }
-
-    VkResult vkResult = m_VK.BindBufferMemory2(m_Device, bindBufferMemoryDescNum, infos);
-    NRI_RETURN_ON_BAD_VKRESULT(this, vkResult, "vkBindBufferMemory2");
-
-    for (uint32_t i = 0; i < bindBufferMemoryDescNum; i++) {
-        const BindBufferMemoryDesc& bindBufferMemoryDesc = bindBufferMemoryDescs[i];
-        BufferVK& bufferVK = *(BufferVK*)bindBufferMemoryDesc.buffer;
-        MemoryVK& memoryVK = *(MemoryVK*)bindBufferMemoryDesc.memory;
-
-        bufferVK.BindMemory(memoryVK, bindBufferMemoryDesc.memoryOffset, false);
-    }
-
-    return Result::SUCCESS;
-}
-
-NRI_INLINE Result DeviceVK::BindTextureMemory(const BindTextureMemoryDesc* bindTextureMemoryDescs, uint32_t bindTextureMemoryDescNum) {
-    Scratch<VkBindImageMemoryInfo> infos = NRI_ALLOCATE_SCRATCH(*this, VkBindImageMemoryInfo, bindTextureMemoryDescNum);
-    for (uint32_t i = 0; i < bindTextureMemoryDescNum; i++) {
-        const BindTextureMemoryDesc& bindTextureMemoryDesc = bindTextureMemoryDescs[i];
-        MemoryVK& memoryVK = *(MemoryVK*)bindTextureMemoryDesc.memory;
-        TextureVK& textureVK = *(TextureVK*)bindTextureMemoryDesc.texture;
-        MemoryTypeInfo memoryTypeInfo = Unpack(memoryVK.GetType());
-        if (memoryTypeInfo.mustBeDedicated) {
-            Result result = memoryVK.CreateDedicated(nullptr, &textureVK);
-            if (result != Result::SUCCESS)
-                return result;
-        }
-
-        VkBindImageMemoryInfo& info = infos[i];
-        info = {VK_STRUCTURE_TYPE_BIND_IMAGE_MEMORY_INFO};
-        info.image = textureVK.GetHandle();
-        info.memory = memoryVK.GetHandle();
-        info.memoryOffset = memoryVK.GetOffset() + bindTextureMemoryDesc.memoryOffset;
-    }
-
-    VkResult vkResult = m_VK.BindImageMemory2(m_Device, bindTextureMemoryDescNum, infos);
-    NRI_RETURN_ON_BAD_VKRESULT(this, vkResult, "vkBindImageMemory2");
-
-    return Result::SUCCESS;
-}
-
-NRI_INLINE Result DeviceVK::BindAccelerationStructureMemory(const BindAccelerationStructureMemoryDesc* bindAccelerationStructureMemoryDescs, uint32_t bindAccelerationStructureMemoryDescNum) {
-    Scratch<BindBufferMemoryDesc> bufferMemoryBindingDescs = NRI_ALLOCATE_SCRATCH(*this, BindBufferMemoryDesc, bindAccelerationStructureMemoryDescNum);
-    for (uint32_t i = 0; i < bindAccelerationStructureMemoryDescNum; i++) {
-        const BindAccelerationStructureMemoryDesc& bindAccelerationStructureMemoryDesc = bindAccelerationStructureMemoryDescs[i];
-        AccelerationStructureVK& accelerationStructureVK = *(AccelerationStructureVK*)bindAccelerationStructureMemoryDesc.accelerationStructure;
-        BindBufferMemoryDesc& desc = bufferMemoryBindingDescs[i];
-
-        desc = {};
-        desc.buffer = (Buffer*)accelerationStructureVK.GetBuffer();
-        desc.memory = bindAccelerationStructureMemoryDesc.memory;
-        desc.memoryOffset = bindAccelerationStructureMemoryDesc.memoryOffset;
-    }
-
-    Result result = BindBufferMemory(bufferMemoryBindingDescs, bindAccelerationStructureMemoryDescNum);
-
-    for (uint32_t i = 0; i < bindAccelerationStructureMemoryDescNum && result == Result::SUCCESS; i++) {
-        const BindAccelerationStructureMemoryDesc& bindAccelerationStructureMemoryDesc = bindAccelerationStructureMemoryDescs[i];
-        AccelerationStructureVK& accelerationStructureVK = *(AccelerationStructureVK*)bindAccelerationStructureMemoryDesc.accelerationStructure;
-
-        result = accelerationStructureVK.BindMemory(nullptr, 0);
-    }
-
-    return result;
-}
-
-NRI_INLINE Result DeviceVK::BindMicromapMemory(const BindMicromapMemoryDesc* bindMicromapMemoryDescs, uint32_t bindMicromapMemoryDescNum) {
-    Scratch<BindBufferMemoryDesc> bindBufferMemoryDescs = NRI_ALLOCATE_SCRATCH(*this, BindBufferMemoryDesc, bindMicromapMemoryDescNum);
-    for (uint32_t i = 0; i < bindMicromapMemoryDescNum; i++) {
-        const BindMicromapMemoryDesc& bindMicromapMemoryDesc = bindMicromapMemoryDescs[i];
-        MicromapVK& micromapVK = *(MicromapVK*)bindMicromapMemoryDesc.micromap;
-        BindBufferMemoryDesc& desc = bindBufferMemoryDescs[i];
-
-        desc = {};
-        desc.buffer = (Buffer*)micromapVK.GetBuffer();
-        desc.memory = bindMicromapMemoryDesc.memory;
-        desc.memoryOffset = bindMicromapMemoryDesc.memoryOffset;
-    }
-
-    Result result = BindBufferMemory(bindBufferMemoryDescs, bindMicromapMemoryDescNum);
-
-    for (uint32_t i = 0; i < bindMicromapMemoryDescNum && result == Result::SUCCESS; i++) {
-        const BindMicromapMemoryDesc& bindMicromapMemoryDesc = bindMicromapMemoryDescs[i];
-        MicromapVK& micromap = *(MicromapVK*)bindMicromapMemoryDesc.micromap;
-
-        result = micromap.BindMemory(nullptr, 0);
-    }
-
-    return result;
-}
-
-#define UPDATE_TEXTURE_SUPPORT_BITS(required, bit) \
-    if ((props3.optimalTilingFeatures & (required)) == (required)) \
-        supportBits |= bit;
-
-#define UPDATE_BUFFER_SUPPORT_BITS(required, bit) \
-    if ((props3.bufferFeatures & (required)) == (required)) \
-        supportBits |= bit;
-
-NRI_INLINE FormatSupportBits DeviceVK::GetFormatSupport(Format format) const {
-    FormatSupportBits supportBits = FormatSupportBits::UNSUPPORTED;
-    VkFormat vkFormat = GetVkFormat(format);
-    if (vkFormat == VK_FORMAT_UNDEFINED)
-        return FormatSupportBits::UNSUPPORTED;
-
-    VkFormatProperties3 props3 = {VK_STRUCTURE_TYPE_FORMAT_PROPERTIES_3};
-    VkFormatProperties2 props2 = {VK_STRUCTURE_TYPE_FORMAT_PROPERTIES_2, &props3};
-    m_VK.GetPhysicalDeviceFormatProperties2(m_PhysicalDevice, vkFormat, &props2);
-
-    UPDATE_TEXTURE_SUPPORT_BITS(VK_FORMAT_FEATURE_2_SAMPLED_IMAGE_BIT, FormatSupportBits::TEXTURE);
-    UPDATE_TEXTURE_SUPPORT_BITS(VK_FORMAT_FEATURE_2_STORAGE_IMAGE_BIT, FormatSupportBits::STORAGE_TEXTURE);
-    UPDATE_TEXTURE_SUPPORT_BITS(VK_FORMAT_FEATURE_2_COLOR_ATTACHMENT_BIT, FormatSupportBits::COLOR_ATTACHMENT);
-    UPDATE_TEXTURE_SUPPORT_BITS(VK_FORMAT_FEATURE_2_DEPTH_STENCIL_ATTACHMENT_BIT, FormatSupportBits::DEPTH_STENCIL_ATTACHMENT);
-    UPDATE_TEXTURE_SUPPORT_BITS(VK_FORMAT_FEATURE_2_COLOR_ATTACHMENT_BLEND_BIT, FormatSupportBits::BLEND);
-    UPDATE_TEXTURE_SUPPORT_BITS(VK_FORMAT_FEATURE_2_STORAGE_IMAGE_ATOMIC_BIT, FormatSupportBits::STORAGE_TEXTURE_ATOMICS);
-
-    const FormatProps& formatProps = GetFormatProps(format);
-    if (!formatProps.isDepth && !formatProps.isStencil) {
-        VkFormatFeatureFlags2 hostCopyFeatures = m_IsSupported.hostImageCopy
-            ? VK_FORMAT_FEATURE_2_HOST_IMAGE_TRANSFER_BIT_EXT
-            : (VK_FORMAT_FEATURE_2_TRANSFER_SRC_BIT | VK_FORMAT_FEATURE_2_TRANSFER_DST_BIT);
-        UPDATE_TEXTURE_SUPPORT_BITS(hostCopyFeatures, FormatSupportBits::HOST_COPY);
-    }
-
-    UPDATE_BUFFER_SUPPORT_BITS(VK_FORMAT_FEATURE_2_UNIFORM_TEXEL_BUFFER_BIT, FormatSupportBits::BUFFER);
-    UPDATE_BUFFER_SUPPORT_BITS(VK_FORMAT_FEATURE_2_STORAGE_TEXEL_BUFFER_BIT, FormatSupportBits::STORAGE_BUFFER);
-    UPDATE_BUFFER_SUPPORT_BITS(VK_FORMAT_FEATURE_2_VERTEX_BUFFER_BIT, FormatSupportBits::VERTEX_BUFFER);
-    UPDATE_BUFFER_SUPPORT_BITS(VK_FORMAT_FEATURE_2_STORAGE_TEXEL_BUFFER_ATOMIC_BIT, FormatSupportBits::STORAGE_BUFFER_ATOMICS);
-
-    // Integer color formats can be resolved only with "SAMPLE_ZERO", which "vkCmdResolveImage" guarantees only with "maintenance10" and
-    // legacy render passes can't express (no resolve modes for color)
-    bool isSampleZeroColorResolveSupported = m_IsSupported.maintenance10 && m_IsSupported.dynamicRendering;
-    if ((supportBits & FormatSupportBits::COLOR_ATTACHMENT) && (!formatProps.isInteger || isSampleZeroColorResolveSupported))
-        supportBits |= FormatSupportBits::MULTISAMPLE_RESOLVE;
-    if ((supportBits & FormatSupportBits::DEPTH_STENCIL_ATTACHMENT) && m_IsSupported.maintenance10)
-        supportBits |= FormatSupportBits::MULTISAMPLE_RESOLVE;
-
-    if ((props3.optimalTilingFeatures | props3.bufferFeatures) & VK_FORMAT_FEATURE_2_STORAGE_READ_WITHOUT_FORMAT_BIT)
-        supportBits |= FormatSupportBits::STORAGE_READ_WITHOUT_FORMAT;
-
-    if ((props3.optimalTilingFeatures | props3.bufferFeatures) & VK_FORMAT_FEATURE_2_STORAGE_WRITE_WITHOUT_FORMAT_BIT)
-        supportBits |= FormatSupportBits::STORAGE_WRITE_WITHOUT_FORMAT;
-
-    VkPhysicalDeviceImageFormatInfo2 imageInfo = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_IMAGE_FORMAT_INFO_2};
-    imageInfo.format = vkFormat;
-    imageInfo.type = VK_IMAGE_TYPE_2D;
-    imageInfo.tiling = VK_IMAGE_TILING_OPTIMAL;
-    imageInfo.flags = 0; // TODO: kinda needed, but unknown here
-
-    imageInfo.usage = VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
-    if (supportBits & FormatSupportBits::TEXTURE)
-        imageInfo.usage |= VK_IMAGE_USAGE_SAMPLED_BIT;
-    if (supportBits & FormatSupportBits::DEPTH_STENCIL_ATTACHMENT)
-        imageInfo.usage |= VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT;
-    if (supportBits & FormatSupportBits::COLOR_ATTACHMENT)
-        imageInfo.usage |= VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
-
-    VkImageFormatProperties2 imageProps = {VK_STRUCTURE_TYPE_IMAGE_FORMAT_PROPERTIES_2};
-    m_VK.GetPhysicalDeviceImageFormatProperties2(m_PhysicalDevice, &imageInfo, &imageProps);
-
-    if (imageProps.imageFormatProperties.sampleCounts & VK_SAMPLE_COUNT_2_BIT)
-        supportBits |= FormatSupportBits::MULTISAMPLE_2X;
-    if (imageProps.imageFormatProperties.sampleCounts & VK_SAMPLE_COUNT_4_BIT)
-        supportBits |= FormatSupportBits::MULTISAMPLE_4X;
-
-    if (imageProps.imageFormatProperties.sampleCounts & VK_SAMPLE_COUNT_8_BIT)
-        supportBits |= FormatSupportBits::MULTISAMPLE_8X;
-
-    // Sparse depth-stencil textures are not exposed
-    if (m_Desc.tiers.sparseResources && (supportBits & FormatSupportBits::TEXTURE) && !formatProps.isDepth && !formatProps.isStencil) {
-        TextureDesc textureDesc = {};
-        textureDesc.type = TextureType::TEXTURE_2D;
-        textureDesc.usage = TextureUsageBits::SPARSE | TextureUsageBits::SHADER_RESOURCE;
-        textureDesc.format = format;
-        textureDesc.width = 1;
-
-        if (IsSparseTextureSupported(FixTextureDesc(textureDesc)))
-            supportBits |= FormatSupportBits::SPARSE;
-
-        textureDesc.type = TextureType::TEXTURE_3D;
-
-        if (m_Desc.tiers.sparseResources >= 3 && IsSparseTextureSupported(FixTextureDesc(textureDesc)))
-            supportBits |= FormatSupportBits::SPARSE_3D;
-    }
-
-    return supportBits;
-}
-
-bool DeviceVK::IsSparseTextureSupported(const TextureDesc& textureDesc) const {
-    VkImageCreateInfo createInfo = {VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
-    FillCreateInfo(textureDesc, createInfo);
-
-    // Check the image format and dimensions
-    VkPhysicalDeviceImageFormatInfo2 imageInfo = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_IMAGE_FORMAT_INFO_2};
-    imageInfo.format = createInfo.format;
-    imageInfo.type = createInfo.imageType;
-    imageInfo.tiling = createInfo.tiling;
-    imageInfo.usage = createInfo.usage;
-    imageInfo.flags = createInfo.flags;
-
-    VkImageFormatProperties2 imageProps = {VK_STRUCTURE_TYPE_IMAGE_FORMAT_PROPERTIES_2};
-    VkResult vkResult = m_VK.GetPhysicalDeviceImageFormatProperties2(m_PhysicalDevice, &imageInfo, &imageProps);
-    const VkImageFormatProperties& limits = imageProps.imageFormatProperties;
-
-    if (vkResult != VK_SUCCESS || !(limits.sampleCounts & VK_SAMPLE_COUNT_1_BIT))
-        return false;
-
-    if ((createInfo.mipLevels > limits.maxMipLevels) || (createInfo.arrayLayers > limits.maxArrayLayers))
-        return false;
-
-    if ((createInfo.extent.width > limits.maxExtent.width) || (createInfo.extent.height > limits.maxExtent.height) || (createInfo.extent.depth > limits.maxExtent.depth))
-        return false;
-
-    // NRI requires standard color blocks and does not expose sparse metadata
-    VkPhysicalDeviceSparseImageFormatInfo2 sparseInfo = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SPARSE_IMAGE_FORMAT_INFO_2};
-    sparseInfo.format = createInfo.format;
-    sparseInfo.type = createInfo.imageType;
-    sparseInfo.samples = VK_SAMPLE_COUNT_1_BIT;
-    sparseInfo.usage = createInfo.usage;
-    sparseInfo.tiling = createInfo.tiling;
-
-    std::array<VkSparseImageFormatProperties2, 4> sparseProps = {};
-
-    for (VkSparseImageFormatProperties2& props : sparseProps)
-        props = {VK_STRUCTURE_TYPE_SPARSE_IMAGE_FORMAT_PROPERTIES_2};
-
-    uint32_t sparsePropNum = (uint32_t)sparseProps.size();
-    m_VK.GetPhysicalDeviceSparseImageFormatProperties2(m_PhysicalDevice, &sparseInfo, &sparsePropNum, sparseProps.data());
-
-    bool hasColor = false;
-    bool hasUnsupported = false;
-
-    for (uint32_t i = 0; i < sparsePropNum; i++) {
-        const VkSparseImageFormatProperties& props = sparseProps[i].properties;
-        hasColor |= (props.aspectMask & VK_IMAGE_ASPECT_COLOR_BIT) != 0;
-        hasUnsupported |= (props.aspectMask & VK_IMAGE_ASPECT_METADATA_BIT) || (props.flags & VK_SPARSE_IMAGE_FORMAT_NONSTANDARD_BLOCK_SIZE_BIT);
-    }
-
-    return hasColor && !hasUnsupported;
-}
-
-#undef UPDATE_TEXTURE_SUPPORT_BITS
-#undef UPDATE_BUFFER_SUPPORT_BITS
-
-NRI_INLINE Result DeviceVK::QueryVideoMemoryInfo(MemoryLocation memoryLocation, VideoMemoryInfo& videoMemoryInfo) const {
-    videoMemoryInfo = {};
-
-    if (!m_IsSupported.memoryBudget)
-        return Result::UNSUPPORTED;
-
-    VkPhysicalDeviceMemoryBudgetPropertiesEXT budgetProps = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MEMORY_BUDGET_PROPERTIES_EXT};
-
-    VkPhysicalDeviceMemoryProperties2 memoryProps = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MEMORY_PROPERTIES_2};
-    memoryProps.pNext = &budgetProps;
-
-    const auto& vk = GetDispatchTable();
-    vk.GetPhysicalDeviceMemoryProperties2(m_PhysicalDevice, &memoryProps);
-
-    bool isLocal = memoryLocation == MemoryLocation::DEVICE || memoryLocation == MemoryLocation::DEVICE_UPLOAD;
-
-    for (uint32_t i = 0; i < GetCountOf(budgetProps.heapBudget); i++) {
-        VkDeviceSize size = budgetProps.heapBudget[i];
-        bool state = m_MemoryProps.memoryHeaps[i].flags & VK_MEMORY_HEAP_DEVICE_LOCAL_BIT;
-        if (size && state == isLocal)
-            videoMemoryInfo.budgetSize += size;
-    }
-
-    for (uint32_t i = 0; i < GetCountOf(budgetProps.heapUsage); i++) {
-        VkDeviceSize size = budgetProps.heapUsage[i];
-        bool state = m_MemoryProps.memoryHeaps[i].flags & VK_MEMORY_HEAP_DEVICE_LOCAL_BIT;
-        if (size && state == isLocal)
-            videoMemoryInfo.usageSize += size;
-    }
-
-    return Result::SUCCESS;
 }

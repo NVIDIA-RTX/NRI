@@ -162,10 +162,10 @@ static inline void FillVideoEncodeAV1Capabilities(VideoAV1Capabilities& videoAV1
 }
 
 struct VideoEncodeRateControlStateD3D12 {
-    D3D12_VIDEO_ENCODER_RATE_CONTROL_CQP cqp = {};
-    D3D12_VIDEO_ENCODER_RATE_CONTROL_CBR cbr = {};
     D3D12_VIDEO_ENCODER_RATE_CONTROL_VBR vbr = {};
+    D3D12_VIDEO_ENCODER_RATE_CONTROL_CBR cbr = {};
     D3D12_VIDEO_ENCODER_RATE_CONTROL rateControl = {};
+    D3D12_VIDEO_ENCODER_RATE_CONTROL_CQP cqp = {};
 };
 
 static inline D3D12_VIDEO_ENCODER_RATE_CONTROL_MODE GetVideoEncodeRateControlMode(VideoEncodeRateControlMode mode) {

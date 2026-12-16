@@ -8,6 +8,28 @@ TransferContextVK::~TransferContextVK() {
     Destroy(m_ReadbackBuffer);
 }
 
+bool TransferContextVK::TryRecover() {
+    if (!m_IsReusable && m_Fence->GetFenceValue() >= m_FenceValue)
+        Reset();
+
+    return m_IsReusable;
+}
+
+void TransferContextVK::Trim() {
+    if (!m_IsReusable)
+        return;
+
+    if (m_UploadBuffer && m_UploadBuffer->GetDesc().size > MAX_CACHED_HOST_COPY_RESOURCE_SIZE) {
+        Destroy(m_UploadBuffer);
+        m_UploadBuffer = nullptr;
+    }
+
+    if (m_ReadbackBuffer && m_ReadbackBuffer->GetDesc().size > MAX_CACHED_HOST_COPY_RESOURCE_SIZE) {
+        Destroy(m_ReadbackBuffer);
+        m_ReadbackBuffer = nullptr;
+    }
+}
+
 Result TransferContextVK::Create(QueueVK& queue) {
     m_FamilyIndex = queue.GetFamilyIndex();
 
@@ -30,70 +52,12 @@ Result TransferContextVK::Create(QueueVK& queue) {
     return Result::SUCCESS;
 }
 
-Result TransferContextVK::EnsureBuffer(MemoryLocation memoryLocation, uint64_t size, BufferVK*& buffer) {
-    uint64_t capacity = buffer ? buffer->GetDesc().size : 0;
-    if (size <= capacity)
-        return Result::SUCCESS;
-
-    uint64_t newCapacity = size;
-    if (size <= MAX_CACHED_HOST_COPY_RESOURCE_SIZE && capacity)
-        newCapacity = std::min(std::max(capacity * 2, size), MAX_CACHED_HOST_COPY_RESOURCE_SIZE);
-    newCapacity = Align(newCapacity, 4ull);
-
-    BufferDesc bufferDesc = {};
-    bufferDesc.size = newCapacity;
-
-    BufferVK* newBuffer = nullptr;
-    Result result = m_Device.CreateImplementation<BufferVK>(newBuffer, bufferDesc);
-    if (result == Result::SUCCESS)
-        result = newBuffer->AllocateAndBindMemory(memoryLocation, 0.0f, true);
-
-    if (result != Result::SUCCESS) {
-        Destroy(newBuffer);
-
-        return result;
-    }
-
-    Destroy(buffer);
-    buffer = newBuffer;
-
-    return Result::SUCCESS;
-}
-
 Result TransferContextVK::EnsureUploadBuffer(uint64_t size) {
     return EnsureBuffer(MemoryLocation::HOST_UPLOAD, size, m_UploadBuffer);
 }
 
 Result TransferContextVK::EnsureReadbackBuffer(uint64_t size) {
     return EnsureBuffer(MemoryLocation::HOST_READBACK, size, m_ReadbackBuffer);
-}
-
-void TransferContextVK::Reset() {
-    m_CommandAllocator->Reset();
-    m_FenceValue++;
-    m_IsReusable = true;
-}
-
-bool TransferContextVK::TryRecover() {
-    if (!m_IsReusable && m_Fence->GetFenceValue() >= m_FenceValue)
-        Reset();
-
-    return m_IsReusable;
-}
-
-void TransferContextVK::Trim() {
-    if (!m_IsReusable)
-        return;
-
-    if (m_UploadBuffer && m_UploadBuffer->GetDesc().size > MAX_CACHED_HOST_COPY_RESOURCE_SIZE) {
-        Destroy(m_UploadBuffer);
-        m_UploadBuffer = nullptr;
-    }
-
-    if (m_ReadbackBuffer && m_ReadbackBuffer->GetDesc().size > MAX_CACHED_HOST_COPY_RESOURCE_SIZE) {
-        Destroy(m_ReadbackBuffer);
-        m_ReadbackBuffer = nullptr;
-    }
 }
 
 Result TransferContextVK::SubmitAndWait(QueueVK& queue) {
@@ -124,4 +88,40 @@ Result TransferContextVK::SubmitAndWait(QueueVK& queue) {
         Reset();
 
     return result;
+}
+
+void TransferContextVK::Reset() {
+    m_CommandAllocator->Reset();
+    m_FenceValue++;
+    m_IsReusable = true;
+}
+
+Result TransferContextVK::EnsureBuffer(MemoryLocation memoryLocation, uint64_t size, BufferVK*& buffer) {
+    uint64_t capacity = buffer ? buffer->GetDesc().size : 0;
+    if (size <= capacity)
+        return Result::SUCCESS;
+
+    uint64_t newCapacity = size;
+    if (size <= MAX_CACHED_HOST_COPY_RESOURCE_SIZE && capacity)
+        newCapacity = std::min(std::max(capacity * 2, size), MAX_CACHED_HOST_COPY_RESOURCE_SIZE);
+    newCapacity = Align(newCapacity, 4ull);
+
+    BufferDesc bufferDesc = {};
+    bufferDesc.size = newCapacity;
+
+    BufferVK* newBuffer = nullptr;
+    Result result = m_Device.CreateImplementation<BufferVK>(newBuffer, bufferDesc);
+    if (result == Result::SUCCESS)
+        result = newBuffer->AllocateAndBindMemory(memoryLocation, 0.0f, true);
+
+    if (result != Result::SUCCESS) {
+        Destroy(newBuffer);
+
+        return result;
+    }
+
+    Destroy(buffer);
+    buffer = newBuffer;
+
+    return Result::SUCCESS;
 }

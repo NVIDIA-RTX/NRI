@@ -1,5 +1,88 @@
 // © 2021 NVIDIA Corporation
 
+void PipelineD3D11::Bind(ID3D11DeviceContextBest* deferredContext, const PipelineD3D11* currentPipeline, uint8_t stencilRef, const Color32f& blendFactor,
+    const SamplePositionsState& samplePositionState) {
+    if (IsCompute()) {
+        if (!currentPipeline || m_ComputeShader != currentPipeline->m_ComputeShader)
+            deferredContext->CSSetShader(m_ComputeShader, nullptr, 0);
+    } else {
+        if (!currentPipeline || m_Topology != currentPipeline->m_Topology)
+            deferredContext->IASetPrimitiveTopology(m_Topology);
+
+        if (!currentPipeline || m_InputLayout != currentPipeline->m_InputLayout)
+            deferredContext->IASetInputLayout(m_InputLayout);
+
+        if (!currentPipeline || m_VertexShader != currentPipeline->m_VertexShader)
+            deferredContext->VSSetShader(m_VertexShader, nullptr, 0);
+
+        if (!currentPipeline || m_TessControlShader != currentPipeline->m_TessControlShader)
+            deferredContext->HSSetShader(m_TessControlShader, nullptr, 0);
+
+        if (!currentPipeline || m_TessEvaluationShader != currentPipeline->m_TessEvaluationShader)
+            deferredContext->DSSetShader(m_TessEvaluationShader, nullptr, 0);
+
+        if (!currentPipeline || m_GeometryShader != currentPipeline->m_GeometryShader)
+            deferredContext->GSSetShader(m_GeometryShader, nullptr, 0);
+
+        if (!currentPipeline || m_FragmentShader != currentPipeline->m_FragmentShader)
+            deferredContext->PSSetShader(m_FragmentShader, nullptr, 0);
+
+        // Dynamic state // TODO: uncached
+        deferredContext->OMSetDepthStencilState(m_DepthStencilState, stencilRef);
+        deferredContext->OMSetBlendState(m_BlendState, &blendFactor.x, m_SampleMask);
+
+        ChangeRasterizerState(deferredContext, samplePositionState);
+    }
+}
+
+void PipelineD3D11::ChangeRasterizerState(ID3D11DeviceContextBest* deferredContext, const SamplePositionsState& samplePositionState) {
+    MaybeUnused(deferredContext, samplePositionState);
+    NRI_CHECK(!IsCompute(), "A graphics pipeline expected");
+
+    // Find in cached states
+    size_t i = 0;
+#if NRI_ENABLE_NVAPI
+    for (; i < m_RasterizerStates.size(); i++) {
+        if (m_RasterizerStates[i].samplePositionHash == samplePositionState.positionHash)
+            break;
+    }
+
+    // Add a new state, if not found
+    if (i == m_RasterizerStates.size()) {
+        RasterizerState newState = {};
+        newState.samplePositionHash = samplePositionState.positionHash;
+
+        m_RasterizerDesc.InterleavedSamplingEnable = samplePositionState.positionNum > m_RasterizerDesc.SampleCount;
+        for (uint32_t j = 0; j < samplePositionState.positionNum; j++) {
+            m_RasterizerDesc.SamplePositionsX[j] = samplePositionState.positions[j].x + 8;
+            m_RasterizerDesc.SamplePositionsY[j] = samplePositionState.positions[j].y + 8;
+        }
+
+        if (m_Device.HasNvExt())
+            NRI_REPORT_ERROR_ON_BAD_NVAPI_STATUS(&m_Device, NvAPI_D3D11_CreateRasterizerState(m_Device.GetNativeObject(), &m_RasterizerDesc, (ID3D11RasterizerState**)&newState.ptr));
+
+        if (newState.ptr)
+            m_RasterizerStates.push_back(newState);
+        else
+            i = 0;
+    }
+#endif
+
+    // Bind
+    ID3D11RasterizerState2* stateWithPSL = m_RasterizerStates[i].ptr;
+    deferredContext->RSSetState(stateWithPSL);
+}
+
+void PipelineD3D11::ChangeStencilReference(ID3D11DeviceContextBest* deferredContext, uint8_t stencilRef) {
+    NRI_CHECK(!IsCompute(), "A graphics pipeline expected");
+    deferredContext->OMSetDepthStencilState(m_DepthStencilState, stencilRef);
+}
+
+void PipelineD3D11::ChangeBlendConstants(ID3D11DeviceContextBest* deferredContext, const Color32f& color) {
+    NRI_CHECK(!IsCompute(), "A graphics pipeline expected");
+    deferredContext->OMSetBlendState(m_BlendState, &color.x, m_SampleMask);
+}
+
 Result PipelineD3D11::Create(const GraphicsPipelineDesc& pipelineDesc) {
     const ShaderDesc* vertexShader = nullptr;
     HRESULT hr;
@@ -195,89 +278,6 @@ Result PipelineD3D11::Create(const ComputePipelineDesc& pipelineDesc) {
     m_PipelineLayout = (PipelineLayoutD3D11*)pipelineDesc.pipelineLayout;
 
     return Result::SUCCESS;
-}
-
-void PipelineD3D11::ChangeRasterizerState(ID3D11DeviceContextBest* deferredContext, const SamplePositionsState& samplePositionState) {
-    MaybeUnused(deferredContext, samplePositionState);
-    NRI_CHECK(!IsCompute(), "A graphics pipeline expected");
-
-    // Find in cached states
-    size_t i = 0;
-#if NRI_ENABLE_NVAPI
-    for (; i < m_RasterizerStates.size(); i++) {
-        if (m_RasterizerStates[i].samplePositionHash == samplePositionState.positionHash)
-            break;
-    }
-
-    // Add a new state, if not found
-    if (i == m_RasterizerStates.size()) {
-        RasterizerState newState = {};
-        newState.samplePositionHash = samplePositionState.positionHash;
-
-        m_RasterizerDesc.InterleavedSamplingEnable = samplePositionState.positionNum > m_RasterizerDesc.SampleCount;
-        for (uint32_t j = 0; j < samplePositionState.positionNum; j++) {
-            m_RasterizerDesc.SamplePositionsX[j] = samplePositionState.positions[j].x + 8;
-            m_RasterizerDesc.SamplePositionsY[j] = samplePositionState.positions[j].y + 8;
-        }
-
-        if (m_Device.HasNvExt())
-            NRI_REPORT_ERROR_ON_BAD_NVAPI_STATUS(&m_Device, NvAPI_D3D11_CreateRasterizerState(m_Device.GetNativeObject(), &m_RasterizerDesc, (ID3D11RasterizerState**)&newState.ptr));
-
-        if (newState.ptr)
-            m_RasterizerStates.push_back(newState);
-        else
-            i = 0;
-    }
-#endif
-
-    // Bind
-    ID3D11RasterizerState2* stateWithPSL = m_RasterizerStates[i].ptr;
-    deferredContext->RSSetState(stateWithPSL);
-}
-
-void PipelineD3D11::ChangeStencilReference(ID3D11DeviceContextBest* deferredContext, uint8_t stencilRef) {
-    NRI_CHECK(!IsCompute(), "A graphics pipeline expected");
-    deferredContext->OMSetDepthStencilState(m_DepthStencilState, stencilRef);
-}
-
-void PipelineD3D11::ChangeBlendConstants(ID3D11DeviceContextBest* deferredContext, const Color32f& color) {
-    NRI_CHECK(!IsCompute(), "A graphics pipeline expected");
-    deferredContext->OMSetBlendState(m_BlendState, &color.x, m_SampleMask);
-}
-
-void PipelineD3D11::Bind(ID3D11DeviceContextBest* deferredContext, const PipelineD3D11* currentPipeline, uint8_t stencilRef, const Color32f& blendFactor,
-    const SamplePositionsState& samplePositionState) {
-    if (IsCompute()) {
-        if (!currentPipeline || m_ComputeShader != currentPipeline->m_ComputeShader)
-            deferredContext->CSSetShader(m_ComputeShader, nullptr, 0);
-    } else {
-        if (!currentPipeline || m_Topology != currentPipeline->m_Topology)
-            deferredContext->IASetPrimitiveTopology(m_Topology);
-
-        if (!currentPipeline || m_InputLayout != currentPipeline->m_InputLayout)
-            deferredContext->IASetInputLayout(m_InputLayout);
-
-        if (!currentPipeline || m_VertexShader != currentPipeline->m_VertexShader)
-            deferredContext->VSSetShader(m_VertexShader, nullptr, 0);
-
-        if (!currentPipeline || m_TessControlShader != currentPipeline->m_TessControlShader)
-            deferredContext->HSSetShader(m_TessControlShader, nullptr, 0);
-
-        if (!currentPipeline || m_TessEvaluationShader != currentPipeline->m_TessEvaluationShader)
-            deferredContext->DSSetShader(m_TessEvaluationShader, nullptr, 0);
-
-        if (!currentPipeline || m_GeometryShader != currentPipeline->m_GeometryShader)
-            deferredContext->GSSetShader(m_GeometryShader, nullptr, 0);
-
-        if (!currentPipeline || m_FragmentShader != currentPipeline->m_FragmentShader)
-            deferredContext->PSSetShader(m_FragmentShader, nullptr, 0);
-
-        // Dynamic state // TODO: uncached
-        deferredContext->OMSetDepthStencilState(m_DepthStencilState, stencilRef);
-        deferredContext->OMSetBlendState(m_BlendState, &blendFactor.x, m_SampleMask);
-
-        ChangeRasterizerState(deferredContext, samplePositionState);
-    }
 }
 
 NRI_INLINE void PipelineD3D11::SetDebugName(const char* name) {

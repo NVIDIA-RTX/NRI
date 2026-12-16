@@ -5,13 +5,6 @@
 namespace nri {
 
 struct MicromapVal final : public ObjectVal {
-    MicromapVal(DeviceVal& device, Micromap* micromap, bool isBoundToMemory)
-        : ObjectVal(device, micromap)
-        , m_IsBoundToMemory(isBoundToMemory) {
-    }
-
-    ~MicromapVal();
-
     inline Micromap* GetImpl() const {
         return (Micromap*)m_Impl;
     }
@@ -25,13 +18,18 @@ struct MicromapVal final : public ObjectVal {
         m_IsBoundToMemory = true;
     }
 
-    //================================================================================================================
-    // NRI
-    //================================================================================================================
+    inline MicromapVal(DeviceVal& device, Micromap* micromap, bool isBoundToMemory)
+        : ObjectVal(device, micromap)
+        , m_IsBoundToMemory(isBoundToMemory) {
+    }
 
+    ~MicromapVal();
+
+    // NRI
+
+    Buffer* GetBuffer();
     uint64_t GetBuildScratchBufferSize() const;
     uint64_t GetNativeObject() const;
-    Buffer* GetBuffer();
 
 private:
     MemoryVal* m_Memory = nullptr;

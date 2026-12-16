@@ -13,15 +13,6 @@ struct TexViewDesc {
 };
 
 struct DescriptorD3D12 final : public DebugNameBase {
-    inline DescriptorD3D12(DeviceD3D12& device)
-        : m_Device(device) {
-    }
-
-    inline ~DescriptorD3D12() {
-        if (m_Handle.IsAllocated())
-            m_Device.FreeDescriptorHandle(m_Handle);
-    }
-
     inline DeviceD3D12& GetDevice() const {
         return m_Device;
     }
@@ -50,6 +41,15 @@ struct DescriptorD3D12 final : public DebugNameBase {
         return m_ViewDesc.texture;
     }
 
+    inline DescriptorD3D12(DeviceD3D12& device)
+        : m_Device(device) {
+    }
+
+    inline ~DescriptorD3D12() {
+        if (m_Handle.IsAllocated())
+            m_Device.FreeDescriptorHandle(m_Handle);
+    }
+
     Result Create(const BufferViewDesc& bufferViewDesc);
     Result Create(const TextureViewDesc& textureViewDesc);
     Result Create(const AccelerationStructureD3D12& accelerationStructure);
@@ -63,15 +63,13 @@ private:
     Result CreateDepthStencilView(ID3D12Resource* resource, const D3D12_DEPTH_STENCIL_VIEW_DESC& desc);
 
 private:
-    DeviceD3D12& m_Device;
-    DescriptorHandleCPU m_DescriptorHandleCPU = {};
-    ID3D12Resource* m_Resource = nullptr;
-
     union ViewDesc {
         TexViewDesc texture = {}; // larger first
         D3D12_GPU_VIRTUAL_ADDRESS bufferGPUVA;
     } m_ViewDesc;
-
+    DeviceD3D12& m_Device;
+    DescriptorHandleCPU m_DescriptorHandleCPU = {};
+    ID3D12Resource* m_Resource = nullptr;
     DescriptorHandle m_Handle = {};
     DescriptorType m_Type = DescriptorType::MAX_NUM;
     Format m_Format = Format::UNKNOWN;

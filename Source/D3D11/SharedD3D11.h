@@ -117,11 +117,6 @@ struct SubresourceAndSlot {
 };
 
 struct BindingState {
-    inline BindingState(const StdAllocator<uint8_t>& stdAllocator)
-        : resources(stdAllocator)
-        , storages(stdAllocator) {
-    }
-
     inline bool TrackSubresource_UnbindIfNeeded_PostponeGraphicsStorageBinding(ID3D11DeviceContextBest* deferredContext, const SubresourceInfo& subresource, bool isBuffer, void* descriptor, uint32_t slot, bool isGraphics, bool isStorage) {
         constexpr void* null = nullptr;
         bool isGraphicsStorageRebindNeeded = false;
@@ -195,6 +190,11 @@ struct BindingState {
         memset(&graphicsStorageDescriptors, 0, sizeof(graphicsStorageDescriptors));
     }
 
+    inline BindingState(const StdAllocator<uint8_t>& stdAllocator)
+        : resources(stdAllocator)
+        , storages(stdAllocator) {
+    }
+
     Vector<SubresourceAndSlot> resources; // max expected size - "D3D11_COMMONSHADER_INPUT_RESOURCE_SLOT_COUNT"
     Vector<SubresourceAndSlot> storages;  // max expected size - "D3D11_1_UAV_SLOT_COUNT"
     std::array<ID3D11UnorderedAccessView*, D3D11_1_UAV_SLOT_COUNT> graphicsStorageDescriptors = {};
@@ -204,11 +204,10 @@ struct CommandBufferBase : public DebugNameBase {
     inline CommandBufferBase() {
     }
 
-    virtual ~CommandBufferBase() {
-    }
+    inline virtual ~CommandBufferBase() = default;
 
-    virtual Result Create(ID3D11DeviceContext* precreatedContext) = 0;
     virtual void Submit() = 0;
+    virtual Result Create(ID3D11DeviceContext* precreatedContext) = 0;
     virtual ID3D11DeviceContextBest* GetNativeObject() const = 0;
     virtual const AllocationCallbacks& GetAllocationCallbacks() const = 0;
 };
@@ -223,10 +222,6 @@ static inline uint64_t ComputeHash(const void* key, uint32_t len) {
 }
 
 struct SamplePositionsState {
-    std::array<SampleLocation, 32> positions;
-    uint64_t positionHash;
-    Sample_t positionNum;
-
     inline void Reset() {
         memset(&positions, 0, sizeof(positions));
 
@@ -242,6 +237,10 @@ struct SamplePositionsState {
         positionHash = ComputeHash(samplePositions, size);
         positionNum = samplePositionNum;
     }
+
+    std::array<SampleLocation, 32> positions;
+    uint64_t positionHash;
+    Sample_t positionNum;
 };
 
 struct MultiThreadProtection {
@@ -258,6 +257,14 @@ struct MultiThreadProtection {
 #    include "amd_ags.h"
 
 struct AmdExtD3D11 {
+    inline ~AmdExtD3D11() {
+        if (context && !isWrapped)
+            Deinitialize(context);
+
+        if (library)
+            UnloadSharedLibrary(*library);
+    }
+
     // Funcs first
     AGS_INITIALIZE Initialize;
     AGS_DEINITIALIZE Deinitialize;
@@ -274,14 +281,6 @@ struct AmdExtD3D11 {
     nri::Library* library;
     AGSContext* context;
     bool isWrapped;
-
-    ~AmdExtD3D11() {
-        if (context && !isWrapped)
-            Deinitialize(context);
-
-        if (library)
-            UnloadSharedLibrary(*library);
-    }
 };
 
 #endif
@@ -291,12 +290,12 @@ struct AmdExtD3D11 {
 #    include "nvapi.h"
 
 struct NvExt {
-    bool available;
-
-    ~NvExt() {
+    inline ~NvExt() {
         if (available)
             NvAPI_Unload();
     }
+
+    bool available;
 };
 
 #endif

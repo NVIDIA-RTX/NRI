@@ -5,21 +5,19 @@
 namespace nri {
 
 struct CommandAllocatorVal final : public ObjectVal {
-    CommandAllocatorVal(DeviceVal& device, CommandAllocator* commandAllocator, QueueType queueType)
-        : ObjectVal(device, commandAllocator)
-        , m_QueueType(queueType) {
-    }
-
     inline CommandAllocator* GetImpl() const {
         return (CommandAllocator*)m_Impl;
     }
 
-    //================================================================================================================
-    // NRI
-    //================================================================================================================
+    inline CommandAllocatorVal(DeviceVal& device, CommandAllocator* commandAllocator, QueueType queueType)
+        : ObjectVal(device, commandAllocator)
+        , m_QueueType(queueType) {
+    }
 
-    Result CreateCommandBuffer(CommandBuffer*& commandBuffer);
+    // NRI
+
     void Reset();
+    Result CreateCommandBuffer(CommandBuffer*& commandBuffer);
 
 private:
     QueueType m_QueueType = QueueType::MAX_NUM;

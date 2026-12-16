@@ -13,14 +13,11 @@ struct HostCopyLayoutD3D12 {
 };
 
 struct DeviceD3D12 final : public DeviceBase {
-    DeviceD3D12(const CallbackInterface& callbacks, const AllocationCallbacks& allocationCallbacks);
-    ~DeviceD3D12();
-
-    inline ID3D12DeviceBest* GetNativeObject() const {
+    inline ID3D12DeviceBest* operator->() const {
         return m_Device;
     }
 
-    inline ID3D12DeviceBest* operator->() const {
+    inline ID3D12DeviceBest* GetNativeObject() const {
         return m_Device;
     }
 
@@ -91,15 +88,18 @@ struct DeviceD3D12 final : public DeviceBase {
         return nri::CreateImplementation(GetAllocationCallbacks(), entity, Allocate<Implementation>(GetAllocationCallbacks(), *this), std::forward<Args>(args)...);
     }
 
-    Result Create(const DeviceCreationDesc& deviceCreationDesc, const DeviceCreationD3D12Desc& deviceCreationD3D12Desc);
-    Result CreateDefaultDrawSignatures(const PipelineLayoutD3D12& pipelineLayout);
-    Result GetDescriptorHandle(D3D12_DESCRIPTOR_HEAP_TYPE type, DescriptorHandle& descriptorHandle);
+    DeviceD3D12(const CallbackInterface& callbacks, const AllocationCallbacks& allocationCallbacks);
+    ~DeviceD3D12();
+
     void FreeDescriptorHandle(const DescriptorHandle& descriptorHandle);
     void GetResourceDesc(const BufferDesc& bufferDesc, D3D12_RESOURCE_DESC1& desc) const;
     void GetResourceDesc(const TextureDesc& textureDesc, D3D12_RESOURCE_DESC1& desc) const;
     void GetMemoryDesc(MemoryLocation memoryLocation, const D3D12_RESOURCE_DESC1& resourceDesc, MemoryDesc& memoryDesc) const;
     void GetAccelerationStructurePrebuildInfo(const AccelerationStructureDesc& accelerationStructureDesc, D3D12_RAYTRACING_ACCELERATION_STRUCTURE_PREBUILD_INFO& prebuildInfo) const;
     void GetMicromapPrebuildInfo(const MicromapDesc& micromapDesc, D3D12_RAYTRACING_ACCELERATION_STRUCTURE_PREBUILD_INFO& prebuildInfo) const;
+    Result Create(const DeviceCreationDesc& deviceCreationDesc, const DeviceCreationD3D12Desc& deviceCreationD3D12Desc);
+    Result CreateDefaultDrawSignatures(const PipelineLayoutD3D12& pipelineLayout);
+    Result GetDescriptorHandle(D3D12_DESCRIPTOR_HEAP_TYPE type, DescriptorHandle& descriptorHandle);
     D3D12_HEAP_TYPE GetHeapType(MemoryLocation memoryLocation) const;
     DescriptorHandleCPU GetDescriptorHandleCPU(const DescriptorHandle& descriptorHandle);
     ID3D12CommandSignature* GetDrawCommandSignature(const PipelineLayoutD3D12* pipelineLayout, uint32_t stride);
@@ -108,17 +108,13 @@ struct DeviceD3D12 final : public DeviceBase {
     ID3D12CommandSignature* GetDispatchRaysCommandSignature() const;
     ID3D12CommandSignature* GetDispatchCommandSignature() const;
 
-    //================================================================================================================
     // DebugNameBase
-    //================================================================================================================
 
-    void SetDebugName(const char* name) NRI_DEBUG_NAME_OVERRIDE {
+    inline void SetDebugName(const char* name) NRI_DEBUG_NAME_OVERRIDE {
         NRI_SET_D3D_DEBUG_OBJECT_NAME(m_Device, name);
     }
 
-    //================================================================================================================
     // DeviceBase
-    //================================================================================================================
 
     inline const DeviceDesc& GetDesc() const override {
         return m_Desc;
@@ -143,9 +139,7 @@ struct DeviceD3D12 final : public DeviceBase {
     Result FillFunctionTable(ImguiInterface& table) const override;
 #endif
 
-    //================================================================================================================
     // NRI
-    //================================================================================================================
 
     Result CreateCommittedBuffer(MemoryLocation memoryLocation, float priority, const BufferDesc& bufferDesc, Buffer*& buffer);
     Result CreateCommittedTexture(MemoryLocation memoryLocation, float priority, const TextureDesc& textureDesc, Texture*& texture);
@@ -164,19 +158,19 @@ struct DeviceD3D12 final : public DeviceBase {
 private:
     void ReportDredAllocationList(const char* listName, const D3D12_DRED_ALLOCATION_NODE1* head) const;
     void ReportDred(ID3D12Device* nativeDevice) const;
-    HostCopyLayoutD3D12 GetHostCopyLayout(const TextureD3D12& texture, const TextureRegionDesc& region, uint64_t& offset) const;
-    Result AcquireTransferContext(QueueD3D12& queue, TransferContextD3D12*& context);
     void ReleaseTransferContext(TransferContextD3D12& context);
-    HRESULT CheckFeatureSupport(D3D12_FEATURE feature, void* data, uint32_t size) const;
-    HRESULT CreateVma();
     void FillDesc(bool disableD3D12EnhancedBarrier);
     void InitializeNvExt(bool disableNVAPIInitialization, bool isImported);
     void InitializeAmdExt(AGSContext* agsContext, bool isImported);
     void InitializePixExt();
+    Result AcquireTransferContext(QueueD3D12& queue, TransferContextD3D12*& context);
+    HRESULT CheckFeatureSupport(D3D12_FEATURE feature, void* data, uint32_t size) const;
+    HRESULT CreateVma();
+    HostCopyLayoutD3D12 GetHostCopyLayout(const TextureD3D12& texture, const TextureRegionDesc& region, uint64_t& offset) const;
     ComPtr<ID3D12CommandSignature> CreateCommandSignature(D3D12_INDIRECT_ARGUMENT_TYPE type, uint32_t stride, ID3D12RootSignature* rootSignature, uint32_t drawParametersRootConstantIndex, uint32_t drawIndexRootConstantIndex);
 
 private:
-    // Order of destructors is important
+    // Extension wrappers must be last among derived members to be destroyed
     PixExt m_Pix = {};
 
 #if NRI_ENABLE_NVAPI
@@ -200,8 +194,12 @@ private:
     UnorderedMap<uint32_t, ComPtr<ID3D12CommandSignature>> m_DrawMeshCommandSignatures;    // m_CommandSignatureLock
     std::array<Vector<QueueD3D12*>, (size_t)QueueType::MAX_NUM> m_QueueFamilies;
     Vector<TransferContextD3D12*> m_TransferContexts;
-    CoreInterface m_iCore = {};
+    std::array<Lock, D3D12_DESCRIPTOR_HEAP_TYPE_NUM_TYPES> m_FreeDescriptorLocks;
+    Lock m_DescriptorHeapLock;
+    Lock m_CommandSignatureLock;
+    Lock m_TransferContextLock;
     DeviceDesc m_Desc = {};
+    CoreInterface m_iCore = {};
     void* m_CallbackHandle = nullptr;
     DWORD m_CallbackCookie = 0;
     uint8_t m_TightAlignmentTier = 0;
@@ -209,11 +207,6 @@ private:
     bool m_IsWrapped = false;
     bool m_IsMemoryZeroInitializationEnabled = false;
     bool m_HasNativeAsyncCommands = false;
-
-    std::array<Lock, D3D12_DESCRIPTOR_HEAP_TYPE_NUM_TYPES> m_FreeDescriptorLocks;
-    Lock m_DescriptorHeapLock;
-    Lock m_CommandSignatureLock;
-    Lock m_TransferContextLock;
 };
 
 } // namespace nri

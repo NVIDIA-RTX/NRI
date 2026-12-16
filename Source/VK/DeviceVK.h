@@ -5,7 +5,7 @@
 namespace nri {
 
 struct RenderPassAttachmentDesc {
-    bool operator==(const RenderPassAttachmentDesc& other) const {
+    inline bool operator==(const RenderPassAttachmentDesc& other) const {
         return format == other.format
             && sampleNum == other.sampleNum
             && loadOp == other.loadOp
@@ -25,13 +25,7 @@ struct RenderPassAttachmentDesc {
 };
 
 struct RenderPassDesc {
-    RenderPassDesc(const StdAllocator<uint8_t>& allocator)
-        : colors(allocator)
-        , colorResolves(allocator)
-        , inputAttachmentIndices(allocator) {
-    }
-
-    bool operator==(const RenderPassDesc& other) const {
+    inline bool operator==(const RenderPassDesc& other) const {
         return viewMask == other.viewMask
             && hasDepth == other.hasDepth
             && hasStencil == other.hasStencil
@@ -48,6 +42,12 @@ struct RenderPassDesc {
             && depthResolve == other.depthResolve
             && stencilResolve == other.stencilResolve
             && shadingRate == other.shadingRate;
+    }
+
+    inline RenderPassDesc(const StdAllocator<uint8_t>& allocator)
+        : colors(allocator)
+        , colorResolves(allocator)
+        , inputAttachmentIndices(allocator) {
     }
 
     Vector<RenderPassAttachmentDesc> colors;
@@ -69,12 +69,12 @@ struct RenderPassDesc {
 };
 
 struct FramebufferDesc {
-    FramebufferDesc(const StdAllocator<uint8_t>& allocator)
-        : attachments(allocator) {
+    inline bool operator==(const FramebufferDesc& other) const {
+        return renderPass == other.renderPass && width == other.width && height == other.height && layerNum == other.layerNum && attachments == other.attachments;
     }
 
-    bool operator==(const FramebufferDesc& other) const {
-        return renderPass == other.renderPass && width == other.width && height == other.height && layerNum == other.layerNum && attachments == other.attachments;
+    inline FramebufferDesc(const StdAllocator<uint8_t>& allocator)
+        : attachments(allocator) {
     }
 
     Vector<VkImageView> attachments;
@@ -85,7 +85,7 @@ struct FramebufferDesc {
 };
 
 struct RenderPassCacheEntry {
-    RenderPassCacheEntry(const StdAllocator<uint8_t>& allocator)
+    inline RenderPassCacheEntry(const StdAllocator<uint8_t>& allocator)
         : desc(allocator) {
     }
 
@@ -94,7 +94,7 @@ struct RenderPassCacheEntry {
 };
 
 struct FramebufferCacheEntry {
-    FramebufferCacheEntry(const StdAllocator<uint8_t>& allocator)
+    inline FramebufferCacheEntry(const StdAllocator<uint8_t>& allocator)
         : desc(allocator) {
     }
 
@@ -220,17 +220,11 @@ struct DeviceVK final : public DeviceBase {
     DeviceVK(const CallbackInterface& callbacks, const AllocationCallbacks& allocationCallbacks);
     ~DeviceVK();
 
-    Result Create(const DeviceCreationDesc& desc, const DeviceCreationVKDesc& descVK);
-    VkRenderPass GetOrCreateRenderPass(const RenderPassDesc& desc);
-    VkFramebuffer GetOrCreateFramebuffer(const FramebufferDesc& desc);
     void FillCreateInfo(const BufferDesc& bufferDesc, VkBufferCreateInfo& info) const;
-    bool IsSharedFenceSupported(VkSemaphoreType type) const;
-    Result AllocateSharedMemory(const MemoryDesc& memoryDesc, float priority, VkBuffer buffer, VkImage image, VkDeviceMemory& memory);
-    Result GetSharedMemoryHandle(VkDeviceMemory memory, uint64_t size, void*& exportedHandle, SharedHandle& sharedHandle);
-    Result GetSharedSemaphoreHandle(VkSemaphore semaphore, void*& exportedHandle, SharedHandle& sharedHandle);
     void FillCreateInfo(const TextureDesc& bufferDesc, VkImageCreateInfo& info) const;
-    void AppendVideoProfileList(const TextureDesc& textureDesc, VkImageCreateInfo& info, VideoResourceProfileListVK& videoProfiles) const; // "videoProfiles" must outlive "info"
     void FillCreateInfo(const SamplerDesc& samplerDesc, VkSamplerCreateInfo& info, VkSamplerReductionModeCreateInfo& reductionModeInfo, VkSamplerCustomBorderColorCreateInfoEXT& borderColorInfo) const;
+    bool IsSharedFenceSupported(VkSemaphoreType type) const;
+    void AppendVideoProfileList(const TextureDesc& textureDesc, VkImageCreateInfo& info, VideoResourceProfileListVK& videoProfiles) const; // "videoProfiles" must outlive "info"
     void GetMemoryDesc2(const BufferDesc& bufferDesc, MemoryLocation memoryLocation, MemoryDesc& memoryDesc) const;
     void GetMemoryDesc2(const TextureDesc& textureDesc, MemoryLocation memoryLocation, MemoryDesc& memoryDesc) const;
     void GetMemoryDesc2(const AccelerationStructureDesc& accelerationStructureDesc, MemoryLocation memoryLocation, MemoryDesc& memoryDesc);
@@ -241,16 +235,18 @@ struct DeviceVK final : public DeviceBase {
     void GetMicromapBuildSizesInfo(const MicromapDesc& micromapDesc, VkMicromapBuildSizesInfoEXT& sizesInfo);
     void SetDebugNameToTrivialObject(VkObjectType objectType, uint64_t handle, const char* name);
     void DestroyFramebuffers(VkImageView imageView);
+    Result Create(const DeviceCreationDesc& desc, const DeviceCreationVKDesc& descVK);
+    Result AllocateSharedMemory(const MemoryDesc& memoryDesc, float priority, VkBuffer buffer, VkImage image, VkDeviceMemory& memory);
+    Result GetSharedMemoryHandle(VkDeviceMemory memory, uint64_t size, void*& exportedHandle, SharedHandle& sharedHandle);
+    Result GetSharedSemaphoreHandle(VkSemaphore semaphore, void*& exportedHandle, SharedHandle& sharedHandle);
+    VkRenderPass GetOrCreateRenderPass(const RenderPassDesc& desc);
+    VkFramebuffer GetOrCreateFramebuffer(const FramebufferDesc& desc);
 
-    //================================================================================================================
     // DebugNameBase
-    //================================================================================================================
 
     void SetDebugName(const char* name) NRI_DEBUG_NAME_OVERRIDE;
 
-    //================================================================================================================
     // DeviceBase
-    //================================================================================================================
 
     inline const DeviceDesc& GetDesc() const override {
         return m_Desc;
@@ -275,12 +271,11 @@ struct DeviceVK final : public DeviceBase {
     Result FillFunctionTable(ImguiInterface& table) const override;
 #endif
 
-    //================================================================================================================
     // NRI
-    //================================================================================================================
 
     void CopyDescriptorRanges(const CopyDescriptorRangeDesc* copyDescriptorRangeDescs, uint32_t copyDescriptorRangeDescNum);
     void UpdateDescriptorRanges(const UpdateDescriptorRangeDesc* updateDescriptorRangeDescs, uint32_t updateDescriptorRangeDescNum);
+    bool IsSparseTextureSupported(const TextureDesc& textureDesc) const; // a sparse image with this desc can be created
     Result CreateCommittedBuffer(MemoryLocation memoryLocation, float priority, const BufferDesc& bufferDesc, Buffer*& buffer);
     Result CreateCommittedTexture(MemoryLocation memoryLocation, float priority, const TextureDesc& textureDesc, Texture*& texture);
     Result CreatePlacedBuffer(Memory* memory, uint64_t offset, const BufferDesc& bufferDesc, Buffer*& buffer);
@@ -290,7 +285,6 @@ struct DeviceVK final : public DeviceBase {
     Result CreatePlacedAccelerationStructure(Memory* memory, uint64_t offset, const AccelerationStructureDesc& accelerationStructureDesc, AccelerationStructure*& accelerationStructure);
     Result CreatePlacedMicromap(Memory* memory, uint64_t offset, const MicromapDesc& micromapDesc, Micromap*& micromap);
     Result GetQueue(QueueType queueType, uint32_t queueIndex, Queue*& queue);
-    VkVideoCodecOperationFlagsKHR GetVideoCodecOperations(bool decode, bool encode) const;
     Result WaitIdle();
     Result UploadHostMemoryToTexture(QueueVK& queue, const UploadHostMemoryToTextureDesc* copyDescs, uint32_t copyDescNum);
     Result ReadbackTextureToHostMemory(QueueVK& queue, const ReadbackTextureToHostMemoryDesc* copyDescs, uint32_t copyDescNum);
@@ -300,21 +294,21 @@ struct DeviceVK final : public DeviceBase {
     Result BindAccelerationStructureMemory(const BindAccelerationStructureMemoryDesc* bindAccelerationStructureMemoryDescs, uint32_t bindAccelerationStructureMemoryDescNum);
     Result BindMicromapMemory(const BindMicromapMemoryDesc* bindMicromapMemoryDescs, uint32_t bindMicromapMemoryDescNum);
     FormatSupportBits GetFormatSupport(Format format) const;
-    bool IsSparseTextureSupported(const TextureDesc& textureDesc) const; // a sparse image with this desc can be created
+    VkVideoCodecOperationFlagsKHR GetVideoCodecOperations(bool decode, bool encode) const;
 
 private:
-    HostCopyLayoutVK GetHostCopyLayout(const TextureVK& texture, const TextureRegionDesc& region, uint64_t& offset) const;
-    Result AcquireTransferContext(QueueVK& queue, TransferContextVK*& context);
     void ReleaseTransferContext(TransferContextVK& context);
-    VkResult CreateVma();
     void FilterInstanceLayers(Vector<const char*>& layers);
     void ProcessInstanceExtensions(Vector<const char*>& desiredInstanceExts);
     void ProcessDeviceExtensions(Vector<const char*>& desiredDeviceExts, bool disableRayTracing, DeviceLostInfoLevel deviceLostInfoLevel);
     void ReportMemoryTypes();
+    Result AcquireTransferContext(QueueVK& queue, TransferContextVK*& context);
     Result CreateInstance(bool enableGraphicsAPIValidation, const Vector<const char*>& desiredInstanceExts, const void* instanceCreateInfoNext);
     Result ResolvePreInstanceDispatchTable();
     Result ResolveInstanceDispatchTable(const Vector<const char*>& desiredInstanceExts);
     Result ResolveDispatchTable(const Vector<const char*>& desiredDeviceExts);
+    VkResult CreateVma();
+    HostCopyLayoutVK GetHostCopyLayout(const TextureVK& texture, const TextureRegionDesc& region, uint64_t& offset) const;
 
 public:
     union {
@@ -323,9 +317,9 @@ public:
     };
 
 private:
-    VkPhysicalDevice m_PhysicalDevice = nullptr;
     std::array<uint32_t, (size_t)QueueType::MAX_NUM> m_ActiveQueueFamilyIndices = {};
     std::array<VkVideoCodecOperationFlagsKHR, (size_t)QueueType::MAX_NUM> m_VideoCodecOperations = {};
+    VkPhysicalDevice m_PhysicalDevice = nullptr;
     uint64_t m_SparseBindingFamilyMask = 0; // families with "VK_QUEUE_SPARSE_BINDING_BIT"
     std::array<Vector<QueueVK*>, (size_t)QueueType::MAX_NUM> m_QueueFamilies;
     Vector<RenderPassCacheEntry> m_RenderPasses;
@@ -334,22 +328,22 @@ private:
     DispatchTable m_VK = {};
     VkPhysicalDeviceMemoryProperties m_MemoryProps = {};
     VkPhysicalDeviceDescriptorHeapPropertiesEXT m_DescriptorHeapProps = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DESCRIPTOR_HEAP_PROPERTIES_EXT};
+    DeviceDesc m_Desc = {};
+    CoreInterface m_iCore = {};
     VkAllocationCallbacks m_AllocationCallbacks = {};
     VKBindingOffsets m_BindingOffsets = {};
-    CoreInterface m_iCore = {};
-    DeviceDesc m_Desc = {};
     Library* m_Loader = nullptr;
     VkDevice m_Device = VK_NULL_HANDLE;
     VkInstance m_Instance = VK_NULL_HANDLE;
     VkAllocationCallbacks* m_AllocationCallbackPtr = nullptr;
     VkDebugUtilsMessengerEXT m_Messenger = VK_NULL_HANDLE;
     VmaAllocator_T* m_Vma = nullptr;
+    uint64_t m_NonCoherentAtomSize = 1;
+    VkPipelineStageFlags2 m_UnsupportedPipelineStages = 0;
     uint32_t m_NumActiveFamilyIndices = 0;
     uint32_t m_InstanceVersion = 0;
     uint32_t m_MinorVersion = 0;
     VkTimeDomainKHR m_CalibratedTimestampCPUTimeDomain = VK_TIME_DOMAIN_DEVICE_KHR;
-    uint64_t m_NonCoherentAtomSize = 1;
-    VkPipelineStageFlags2 m_UnsupportedPipelineStages = 0;
     StageBits m_SupportedShaderStages = StageBits::ALL_SHADERS;
     DeviceLostDump m_DeviceLostDump = {};
     bool m_OwnsNativeObjects = true;

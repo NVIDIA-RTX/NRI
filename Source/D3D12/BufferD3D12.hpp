@@ -177,6 +177,12 @@ Result BufferD3D12::GetSharedHandle(SharedHandle& sharedHandle) const {
     return Result::SUCCESS;
 }
 
+NRI_INLINE void* BufferD3D12::Map(uint64_t offset) {
+    NRI_CHECK(m_MappedMemory, "No CPU access");
+
+    return m_MappedMemory + offset;
+}
+
 NRI_INLINE Result BufferD3D12::SetPriorityAndPersistentlyMap(float priority, bool committed, const D3D12_HEAP_PROPERTIES& heapProps) {
     // Priority
     D3D12_RESIDENCY_PRIORITY residencyPriority = (D3D12_RESIDENCY_PRIORITY)ConvertPriority(priority);
@@ -204,10 +210,4 @@ NRI_INLINE Result BufferD3D12::SetPriorityAndPersistentlyMap(float priority, boo
     }
 
     return Result::SUCCESS;
-}
-
-NRI_INLINE void* BufferD3D12::Map(uint64_t offset) {
-    NRI_CHECK(m_MappedMemory, "No CPU access");
-
-    return m_MappedMemory + offset;
 }

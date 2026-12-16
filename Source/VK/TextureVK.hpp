@@ -79,46 +79,6 @@ Result TextureVK::Create(const TextureDesc& textureDesc) {
     return Result::SUCCESS;
 }
 
-Result TextureVK::InitializeSparse() {
-    VkImageSparseMemoryRequirementsInfo2 sparseInfo = {VK_STRUCTURE_TYPE_IMAGE_SPARSE_MEMORY_REQUIREMENTS_INFO_2};
-    sparseInfo.image = m_Handle;
-
-    const auto& vk = m_Device.GetDispatchTable();
-    uint32_t requirementNum = 0;
-    vk.GetImageSparseMemoryRequirements2(m_Device, &sparseInfo, &requirementNum, nullptr);
-
-    Scratch<VkSparseImageMemoryRequirements2> requirements = NRI_ALLOCATE_SCRATCH(m_Device, VkSparseImageMemoryRequirements2, requirementNum);
-
-    for (uint32_t i = 0; i < requirementNum; i++)
-        requirements[i] = {VK_STRUCTURE_TYPE_SPARSE_IMAGE_MEMORY_REQUIREMENTS_2};
-
-    vk.GetImageSparseMemoryRequirements2(m_Device, &sparseInfo, &requirementNum, requirements);
-
-    // NRI exposes color tiles and per-layer mip tails, but no sparse metadata
-    bool isColorFound = false;
-
-    for (uint32_t i = 0; i < requirementNum; i++) {
-        const VkSparseImageMemoryRequirements& sparseMemoryRequirements = requirements[i].memoryRequirements;
-        VkImageAspectFlags aspects = sparseMemoryRequirements.formatProperties.aspectMask;
-
-        NRI_RETURN_ON_FAILURE(&m_Device, !(aspects & VK_IMAGE_ASPECT_METADATA_BIT), Result::UNSUPPORTED, "The sparse texture needs sparse metadata, which is not supported");
-
-        if (aspects & VK_IMAGE_ASPECT_COLOR_BIT) {
-            m_SparseMemoryRequirements = sparseMemoryRequirements;
-            isColorFound = true;
-        }
-    }
-
-    VkSparseImageFormatFlags flags = m_SparseMemoryRequirements.formatProperties.flags;
-    NRI_RETURN_ON_FAILURE(&m_Device, isColorFound && !(flags & VK_SPARSE_IMAGE_FORMAT_NONSTANDARD_BLOCK_SIZE_BIT), Result::UNSUPPORTED, "The sparse texture has no color aspect in standard sparse blocks");
-
-    // Each layer must have its own mip tail
-    bool hasPackedMips = m_SparseMemoryRequirements.imageMipTailFirstLod < m_Desc.mipNum;
-    NRI_RETURN_ON_FAILURE(&m_Device, !hasPackedMips || (m_Desc.layerNum == 1) || !(flags & VK_SPARSE_IMAGE_FORMAT_SINGLE_MIPTAIL_BIT), Result::UNSUPPORTED, "The sparse texture array shares one mip tail between layers, which is not supported");
-
-    return Result::SUCCESS;
-}
-
 Result TextureVK::Create(const TextureVKDesc& textureVKDesc) {
     m_Desc = {};
     m_Desc.type = GetTextureType((VkImageType)textureVKDesc.vkImageType);
@@ -258,8 +218,8 @@ Result TextureVK::BindMemory(MemoryVK& memory, uint64_t offset) {
     return Result::SUCCESS;
 }
 
-Result TextureVK::GetSharedHandle(SharedHandle& sharedHandle) const {
-    return m_Device.GetSharedMemoryHandle(m_SharedMemory, m_SharedSize, m_SharedHandle, sharedHandle);
+NRI_INLINE void TextureVK::SetDebugName(const char* name) {
+    m_Device.SetDebugNameToTrivialObject(VK_OBJECT_TYPE_IMAGE, (uint64_t)m_Handle, name);
 }
 
 void TextureVK::GetMemoryDesc(MemoryLocation memoryLocation, MemoryDesc& memoryDesc) const {
@@ -292,6 +252,46 @@ void TextureVK::GetSparseDesc(TextureSparseDesc& textureSparseDesc) const {
     textureSparseDesc.packedTileNum = textureSparseDesc.packedMipNum ? (uint32_t)(sparseMemoryRequirements.imageMipTailSize / SPARSE_TILE_SIZE) : 0;
 }
 
-NRI_INLINE void TextureVK::SetDebugName(const char* name) {
-    m_Device.SetDebugNameToTrivialObject(VK_OBJECT_TYPE_IMAGE, (uint64_t)m_Handle, name);
+Result TextureVK::GetSharedHandle(SharedHandle& sharedHandle) const {
+    return m_Device.GetSharedMemoryHandle(m_SharedMemory, m_SharedSize, m_SharedHandle, sharedHandle);
+}
+
+Result TextureVK::InitializeSparse() {
+    VkImageSparseMemoryRequirementsInfo2 sparseInfo = {VK_STRUCTURE_TYPE_IMAGE_SPARSE_MEMORY_REQUIREMENTS_INFO_2};
+    sparseInfo.image = m_Handle;
+
+    const auto& vk = m_Device.GetDispatchTable();
+    uint32_t requirementNum = 0;
+    vk.GetImageSparseMemoryRequirements2(m_Device, &sparseInfo, &requirementNum, nullptr);
+
+    Scratch<VkSparseImageMemoryRequirements2> requirements = NRI_ALLOCATE_SCRATCH(m_Device, VkSparseImageMemoryRequirements2, requirementNum);
+
+    for (uint32_t i = 0; i < requirementNum; i++)
+        requirements[i] = {VK_STRUCTURE_TYPE_SPARSE_IMAGE_MEMORY_REQUIREMENTS_2};
+
+    vk.GetImageSparseMemoryRequirements2(m_Device, &sparseInfo, &requirementNum, requirements);
+
+    // NRI exposes color tiles and per-layer mip tails, but no sparse metadata
+    bool isColorFound = false;
+
+    for (uint32_t i = 0; i < requirementNum; i++) {
+        const VkSparseImageMemoryRequirements& sparseMemoryRequirements = requirements[i].memoryRequirements;
+        VkImageAspectFlags aspects = sparseMemoryRequirements.formatProperties.aspectMask;
+
+        NRI_RETURN_ON_FAILURE(&m_Device, !(aspects & VK_IMAGE_ASPECT_METADATA_BIT), Result::UNSUPPORTED, "The sparse texture needs sparse metadata, which is not supported");
+
+        if (aspects & VK_IMAGE_ASPECT_COLOR_BIT) {
+            m_SparseMemoryRequirements = sparseMemoryRequirements;
+            isColorFound = true;
+        }
+    }
+
+    VkSparseImageFormatFlags flags = m_SparseMemoryRequirements.formatProperties.flags;
+    NRI_RETURN_ON_FAILURE(&m_Device, isColorFound && !(flags & VK_SPARSE_IMAGE_FORMAT_NONSTANDARD_BLOCK_SIZE_BIT), Result::UNSUPPORTED, "The sparse texture has no color aspect in standard sparse blocks");
+
+    // Each layer must have its own mip tail
+    bool hasPackedMips = m_SparseMemoryRequirements.imageMipTailFirstLod < m_Desc.mipNum;
+    NRI_RETURN_ON_FAILURE(&m_Device, !hasPackedMips || (m_Desc.layerNum == 1) || !(flags & VK_SPARSE_IMAGE_FORMAT_SINGLE_MIPTAIL_BIT), Result::UNSUPPORTED, "The sparse texture array shares one mip tail between layers, which is not supported");
+
+    return Result::SUCCESS;
 }

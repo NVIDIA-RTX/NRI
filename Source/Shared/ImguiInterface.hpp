@@ -352,6 +352,9 @@ static inline uint64_t GetImguiTextureKey(const ImTextureData& imTextureData) {
 
 Lock ImguiImpl::s_TextureLock;
 
+#endif
+
+#if NRI_ENABLE_IMGUI_EXTENSION
 ImguiImpl::~ImguiImpl() {
     for (auto& entry : m_Textures) {
         m_iCore.DestroyDescriptor(entry.second.descriptor);
@@ -935,5 +938,4 @@ void ImguiImpl::CmdDrawInternal(CommandBuffer& commandBuffer, const ImguiRenderD
         }
     }
 }
-
 #endif

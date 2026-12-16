@@ -5,18 +5,6 @@
 namespace nri {
 
 struct AccelerationStructureVal final : public ObjectVal {
-    AccelerationStructureVal(DeviceVal& device, AccelerationStructure* accelerationStructure, bool isBoundToMemory, const AccelerationStructureDesc* desc = nullptr)
-        : ObjectVal(device, accelerationStructure)
-        , m_IsBoundToMemory(isBoundToMemory) {
-        if (desc) {
-            m_Type = desc->type;
-            m_Flags = desc->flags;
-            m_GeometryOrInstanceNum = desc->geometryOrInstanceNum;
-        }
-    }
-
-    ~AccelerationStructureVal();
-
     inline AccelerationStructure* GetImpl() const {
         return (AccelerationStructure*)m_Impl;
     }
@@ -42,16 +30,26 @@ struct AccelerationStructureVal final : public ObjectVal {
         m_IsBoundToMemory = true;
     }
 
-    //================================================================================================================
-    // NRI
-    //================================================================================================================
+    inline AccelerationStructureVal(DeviceVal& device, AccelerationStructure* accelerationStructure, bool isBoundToMemory, const AccelerationStructureDesc* desc = nullptr)
+        : ObjectVal(device, accelerationStructure)
+        , m_IsBoundToMemory(isBoundToMemory) {
+        if (desc) {
+            m_Type = desc->type;
+            m_Flags = desc->flags;
+            m_GeometryOrInstanceNum = desc->geometryOrInstanceNum;
+        }
+    }
 
+    ~AccelerationStructureVal();
+
+    // NRI
+
+    Result CreateDescriptor(Descriptor*& descriptor);
+    Buffer* GetBuffer();
     uint64_t GetUpdateScratchBufferSize() const;
     uint64_t GetBuildScratchBufferSize() const;
     uint64_t GetHandle() const;
     uint64_t GetNativeObject() const;
-    Buffer* GetBuffer();
-    Result CreateDescriptor(Descriptor*& descriptor);
 
 private:
     MemoryVal* m_Memory = nullptr;

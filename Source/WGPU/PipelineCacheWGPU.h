@@ -5,21 +5,24 @@
 namespace nri {
 
 struct PipelineCacheWGPU final : public DebugNameBase {
-    inline PipelineCacheWGPU(DeviceWGPU& device)
-        : m_Device(device)
-        , m_Data(device.GetStdAllocator()) {
-    }
-
     inline DeviceWGPU& GetDevice() const {
         return m_Device;
     }
 
+    inline PipelineCacheWGPU(DeviceWGPU& device)
+        : m_Data(device.GetStdAllocator())
+        , m_Device(device) {
+    }
+
     Result Create(const PipelineCacheDesc& pipelineCacheDesc);
+
+    // NRI
+
     Result GetData(void* dst, uint64_t& size) const;
 
 private:
-    DeviceWGPU& m_Device;
     Vector<uint8_t> m_Data;
+    DeviceWGPU& m_Device;
 };
 
 } // namespace nri

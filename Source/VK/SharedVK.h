@@ -124,18 +124,7 @@ inline bool HasRenderPassInputAttachmentIndex(const Vector<uint32_t>& inputAttac
 }
 
 struct VideoResourceProfileListVK {
-    VkVideoDecodeH264ProfileInfoKHR decodeH264 = {VK_STRUCTURE_TYPE_VIDEO_DECODE_H264_PROFILE_INFO_KHR};
-    VkVideoDecodeH265ProfileInfoKHR decodeH265 = {VK_STRUCTURE_TYPE_VIDEO_DECODE_H265_PROFILE_INFO_KHR};
-    VkVideoDecodeAV1ProfileInfoKHR decodeAV1 = {VK_STRUCTURE_TYPE_VIDEO_DECODE_AV1_PROFILE_INFO_KHR};
-    std::array<VkVideoDecodeUsageInfoKHR, 3> decodeUsage = {};
-    VkVideoEncodeH264ProfileInfoKHR encodeH264 = {VK_STRUCTURE_TYPE_VIDEO_ENCODE_H264_PROFILE_INFO_KHR};
-    VkVideoEncodeH265ProfileInfoKHR encodeH265 = {VK_STRUCTURE_TYPE_VIDEO_ENCODE_H265_PROFILE_INFO_KHR};
-    VkVideoEncodeAV1ProfileInfoKHR encodeAV1 = {VK_STRUCTURE_TYPE_VIDEO_ENCODE_AV1_PROFILE_INFO_KHR};
-    std::array<VkVideoEncodeUsageInfoKHR, 3> encodeUsage = {};
-    std::array<VkVideoProfileInfoKHR, 6> profiles = {};
-    VkVideoProfileListInfoKHR list = {VK_STRUCTURE_TYPE_VIDEO_PROFILE_LIST_INFO_KHR};
-
-    bool AppendProfile(VkVideoCodecOperationFlagsKHR codecOperations, VkVideoCodecOperationFlagBitsKHR operation, void* codecInfo, VkVideoComponentBitDepthFlagsKHR bitDepth) {
+    inline bool AppendProfile(VkVideoCodecOperationFlagsKHR codecOperations, VkVideoCodecOperationFlagBitsKHR operation, void* codecInfo, VkVideoComponentBitDepthFlagsKHR bitDepth) {
         if ((codecOperations & operation) == 0)
             return false;
 
@@ -150,7 +139,7 @@ struct VideoResourceProfileListVK {
         return true;
     }
 
-    void Fill(bool decode, bool encode, Format format, VideoCodec codec, bool av1FilmGrain, VkVideoCodecOperationFlagsKHR codecOperations) {
+    inline void Fill(bool decode, bool encode, Format format, VideoCodec codec, bool av1FilmGrain, VkVideoCodecOperationFlagsKHR codecOperations) {
         list.profileCount = 0;
         list.pProfiles = profiles.data();
 
@@ -210,6 +199,17 @@ struct VideoResourceProfileListVK {
             }
         }
     }
+
+    VkVideoDecodeH264ProfileInfoKHR decodeH264 = {VK_STRUCTURE_TYPE_VIDEO_DECODE_H264_PROFILE_INFO_KHR};
+    VkVideoDecodeH265ProfileInfoKHR decodeH265 = {VK_STRUCTURE_TYPE_VIDEO_DECODE_H265_PROFILE_INFO_KHR};
+    VkVideoDecodeAV1ProfileInfoKHR decodeAV1 = {VK_STRUCTURE_TYPE_VIDEO_DECODE_AV1_PROFILE_INFO_KHR};
+    std::array<VkVideoDecodeUsageInfoKHR, 3> decodeUsage = {};
+    VkVideoEncodeH264ProfileInfoKHR encodeH264 = {VK_STRUCTURE_TYPE_VIDEO_ENCODE_H264_PROFILE_INFO_KHR};
+    VkVideoEncodeH265ProfileInfoKHR encodeH265 = {VK_STRUCTURE_TYPE_VIDEO_ENCODE_H265_PROFILE_INFO_KHR};
+    VkVideoEncodeAV1ProfileInfoKHR encodeAV1 = {VK_STRUCTURE_TYPE_VIDEO_ENCODE_AV1_PROFILE_INFO_KHR};
+    std::array<VkVideoEncodeUsageInfoKHR, 3> encodeUsage = {};
+    std::array<VkVideoProfileInfoKHR, 6> profiles = {};
+    VkVideoProfileListInfoKHR list = {VK_STRUCTURE_TYPE_VIDEO_PROFILE_LIST_INFO_KHR};
 };
 
 // Shared handles: the one handle type of the platform

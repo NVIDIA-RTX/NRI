@@ -5,8 +5,6 @@
 namespace nri {
 
 struct QueryPoolVal final : public ObjectVal {
-    QueryPoolVal(DeviceVal& device, QueryPool* queryPool, QueryType queryType, uint32_t queryNum);
-
     inline QueryPool* GetImpl() const {
         return (QueryPool*)m_Impl;
     }
@@ -23,11 +21,11 @@ struct QueryPoolVal final : public ObjectVal {
         return m_QueryNum == 0;
     }
 
+    QueryPoolVal(DeviceVal& device, QueryPool* queryPool, QueryType queryType, uint32_t queryNum);
+
     void ResetQueries(uint32_t offset, uint32_t num);
 
-    //================================================================================================================
     // NRI
-    //================================================================================================================
 
     uint32_t GetQuerySize() const;
 

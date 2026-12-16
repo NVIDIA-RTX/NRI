@@ -4,44 +4,6 @@ TextureWGPU::~TextureWGPU() {
     Release();
 }
 
-void TextureWGPU::Release() {
-    if (m_Texture && m_OwnsTexture)
-        wgpuTextureRelease(m_Texture);
-
-    m_Texture = nullptr;
-    m_IsSurfaceTexture = false;
-}
-
-Result TextureWGPU::Create(const TextureDesc& textureDesc) {
-    Release();
-
-    m_Desc = textureDesc;
-    m_Desc.width = GetCountOrOne(m_Desc.width);
-    m_Desc.height = GetCountOrOne(m_Desc.height);
-    m_Desc.depth = GetCountOrOne(m_Desc.depth);
-    m_Desc.mipNum = GetCountOrOne(m_Desc.mipNum);
-    m_Desc.layerNum = GetCountOrOne(m_Desc.layerNum);
-    m_Desc.sampleNum = (Sample_t)GetCountOrOne((uint32_t)m_Desc.sampleNum);
-    m_OwnsTexture = true;
-    m_IsSurfaceTexture = false;
-
-    WGPUTextureDescriptor desc = WGPU_TEXTURE_DESCRIPTOR_INIT;
-    desc.usage = GetTextureUsage(m_Desc.usage);
-    desc.dimension = GetTextureDimension(m_Desc.type);
-    desc.size = {m_Desc.width, m_Desc.height, m_Desc.type == TextureType::TEXTURE_3D ? m_Desc.depth : m_Desc.layerNum};
-    desc.format = GetTextureFormat(m_Desc.format);
-    desc.mipLevelCount = m_Desc.mipNum;
-    desc.sampleCount = m_Desc.sampleNum;
-
-    m_Texture = wgpuDeviceCreateTexture(m_Device, &desc);
-    if (!m_Texture)
-        return Result::FAILURE;
-
-    m_Version++;
-
-    return Result::SUCCESS;
-}
-
 void TextureWGPU::SetSurfaceTexture(WGPUTexture texture, Format format, Dim_t width, Dim_t height) {
     Release();
 
@@ -76,4 +38,42 @@ void TextureWGPU::DetachSurfaceTexture() {
     m_Texture = nullptr;
     m_IsSurfaceTexture = false;
     m_Version++;
+}
+
+Result TextureWGPU::Create(const TextureDesc& textureDesc) {
+    Release();
+
+    m_Desc = textureDesc;
+    m_Desc.width = GetCountOrOne(m_Desc.width);
+    m_Desc.height = GetCountOrOne(m_Desc.height);
+    m_Desc.depth = GetCountOrOne(m_Desc.depth);
+    m_Desc.mipNum = GetCountOrOne(m_Desc.mipNum);
+    m_Desc.layerNum = GetCountOrOne(m_Desc.layerNum);
+    m_Desc.sampleNum = (Sample_t)GetCountOrOne((uint32_t)m_Desc.sampleNum);
+    m_OwnsTexture = true;
+    m_IsSurfaceTexture = false;
+
+    WGPUTextureDescriptor desc = WGPU_TEXTURE_DESCRIPTOR_INIT;
+    desc.usage = GetTextureUsage(m_Desc.usage);
+    desc.dimension = GetTextureDimension(m_Desc.type);
+    desc.size = {m_Desc.width, m_Desc.height, m_Desc.type == TextureType::TEXTURE_3D ? m_Desc.depth : m_Desc.layerNum};
+    desc.format = GetTextureFormat(m_Desc.format);
+    desc.mipLevelCount = m_Desc.mipNum;
+    desc.sampleCount = m_Desc.sampleNum;
+
+    m_Texture = wgpuDeviceCreateTexture(m_Device, &desc);
+    if (!m_Texture)
+        return Result::FAILURE;
+
+    m_Version++;
+
+    return Result::SUCCESS;
+}
+
+void TextureWGPU::Release() {
+    if (m_Texture && m_OwnsTexture)
+        wgpuTextureRelease(m_Texture);
+
+    m_Texture = nullptr;
+    m_IsSurfaceTexture = false;
 }

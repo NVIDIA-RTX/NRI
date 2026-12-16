@@ -5,10 +5,6 @@
 namespace nri {
 
 struct PipelineCacheVK final : public DebugNameBase {
-    inline PipelineCacheVK(DeviceVK& device)
-        : m_Device(device) {
-    }
-
     inline operator VkPipelineCache() const {
         return m_Handle;
     }
@@ -17,17 +13,17 @@ struct PipelineCacheVK final : public DebugNameBase {
         return m_Device;
     }
 
+    inline PipelineCacheVK(DeviceVK& device)
+        : m_Device(device) {
+    }
+
     ~PipelineCacheVK();
 
-    //================================================================================================================
     // DebugNameBase
-    //================================================================================================================
 
     void SetDebugName(const char* name) NRI_DEBUG_NAME_OVERRIDE;
 
-    //================================================================================================================
     // NRI
-    //================================================================================================================
 
     Result Create(const PipelineCacheDesc& pipelineCacheDesc);
     Result GetData(void* dst, uint64_t& size) const;

@@ -21,12 +21,6 @@ Result SwapChainVal::Create() {
     return Result::SUCCESS;
 }
 
-NRI_INLINE Texture* const* SwapChainVal::GetTextures(uint32_t& textureNum) {
-    textureNum = (uint32_t)m_Textures.size();
-
-    return (Texture* const*)m_Textures.data();
-}
-
 NRI_INLINE Result SwapChainVal::AcquireNextTexture(Fence& acquireSemaphore, uint32_t& textureIndex) {
     const FenceVal& acquireSemaphoreVal = (FenceVal&)acquireSemaphore;
     NRI_RETURN_ON_FAILURE(&m_Device, acquireSemaphoreVal.IsSwapChainSemaphore(), Result::INVALID_ARGUMENT, "'acquireSemaphore' must be created with 'SWAPCHAIN_SEMAPHORE' initial value");
@@ -109,4 +103,10 @@ NRI_INLINE Result SwapChainVal::GetLatencyReport(LatencyReport& latencyReport) {
     NRI_RETURN_ON_FAILURE(&m_Device, deviceDesc.features.lowLatency, Result::FAILURE, "'features.lowLatency' is false");
 
     return GetLowLatencyInterfaceImpl().GetLatencyReport(*GetImpl(), latencyReport);
+}
+
+NRI_INLINE Texture* const* SwapChainVal::GetTextures(uint32_t& textureNum) {
+    textureNum = (uint32_t)m_Textures.size();
+
+    return (Texture* const*)m_Textures.data();
 }

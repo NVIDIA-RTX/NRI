@@ -49,6 +49,69 @@ DeviceMetal::~DeviceMetal() {
         m_Device->release();
 }
 
+void DeviceMetal::AddResidency(MTL::Allocation* allocation) {
+    std::lock_guard<std::mutex> lock(m_ResidencyLock);
+
+    if (m_ResidencyReferences[allocation]++ == 0) {
+        m_Residency->addAllocation(allocation);
+        m_IsResidencyDirty.store(true, std::memory_order_release);
+    }
+}
+
+void DeviceMetal::RemoveResidency(MTL::Allocation* allocation) {
+    std::lock_guard<std::mutex> lock(m_ResidencyLock);
+
+    auto it = m_ResidencyReferences.find(allocation);
+    NRI_CHECK(it != m_ResidencyReferences.end(), "Unexpected residency removal");
+
+    if (it == m_ResidencyReferences.end())
+        return;
+
+    if (--it->second == 0) {
+        m_Residency->removeAllocation(allocation);
+        m_ResidencyReferences.erase(it);
+        m_IsResidencyDirty.store(true, std::memory_order_release);
+    }
+}
+
+void DeviceMetal::CommitResidency() {
+    // Changes made before a submission (in the app's order) are visible here
+    if (!m_IsResidencyDirty.load(std::memory_order_acquire))
+        return;
+
+    std::lock_guard<std::mutex> lock(m_ResidencyLock);
+
+    if (m_IsResidencyDirty.load(std::memory_order_relaxed)) {
+        m_Residency->commit();
+        m_IsResidencyDirty.store(false, std::memory_order_relaxed);
+    }
+}
+
+void DeviceMetal::Destruct() {
+    Destroy(GetAllocationCallbacks(), this);
+}
+
+// Apple7 and Apple8 GPUs may lack the "Resolve" capability for 32-bit float formats (Metal Feature Set Tables, footnote 6 of "Texture capabilities by pixel format")
+bool DeviceMetal::IsNativeAverageResolveSupported(Format format) const {
+    bool isFloat32 = format == Format::R32_SFLOAT || format == Format::RG32_SFLOAT || format == Format::RGBA32_SFLOAT;
+
+    return !isFloat32 || m_Device->supports32BitFloatFiltering();
+}
+
+void DeviceMetal::AddQueueResidencySet(MTL::ResidencySet* residencySet) {
+    for (uint32_t i = 0; i < QUEUE_TYPE_NUM; i++) {
+        for (uint32_t j = 0; j < m_Desc.adapterDesc.queueNum[i]; j++)
+            m_Queues[i][j]->GetNativeObject()->addResidencySet(residencySet);
+    }
+}
+
+void DeviceMetal::RemoveQueueResidencySet(MTL::ResidencySet* residencySet) {
+    for (uint32_t i = 0; i < QUEUE_TYPE_NUM; i++) {
+        for (uint32_t j = 0; j < m_Desc.adapterDesc.queueNum[i]; j++)
+            m_Queues[i][j]->GetNativeObject()->removeResidencySet(residencySet);
+    }
+}
+
 Result DeviceMetal::Create(const DeviceCreationDesc& desc, const DeviceCreationMetalDesc& metalDesc) {
     if (desc.enableGraphicsAPIValidation)
         NRI_REPORT_WARNING(this, "'enableGraphicsAPIValidation' is ignored, use 'MTL_DEBUG_LAYER=1'");
@@ -158,144 +221,16 @@ Result DeviceMetal::Create(const DeviceCreationDesc& desc, const DeviceCreationM
     return Result::SUCCESS;
 }
 
-// Apple7 and Apple8 GPUs may lack the "Resolve" capability for 32-bit float formats (Metal Feature Set Tables, footnote 6 of "Texture capabilities by pixel format")
-bool DeviceMetal::IsNativeAverageResolveSupported(Format format) const {
-    bool isFloat32 = format == Format::R32_SFLOAT || format == Format::RG32_SFLOAT || format == Format::RGBA32_SFLOAT;
-
-    return !isFloat32 || m_Device->supports32BitFloatFiltering();
-}
-
-void DeviceMetal::AddResidency(MTL::Allocation* allocation) {
-    std::lock_guard<std::mutex> lock(m_ResidencyLock);
-
-    if (m_ResidencyReferences[allocation]++ == 0) {
-        m_Residency->addAllocation(allocation);
-        m_IsResidencyDirty.store(true, std::memory_order_release);
-    }
-}
-
-void DeviceMetal::RemoveResidency(MTL::Allocation* allocation) {
-    std::lock_guard<std::mutex> lock(m_ResidencyLock);
-
-    auto it = m_ResidencyReferences.find(allocation);
-    NRI_CHECK(it != m_ResidencyReferences.end(), "Unexpected residency removal");
-
-    if (it == m_ResidencyReferences.end())
-        return;
-
-    if (--it->second == 0) {
-        m_Residency->removeAllocation(allocation);
-        m_ResidencyReferences.erase(it);
-        m_IsResidencyDirty.store(true, std::memory_order_release);
-    }
-}
-
-void DeviceMetal::CommitResidency() {
-    // Changes made before a submission (in the app's order) are visible here
-    if (!m_IsResidencyDirty.load(std::memory_order_acquire))
-        return;
-
-    std::lock_guard<std::mutex> lock(m_ResidencyLock);
-
-    if (m_IsResidencyDirty.load(std::memory_order_relaxed)) {
-        m_Residency->commit();
-        m_IsResidencyDirty.store(false, std::memory_order_relaxed);
-    }
-}
-
-void DeviceMetal::AddQueueResidencySet(MTL::ResidencySet* residencySet) {
+NRI_INLINE Result DeviceMetal::WaitIdle() {
     for (uint32_t i = 0; i < QUEUE_TYPE_NUM; i++) {
-        for (uint32_t j = 0; j < m_Desc.adapterDesc.queueNum[i]; j++)
-            m_Queues[i][j]->GetNativeObject()->addResidencySet(residencySet);
+        for (uint32_t j = 0; j < m_Desc.adapterDesc.queueNum[i]; j++) {
+            Result result = m_Queues[i][j]->WaitIdle();
+            if (result != Result::SUCCESS)
+                return result;
+        }
     }
-}
-
-void DeviceMetal::RemoveQueueResidencySet(MTL::ResidencySet* residencySet) {
-    for (uint32_t i = 0; i < QUEUE_TYPE_NUM; i++) {
-        for (uint32_t j = 0; j < m_Desc.adapterDesc.queueNum[i]; j++)
-            m_Queues[i][j]->GetNativeObject()->removeResidencySet(residencySet);
-    }
-}
-
-#if NRI_ENABLE_METAL_SHADER_CONVERTER
-MTL::GPUAddress DeviceMetal::GetTessellatorTables() {
-    MTL::GPUAddress address = m_TessellatorTablesAddress.load(std::memory_order_acquire);
-
-    if (address)
-        return address;
-
-    std::lock_guard<std::mutex> lock(m_TessellatorTablesLock);
-
-    if (!m_TessellatorTables) {
-        m_TessellatorTables = m_Device->newBuffer(IRRuntimeTessellatorTablesSize(), MTL::ResourceStorageModeShared);
-
-        if (!m_TessellatorTables)
-            return 0;
-
-        IRRuntimeLoadTessellatorTables(m_TessellatorTables);
-        AddResidency(m_TessellatorTables);
-    }
-
-    address = m_TessellatorTables->gpuAddress();
-    m_TessellatorTablesAddress.store(address, std::memory_order_release);
-
-    return address;
-}
-#endif
-
-NRI_INLINE Result DeviceMetal::GetQueue(QueueType type, uint32_t index, Queue*& queue) {
-    queue = nullptr;
-
-    uint32_t queueType = (uint32_t)type;
-
-    if (queueType >= QUEUE_TYPE_NUM || !m_Desc.adapterDesc.queueNum[queueType])
-        return Result::UNSUPPORTED;
-
-    if (index >= m_Desc.adapterDesc.queueNum[queueType])
-        return Result::INVALID_ARGUMENT;
-
-    queue = (Queue*)m_Queues[queueType][index];
 
     return Result::SUCCESS;
-}
-
-NRI_INLINE Result DeviceMetal::CreatePlacedBuffer(Memory* memory, uint64_t offset, const BufferDesc& bufferDesc, Buffer*& buffer) {
-    return CreatePlacedImplementation<BufferMetal>(*this, memory, offset, bufferDesc, buffer);
-}
-
-NRI_INLINE Result DeviceMetal::CreatePlacedTexture(Memory* memory, uint64_t offset, const TextureDesc& textureDesc, Texture*& texture) {
-    return CreatePlacedImplementation<TextureMetal>(*this, memory, offset, textureDesc, texture);
-}
-
-NRI_INLINE Result DeviceMetal::CreatePlacedAccelerationStructure(Memory* memory, uint64_t offset, const AccelerationStructureDesc& accelerationStructureDesc, AccelerationStructure*& accelerationStructure) {
-    return CreatePlacedImplementation<AccelerationStructureMetal>(*this, memory, offset, accelerationStructureDesc, accelerationStructure);
-}
-
-NRI_INLINE FormatSupportBits DeviceMetal::GetFormatSupport(Format format) const {
-    return GetFormatSupportMetal(*m_Device, format);
-}
-
-NRI_INLINE bool DeviceMetal::IsUpscalerSupported(UpscalerType upscalerType) const {
-    return nri::IsUpscalerSupported(m_Desc, upscalerType) && IsMetalFxSupportedMetal(m_Device, upscalerType);
-}
-
-NRI_INLINE void DeviceMetal::GetMemoryDesc2(const BufferDesc& bufferDesc, MemoryLocation memoryLocation, MemoryDesc& memoryDesc) {
-    BufferMetal buffer(*this);
-    buffer.Create(bufferDesc);
-    buffer.GetMemoryDesc(memoryLocation, memoryDesc);
-}
-
-NRI_INLINE void DeviceMetal::GetMemoryDesc2(const TextureDesc& textureDesc, MemoryLocation memoryLocation, MemoryDesc& memoryDesc) {
-    TextureMetal texture(*this);
-    texture.Create(textureDesc);
-    texture.GetMemoryDesc(memoryLocation, memoryDesc);
-}
-
-NRI_INLINE void DeviceMetal::GetMemoryDesc2(const AccelerationStructureDesc& accelerationStructureDesc, MemoryLocation memoryLocation, MemoryDesc& memoryDesc) {
-    MTL::AccelerationStructureSizes sizes = GetAccelerationStructureSizes(*this, accelerationStructureDesc);
-    uint32_t instanceNum = accelerationStructureDesc.type == AccelerationStructureType::TOP_LEVEL ? accelerationStructureDesc.geometryOrInstanceNum : 0;
-    uint64_t headerOffset = 0;
-    GetAccelerationStructureMemoryDesc(*this, accelerationStructureDesc.type, sizes.accelerationStructureSize, instanceNum, memoryLocation, memoryDesc, headerOffset);
 }
 
 NRI_INLINE Result DeviceMetal::BindBufferMemory(const BindBufferMemoryDesc* bindBufferMemoryDescs, uint32_t bindBufferMemoryDescNum) {
@@ -331,16 +266,55 @@ NRI_INLINE Result DeviceMetal::BindAccelerationStructureMemory(const BindAcceler
     return Result::SUCCESS;
 }
 
-NRI_INLINE Result DeviceMetal::WaitIdle() {
-    for (uint32_t i = 0; i < QUEUE_TYPE_NUM; i++) {
-        for (uint32_t j = 0; j < m_Desc.adapterDesc.queueNum[i]; j++) {
-            Result result = m_Queues[i][j]->WaitIdle();
-            if (result != Result::SUCCESS)
-                return result;
-        }
-    }
+NRI_INLINE bool DeviceMetal::IsUpscalerSupported(UpscalerType upscalerType) const {
+    return nri::IsUpscalerSupported(m_Desc, upscalerType) && IsMetalFxSupportedMetal(m_Device, upscalerType);
+}
+
+NRI_INLINE void DeviceMetal::GetMemoryDesc2(const BufferDesc& bufferDesc, MemoryLocation memoryLocation, MemoryDesc& memoryDesc) {
+    BufferMetal buffer(*this);
+    buffer.Create(bufferDesc);
+    buffer.GetMemoryDesc(memoryLocation, memoryDesc);
+}
+
+NRI_INLINE void DeviceMetal::GetMemoryDesc2(const TextureDesc& textureDesc, MemoryLocation memoryLocation, MemoryDesc& memoryDesc) {
+    TextureMetal texture(*this);
+    texture.Create(textureDesc);
+    texture.GetMemoryDesc(memoryLocation, memoryDesc);
+}
+
+NRI_INLINE void DeviceMetal::GetMemoryDesc2(const AccelerationStructureDesc& accelerationStructureDesc, MemoryLocation memoryLocation, MemoryDesc& memoryDesc) {
+    MTL::AccelerationStructureSizes sizes = GetAccelerationStructureSizes(*this, accelerationStructureDesc);
+    uint32_t instanceNum = accelerationStructureDesc.type == AccelerationStructureType::TOP_LEVEL ? accelerationStructureDesc.geometryOrInstanceNum : 0;
+    uint64_t headerOffset = 0;
+    GetAccelerationStructureMemoryDesc(*this, accelerationStructureDesc.type, sizes.accelerationStructureSize, instanceNum, memoryLocation, memoryDesc, headerOffset);
+}
+
+NRI_INLINE Result DeviceMetal::GetQueue(QueueType type, uint32_t index, Queue*& queue) {
+    queue = nullptr;
+
+    uint32_t queueType = (uint32_t)type;
+
+    if (queueType >= QUEUE_TYPE_NUM || !m_Desc.adapterDesc.queueNum[queueType])
+        return Result::UNSUPPORTED;
+
+    if (index >= m_Desc.adapterDesc.queueNum[queueType])
+        return Result::INVALID_ARGUMENT;
+
+    queue = (Queue*)m_Queues[queueType][index];
 
     return Result::SUCCESS;
+}
+
+NRI_INLINE Result DeviceMetal::CreatePlacedBuffer(Memory* memory, uint64_t offset, const BufferDesc& bufferDesc, Buffer*& buffer) {
+    return CreatePlacedImplementation<BufferMetal>(*this, memory, offset, bufferDesc, buffer);
+}
+
+NRI_INLINE Result DeviceMetal::CreatePlacedTexture(Memory* memory, uint64_t offset, const TextureDesc& textureDesc, Texture*& texture) {
+    return CreatePlacedImplementation<TextureMetal>(*this, memory, offset, textureDesc, texture);
+}
+
+NRI_INLINE Result DeviceMetal::CreatePlacedAccelerationStructure(Memory* memory, uint64_t offset, const AccelerationStructureDesc& accelerationStructureDesc, AccelerationStructure*& accelerationStructure) {
+    return CreatePlacedImplementation<AccelerationStructureMetal>(*this, memory, offset, accelerationStructureDesc, accelerationStructure);
 }
 
 NRI_INLINE Result DeviceMetal::QueryVideoMemoryInfo(MemoryLocation memoryLocation, VideoMemoryInfo& videoMemoryInfo) const {
@@ -353,8 +327,34 @@ NRI_INLINE Result DeviceMetal::QueryVideoMemoryInfo(MemoryLocation memoryLocatio
     return Result::SUCCESS;
 }
 
-void DeviceMetal::Destruct() {
-    Destroy(GetAllocationCallbacks(), this);
+#if NRI_ENABLE_METAL_SHADER_CONVERTER
+MTL::GPUAddress DeviceMetal::GetTessellatorTables() {
+    MTL::GPUAddress address = m_TessellatorTablesAddress.load(std::memory_order_acquire);
+
+    if (address)
+        return address;
+
+    std::lock_guard<std::mutex> lock(m_TessellatorTablesLock);
+
+    if (!m_TessellatorTables) {
+        m_TessellatorTables = m_Device->newBuffer(IRRuntimeTessellatorTablesSize(), MTL::ResourceStorageModeShared);
+
+        if (!m_TessellatorTables)
+            return 0;
+
+        IRRuntimeLoadTessellatorTables(m_TessellatorTables);
+        AddResidency(m_TessellatorTables);
+    }
+
+    address = m_TessellatorTables->gpuAddress();
+    m_TessellatorTablesAddress.store(address, std::memory_order_release);
+
+    return address;
+}
+#endif
+
+NRI_INLINE FormatSupportBits DeviceMetal::GetFormatSupport(Format format) const {
+    return GetFormatSupportMetal(*m_Device, format);
 }
 
 void DeviceMetal::FillDesc(const AdapterDesc& adapterDesc) {

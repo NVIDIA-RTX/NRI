@@ -219,6 +219,10 @@ NRI_INLINE Result QueueVal::BindSparseMemory(const BindSparseMemoryDesc& bindSpa
     return GetSparseInterfaceImpl().QueueBindSparseMemory(*GetImpl(), bindSparseMemoryDescImpl);
 }
 
+NRI_INLINE Result QueueVal::WaitIdle() {
+    return GetCoreInterfaceImpl().QueueWaitIdle(GetImpl());
+}
+
 NRI_INLINE Result QueueVal::ValidateTileMemory(const MemoryVal& memoryVal, MemoryType resourceMemoryType, uint64_t memoryOffset, uint64_t tileNum) {
     NRI_RETURN_ON_FAILURE(&m_Device, (memoryOffset % SPARSE_TILE_SIZE) == 0, Result::INVALID_ARGUMENT, "'memoryOffset' must be a multiple of 'SPARSE_TILE_SIZE'");
     NRI_RETURN_ON_FAILURE(&m_Device, (memoryVal.GetBaseOffset() % SPARSE_TILE_SIZE) == 0, Result::INVALID_ARGUMENT, "the native memory offset must be a multiple of 'SPARSE_TILE_SIZE'");
@@ -232,8 +236,4 @@ NRI_INLINE Result QueueVal::ValidateTileMemory(const MemoryVal& memoryVal, Memor
     NRI_RETURN_ON_FAILURE(&m_Device, (memoryVal.GetVmaAlignment() % SPARSE_TILE_SIZE) == 0, Result::INVALID_ARGUMENT, "the 'vma' alignment must be a multiple of 'SPARSE_TILE_SIZE'");
 
     return Result::SUCCESS;
-}
-
-NRI_INLINE Result QueueVal::WaitIdle() {
-    return GetCoreInterfaceImpl().QueueWaitIdle(GetImpl());
 }

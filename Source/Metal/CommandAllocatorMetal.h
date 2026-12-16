@@ -27,11 +27,6 @@ struct TransientResourceMetal {
 // "TRANSIENT_MAX_UNUSED_RESETS" resets gets released. "ResetCommandAllocator" (as "ID3D12CommandAllocator::Reset" and "vkResetCommandPool")
 // requires the GPU to be done with command buffers of the allocator
 struct CommandAllocatorMetal final : public DebugNameBase {
-    inline CommandAllocatorMetal(DeviceMetal& device) : m_Device(device), m_UploadChunks(device.GetStdAllocator()), m_TransientResources(device.GetStdAllocator()), m_ReleasedObjects(device.GetStdAllocator()) {
-    }
-
-    ~CommandAllocatorMetal();
-
     inline DeviceMetal& GetDevice() const {
         return m_Device;
     }
@@ -40,18 +35,30 @@ struct CommandAllocatorMetal final : public DebugNameBase {
         return m_Allocator;
     }
 
-    Result Create();
-    void Reset();
-    MTL::GPUAddress Upload(const void* data, uint64_t size, uint64_t alignment = 16);
-    MTL::Texture* CreateTransientTexture(MTL::PixelFormat format, uint32_t width, uint32_t height);
-    MTL::Buffer* CreateTransientBuffer(uint64_t size);
+    inline CommandAllocatorMetal(DeviceMetal& device) : m_Device(device), m_UploadChunks(device.GetStdAllocator()), m_TransientResources(device.GetStdAllocator()), m_ReleasedObjects(device.GetStdAllocator()) {
+    }
+
+    ~CommandAllocatorMetal();
+
     void ReleaseOnReset(NS::Object* object); // takes ownership
+    Result Create();
+    MTL::Buffer* CreateTransientBuffer(uint64_t size);
+    MTL::Texture* CreateTransientTexture(MTL::PixelFormat format, uint32_t width, uint32_t height);
+    MTL::GPUAddress Upload(const void* data, uint64_t size, uint64_t alignment = 16);
+
+    // DebugNameBase
+
     void SetDebugName(const char* name) NRI_DEBUG_NAME_OVERRIDE;
 
-private:
-    MTL::Resource* AcquireTransientResource(const TransientResourceMetal& desc);
-    void Release(MTL::Resource* resource);
+    // NRI
 
+    void Reset();
+
+private:
+    void Release(MTL::Resource* resource);
+    MTL::Resource* AcquireTransientResource(const TransientResourceMetal& desc);
+
+private:
     DeviceMetal& m_Device;
     MTL4::CommandAllocator* m_Allocator = nullptr;
     Vector<UploadChunkMetal> m_UploadChunks;

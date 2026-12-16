@@ -62,6 +62,20 @@ QueueMetal::~QueueMetal() {
     }
 }
 
+void QueueMetal::WaitForDrawable(CA::MetalDrawable* drawable, FenceMetal& acquireFence) {
+    std::lock_guard<std::mutex> lock(m_Lock);
+
+    m_Queue->wait(drawable);
+    m_Queue->signalEvent(acquireFence.GetNativeObject(), acquireFence.NextSignalValue());
+}
+
+void QueueMetal::SignalDrawable(CA::MetalDrawable* drawable, FenceMetal& releaseFence) {
+    std::lock_guard<std::mutex> lock(m_Lock);
+
+    m_Queue->wait(releaseFence.GetNativeObject(), releaseFence.GetScheduledValue());
+    m_Queue->signalDrawable(drawable);
+}
+
 Result QueueMetal::Create() {
     m_Queue = m_Device.GetNativeObject()->newMTL4CommandQueue();
 
@@ -75,61 +89,33 @@ Result QueueMetal::Create(MTL4::CommandQueue* queue) {
     return Finalize();
 }
 
-Result QueueMetal::Finalize() {
-    if (!m_Queue)
-        return Result::FAILURE;
+NRI_INLINE Result QueueMetal::WaitIdle() {
+    uint64_t value = 0;
+    uint64_t commitNum = 0;
 
-    // The device residency set covers all command buffers committed to the queue
-    m_Queue->addResidencySet(m_Device.GetResidencySet());
+    {
+        std::lock_guard<std::mutex> lock(m_Lock);
+        value = SignalIdle(commitNum);
+    }
 
-    m_IdleEvent = m_Device.GetNativeObject()->newSharedEvent();
-    m_PendingCommits = dispatch_group_create();
-
-    if (!m_IdleEvent || !m_PendingCommits)
-        return Result::OUT_OF_MEMORY;
-
-    return Result::SUCCESS;
+    return WaitForSignal(value, commitNum);
 }
 
-Result QueueMetal::Commit(const MTL4::CommandBuffer* const* commandBuffers, uint32_t commandBufferNum) {
-    if (m_Error.load())
-        return Result::DEVICE_LOST;
-
-    if (!commandBufferNum)
-        return Result::SUCCESS;
-
-    // Commit and feedback handler registration can create autoreleased objects
-    AutoreleasePoolMetal autoreleasePool;
-
-    // "MTL4CommitOptions" can't be reused: a feedback handler is called only for the first commit
-    MTL4::CommitOptions* options = MTL4::CommitOptions::alloc()->init();
-    options->addFeedbackHandler([this](MTL4::CommitFeedback* result) {
-        if (NS::Error* error = result->error()) {
-            error->retain();
-
-            NS::Error* expected = nullptr;
-            if (!m_Error.compare_exchange_strong(expected, error))
-                error->release();
-        }
-
-        m_FeedbackNum.fetch_add(1, std::memory_order_release);
-        dispatch_group_leave(m_PendingCommits); // the last access to "this"
-    });
-
-    dispatch_group_enter(m_PendingCommits);
-    m_Queue->commit(commandBuffers, commandBufferNum, options);
-    options->release();
-
-    m_CommitNum++;
-
-    return Result::SUCCESS;
+NRI_INLINE void QueueMetal::SetDebugName(const char* name) {
+    // "MTL4CommandQueue::label" is read-only, it can only be set via "MTL4CommandQueueDescriptor" at creation
+    MaybeUnused(name);
 }
 
-uint64_t QueueMetal::SignalIdle(uint64_t& commitNum) {
-    commitNum = m_CommitNum;
-    m_Queue->signalEvent(m_IdleEvent, ++m_IdleValue);
+NRI_INLINE void QueueMetal::GetCalibratedTimestamps(uint64_t& timestampGPU, uint64_t& timestampCPU) {
+    // Convert the GPU sample from nanoseconds to counter heap ticks ("timestampFrequencyHz").
+    // The CPU sample is already in the "CLOCK_UPTIME_RAW" nanosecond domain
+    MTL::Timestamp cpu = 0;
+    MTL::Timestamp gpu = 0;
+    m_Device.GetNativeObject()->sampleTimestamps(&cpu, &gpu);
 
-    return m_IdleValue;
+    uint64_t frequency = m_Device.GetDesc().other.timestampFrequencyHz;
+    timestampGPU = uint64_t((unsigned __int128)gpu * frequency / 1000000000ull);
+    timestampCPU = cpu;
 }
 
 NRI_INLINE Result QueueMetal::Submit(const QueueSubmitDesc& queueSubmitDesc) {
@@ -164,133 +150,6 @@ NRI_INLINE Result QueueMetal::Submit(const QueueSubmitDesc& queueSubmitDesc) {
     }
 
     return Result::SUCCESS;
-}
-
-void QueueMetal::WaitForDrawable(CA::MetalDrawable* drawable, FenceMetal& acquireFence) {
-    std::lock_guard<std::mutex> lock(m_Lock);
-
-    m_Queue->wait(drawable);
-    m_Queue->signalEvent(acquireFence.GetNativeObject(), acquireFence.NextSignalValue());
-}
-
-void QueueMetal::SignalDrawable(CA::MetalDrawable* drawable, FenceMetal& releaseFence) {
-    std::lock_guard<std::mutex> lock(m_Lock);
-
-    m_Queue->wait(releaseFence.GetNativeObject(), releaseFence.GetScheduledValue());
-    m_Queue->signalDrawable(drawable);
-}
-
-NRI_INLINE void QueueMetal::GetCalibratedTimestamps(uint64_t& timestampGPU, uint64_t& timestampCPU) {
-    // Convert the GPU sample from nanoseconds to counter heap ticks ("timestampFrequencyHz").
-    // The CPU sample is already in the "CLOCK_UPTIME_RAW" nanosecond domain
-    MTL::Timestamp cpu = 0;
-    MTL::Timestamp gpu = 0;
-    m_Device.GetNativeObject()->sampleTimestamps(&cpu, &gpu);
-
-    uint64_t frequency = m_Device.GetDesc().other.timestampFrequencyHz;
-    timestampGPU = uint64_t((unsigned __int128)gpu * frequency / 1000000000ull);
-    timestampCPU = cpu;
-}
-
-Result QueueMetal::WaitForSignal(uint64_t value, uint64_t commitNum) {
-    bool isCompleted = m_IdleEvent->waitUntilSignaledValue(value, NRI_TIMEOUT_FENCE);
-
-    // Commit errors are reported by feedback handlers, which are called asynchronously after completion
-    if (isCompleted) {
-        auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(NRI_TIMEOUT_FENCE);
-        while (m_FeedbackNum.load(std::memory_order_acquire) < commitNum && std::chrono::steady_clock::now() < deadline)
-            std::this_thread::sleep_for(std::chrono::microseconds(10));
-    }
-
-    if (NS::Error* error = m_Error.load()) {
-        AutoreleasePoolMetal autoreleasePool;
-        m_Device.ReportMessage(Message::ERROR, Result::DEVICE_LOST, __FILE__, __LINE__, "Metal submission failed: %s", error->localizedDescription()->utf8String());
-
-        return Result::DEVICE_LOST;
-    }
-
-    return isCompleted ? Result::SUCCESS : Result::FAILURE;
-}
-
-NRI_INLINE Result QueueMetal::WaitIdle() {
-    uint64_t value = 0;
-    uint64_t commitNum = 0;
-
-    {
-        std::lock_guard<std::mutex> lock(m_Lock);
-        value = SignalIdle(commitNum);
-    }
-
-    return WaitForSignal(value, commitNum);
-}
-
-Result QueueMetal::BeginTransfer(uint64_t stagingSize, MTL4::ComputeCommandEncoder*& encoder) {
-    // The previous transfer may have timed out
-    if (m_IdleEvent->signaledValue() < m_TransferValue && !m_IdleEvent->waitUntilSignaledValue(m_TransferValue, NRI_TIMEOUT_FENCE))
-        return Result::FAILURE;
-
-    if (!m_TransferAllocator)
-        m_TransferAllocator = m_Device.GetNativeObject()->newCommandAllocator();
-
-    if (!m_TransferCommandBuffer)
-        m_TransferCommandBuffer = m_Device.GetNativeObject()->newCommandBuffer();
-
-    if (!m_TransferAllocator || !m_TransferCommandBuffer)
-        return Result::OUT_OF_MEMORY;
-
-    if (!m_TransferBuffer || m_TransferBuffer->length() < stagingSize) {
-        if (m_TransferBuffer) {
-            m_Device.RemoveResidency(m_TransferBuffer);
-            m_TransferBuffer->release();
-        }
-
-        m_TransferBuffer = m_Device.GetNativeObject()->newBuffer(stagingSize, MTL::ResourceStorageModeShared | MTL::ResourceHazardTrackingModeUntracked);
-
-        if (!m_TransferBuffer)
-            return Result::OUT_OF_MEMORY;
-
-        m_Device.AddResidency(m_TransferBuffer);
-    }
-
-    m_Device.CommitResidency();
-
-    // The previous transfer has completed
-    m_TransferAllocator->reset();
-    m_TransferCommandBuffer->beginCommandBuffer(m_TransferAllocator);
-    encoder = m_TransferCommandBuffer->computeCommandEncoder();
-
-    return Result::SUCCESS;
-}
-
-Result QueueMetal::EndTransfer() {
-    m_TransferCommandBuffer->endCommandBuffer();
-
-    const MTL4::CommandBuffer* commandBuffers[] = {m_TransferCommandBuffer};
-    uint64_t commitNum = 0;
-    Result result = Result::SUCCESS;
-
-    {
-        std::lock_guard<std::mutex> lock(m_Lock);
-        result = Commit(commandBuffers, 1);
-
-        if (result == Result::SUCCESS)
-            m_TransferValue = SignalIdle(commitNum);
-    }
-
-    // Wait only for this submission (and prior work on the queue)
-    if (result == Result::SUCCESS)
-        result = WaitForSignal(m_TransferValue, commitNum);
-
-    return result;
-}
-
-void QueueMetal::TrimTransfer() {
-    // Don't keep huge staging buffers (unless still in use)
-    if (m_TransferBuffer && m_TransferBuffer->length() > MAX_CACHED_HOST_COPY_RESOURCE_SIZE && m_IdleEvent->signaledValue() >= m_TransferValue) {
-        m_Device.RemoveResidency(m_TransferBuffer);
-        m_TransferBuffer->release();
-        m_TransferBuffer = nullptr;
-    }
 }
 
 NRI_INLINE Result QueueMetal::UploadHostMemoryToTexture(const UploadHostMemoryToTextureDesc* copyDescs, uint32_t copyDescNum) {
@@ -386,7 +245,148 @@ NRI_INLINE Result QueueMetal::ReadbackTextureToHostMemory(const ReadbackTextureT
     return result;
 }
 
-NRI_INLINE void QueueMetal::SetDebugName(const char* name) {
-    // "MTL4CommandQueue::label" is read-only, it can only be set via "MTL4CommandQueueDescriptor" at creation
-    MaybeUnused(name);
+void QueueMetal::TrimTransfer() {
+    // Don't keep huge staging buffers (unless still in use)
+    if (m_TransferBuffer && m_TransferBuffer->length() > MAX_CACHED_HOST_COPY_RESOURCE_SIZE && m_IdleEvent->signaledValue() >= m_TransferValue) {
+        m_Device.RemoveResidency(m_TransferBuffer);
+        m_TransferBuffer->release();
+        m_TransferBuffer = nullptr;
+    }
+}
+
+Result QueueMetal::Finalize() {
+    if (!m_Queue)
+        return Result::FAILURE;
+
+    // The device residency set covers all command buffers committed to the queue
+    m_Queue->addResidencySet(m_Device.GetResidencySet());
+
+    m_IdleEvent = m_Device.GetNativeObject()->newSharedEvent();
+    m_PendingCommits = dispatch_group_create();
+
+    if (!m_IdleEvent || !m_PendingCommits)
+        return Result::OUT_OF_MEMORY;
+
+    return Result::SUCCESS;
+}
+
+Result QueueMetal::Commit(const MTL4::CommandBuffer* const* commandBuffers, uint32_t commandBufferNum) {
+    if (m_Error.load())
+        return Result::DEVICE_LOST;
+
+    if (!commandBufferNum)
+        return Result::SUCCESS;
+
+    // Commit and feedback handler registration can create autoreleased objects
+    AutoreleasePoolMetal autoreleasePool;
+
+    // "MTL4CommitOptions" can't be reused: a feedback handler is called only for the first commit
+    MTL4::CommitOptions* options = MTL4::CommitOptions::alloc()->init();
+    options->addFeedbackHandler([this](MTL4::CommitFeedback* result) {
+        if (NS::Error* error = result->error()) {
+            error->retain();
+
+            NS::Error* expected = nullptr;
+            if (!m_Error.compare_exchange_strong(expected, error))
+                error->release();
+        }
+
+        m_FeedbackNum.fetch_add(1, std::memory_order_release);
+        dispatch_group_leave(m_PendingCommits); // the last access to "this"
+    });
+
+    dispatch_group_enter(m_PendingCommits);
+    m_Queue->commit(commandBuffers, commandBufferNum, options);
+    options->release();
+
+    m_CommitNum++;
+
+    return Result::SUCCESS;
+}
+
+Result QueueMetal::WaitForSignal(uint64_t value, uint64_t commitNum) {
+    bool isCompleted = m_IdleEvent->waitUntilSignaledValue(value, NRI_TIMEOUT_FENCE);
+
+    // Commit errors are reported by feedback handlers, which are called asynchronously after completion
+    if (isCompleted) {
+        auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(NRI_TIMEOUT_FENCE);
+        while (m_FeedbackNum.load(std::memory_order_acquire) < commitNum && std::chrono::steady_clock::now() < deadline)
+            std::this_thread::sleep_for(std::chrono::microseconds(10));
+    }
+
+    if (NS::Error* error = m_Error.load()) {
+        AutoreleasePoolMetal autoreleasePool;
+        m_Device.ReportMessage(Message::ERROR, Result::DEVICE_LOST, __FILE__, __LINE__, "Metal submission failed: %s", error->localizedDescription()->utf8String());
+
+        return Result::DEVICE_LOST;
+    }
+
+    return isCompleted ? Result::SUCCESS : Result::FAILURE;
+}
+
+Result QueueMetal::BeginTransfer(uint64_t stagingSize, MTL4::ComputeCommandEncoder*& encoder) {
+    // The previous transfer may have timed out
+    if (m_IdleEvent->signaledValue() < m_TransferValue && !m_IdleEvent->waitUntilSignaledValue(m_TransferValue, NRI_TIMEOUT_FENCE))
+        return Result::FAILURE;
+
+    if (!m_TransferAllocator)
+        m_TransferAllocator = m_Device.GetNativeObject()->newCommandAllocator();
+
+    if (!m_TransferCommandBuffer)
+        m_TransferCommandBuffer = m_Device.GetNativeObject()->newCommandBuffer();
+
+    if (!m_TransferAllocator || !m_TransferCommandBuffer)
+        return Result::OUT_OF_MEMORY;
+
+    if (!m_TransferBuffer || m_TransferBuffer->length() < stagingSize) {
+        if (m_TransferBuffer) {
+            m_Device.RemoveResidency(m_TransferBuffer);
+            m_TransferBuffer->release();
+        }
+
+        m_TransferBuffer = m_Device.GetNativeObject()->newBuffer(stagingSize, MTL::ResourceStorageModeShared | MTL::ResourceHazardTrackingModeUntracked);
+
+        if (!m_TransferBuffer)
+            return Result::OUT_OF_MEMORY;
+
+        m_Device.AddResidency(m_TransferBuffer);
+    }
+
+    m_Device.CommitResidency();
+
+    // The previous transfer has completed
+    m_TransferAllocator->reset();
+    m_TransferCommandBuffer->beginCommandBuffer(m_TransferAllocator);
+    encoder = m_TransferCommandBuffer->computeCommandEncoder();
+
+    return Result::SUCCESS;
+}
+
+Result QueueMetal::EndTransfer() {
+    m_TransferCommandBuffer->endCommandBuffer();
+
+    const MTL4::CommandBuffer* commandBuffers[] = {m_TransferCommandBuffer};
+    uint64_t commitNum = 0;
+    Result result = Result::SUCCESS;
+
+    {
+        std::lock_guard<std::mutex> lock(m_Lock);
+        result = Commit(commandBuffers, 1);
+
+        if (result == Result::SUCCESS)
+            m_TransferValue = SignalIdle(commitNum);
+    }
+
+    // Wait only for this submission (and prior work on the queue)
+    if (result == Result::SUCCESS)
+        result = WaitForSignal(m_TransferValue, commitNum);
+
+    return result;
+}
+
+uint64_t QueueMetal::SignalIdle(uint64_t& commitNum) {
+    commitNum = m_CommitNum;
+    m_Queue->signalEvent(m_IdleEvent, ++m_IdleValue);
+
+    return m_IdleValue;
 }

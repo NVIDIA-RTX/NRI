@@ -10,28 +10,30 @@ struct FenceSubmissionWGPU {
 };
 
 struct FenceWGPU final : public DebugNameBase {
-    inline FenceWGPU(DeviceWGPU& device)
-        : m_Device(device)
-        , m_Submissions(device.GetStdAllocator()) {
-    }
-
-    Result Create(uint64_t initialValue);
-
     inline DeviceWGPU& GetDevice() const {
         return m_Device;
     }
 
-    uint64_t GetValue() const;
-    void Wait(uint64_t value);
+    inline FenceWGPU(DeviceWGPU& device)
+        : m_Submissions(device.GetStdAllocator())
+        , m_Device(device) {
+    }
+
     void Signal(uint64_t value, WGPUSubmissionIndex submissionIndex);
+    Result Create(uint64_t initialValue);
+
+    // NRI
+
+    void Wait(uint64_t value);
+    uint64_t GetValue();
 
 private:
-    DeviceWGPU& m_Device;
-    mutable Vector<FenceSubmissionWGPU> m_Submissions;
-    mutable std::mutex m_Mutex;
+    std::mutex m_Mutex;
     std::condition_variable m_ConditionVariable;
+    Vector<FenceSubmissionWGPU> m_Submissions;
+    DeviceWGPU& m_Device;
     uint64_t m_SubmittedValue = 0;
-    mutable uint64_t m_CompletedValue = 0;
+    uint64_t m_CompletedValue = 0;
     bool m_IsSwapChainSemaphore = false;
 };
 

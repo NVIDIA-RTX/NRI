@@ -11,9 +11,7 @@ struct DescriptorSetD3D11 final : public DebugNameBase {
 
     void Create(const PipelineLayoutD3D11* pipelineLayout, const BindingSet* bindingSet, const DescriptorD3D11** descriptors);
 
-    //================================================================================================================
     // NRI
-    //================================================================================================================
 
     static void UpdateDescriptorRanges(const UpdateDescriptorRangeDesc* updateDescriptorRangeDescs, uint32_t updateDescriptorRangeDescNum);
     static void Copy(const CopyDescriptorRangeDesc* copyDescriptorRangeDescs, uint32_t copyDescriptorRangeDescNum);

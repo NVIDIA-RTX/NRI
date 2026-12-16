@@ -5,10 +5,6 @@
 namespace nri {
 
 struct MemoryVK final : public DebugNameBase {
-    inline MemoryVK(DeviceVK& device)
-        : m_Device(device) {
-    }
-
     inline DeviceVK& GetDevice() const {
         return m_Device;
     }
@@ -52,15 +48,17 @@ struct MemoryVK final : public DebugNameBase {
         return m_Offset;
     }
 
+    inline MemoryVK(DeviceVK& device)
+        : m_Device(device) {
+    }
+
     ~MemoryVK();
 
     Result Create(const MemoryVKDesc& memoryVKDesc);
     Result Create(const AllocateMemoryDesc& allocateMemoryDesc);
     Result CreateDedicated(const BufferVK* buffer, const TextureVK* texture);
 
-    //================================================================================================================
     // DebugNameBase
-    //================================================================================================================
 
     void SetDebugName(const char* name) NRI_DEBUG_NAME_OVERRIDE;
 

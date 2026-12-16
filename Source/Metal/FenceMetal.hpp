@@ -27,12 +27,17 @@ Result FenceMetal::Create(const FenceMetalDesc& desc) {
     return Result::SUCCESS;
 }
 
-NRI_INLINE uint64_t FenceMetal::GetValue() const {
-    return m_Event ? m_Event->signaledValue() : 0;
-}
-
 uint64_t FenceMetal::NextSignalValue() {
     return m_NextValue.fetch_add(1, std::memory_order_acq_rel) + 1;
+}
+
+NRI_INLINE void FenceMetal::SetDebugName(const char* name) {
+    if (!m_Event)
+        return;
+
+    NS::String* label = NS::String::alloc()->init(name, NS::UTF8StringEncoding);
+    m_Event->setLabel(label);
+    label->release();
 }
 
 NRI_INLINE Result FenceMetal::Wait(uint64_t value) {
@@ -45,11 +50,6 @@ NRI_INLINE Result FenceMetal::Wait(uint64_t value) {
     return Result::SUCCESS;
 }
 
-NRI_INLINE void FenceMetal::SetDebugName(const char* name) {
-    if (!m_Event)
-        return;
-
-    NS::String* label = NS::String::alloc()->init(name, NS::UTF8StringEncoding);
-    m_Event->setLabel(label);
-    label->release();
+NRI_INLINE uint64_t FenceMetal::GetValue() const {
+    return m_Event ? m_Event->signaledValue() : 0;
 }

@@ -23,6 +23,140 @@ static inline bool IsFormatReinterpretable(Format format, TextureUsageBits usage
     return true;
 }
 
+TextureMetal::~TextureMetal() {
+    ReleaseDrawableViews();
+    Release();
+}
+
+void TextureMetal::SetDrawableTexture(MTL::Texture* texture, const TextureDesc& desc) {
+    Release();
+    m_Desc = FixTextureDesc(desc);
+    m_Texture = texture;
+    m_IsDrawable = true;
+
+    if (!m_Texture)
+        return;
+
+    m_Texture->retain();
+
+    // The layer has replaced the drawable texture of this slot
+    std::lock_guard<std::mutex> lock(m_DrawableViewLock);
+
+    if (m_DrawableViewParent != m_Texture) {
+        ReleaseDrawableViews();
+        m_DrawableViewParent = m_Texture;
+    }
+}
+
+Result TextureMetal::Create(const TextureDesc& desc) {
+    Release();
+    m_Desc = FixTextureDesc(desc);
+
+    return Result::SUCCESS;
+}
+
+Result TextureMetal::Create(const TextureMetalDesc& desc) {
+    Release();
+    m_Desc = FixTextureDesc(desc.desc);
+    m_Texture = (MTL::Texture*)desc.mtlTexture;
+    m_Texture->retain();
+
+    // Residency sets don't support memoryless textures
+    if (m_Texture->storageMode() != MTL::StorageModeMemoryless) {
+        m_Device.AddResidency(m_Texture);
+        m_IsResident = true;
+    }
+
+    return Result::SUCCESS;
+}
+
+Result TextureMetal::Create(const TextureDesc& desc, MemoryLocation location) {
+    Create(desc);
+
+    MTL::TextureDescriptor* nativeDesc = NewNativeDesc(location);
+    m_Texture = m_Device.GetNativeObject()->newTexture(nativeDesc);
+    nativeDesc->release();
+
+    if (!m_Texture)
+        return Result::OUT_OF_MEMORY;
+
+    m_Device.AddResidency(m_Texture);
+    m_IsResident = true;
+
+    return Result::SUCCESS;
+}
+
+Result TextureMetal::Bind(MemoryMetal& memory, uint64_t offset) {
+    Release();
+
+    MTL::TextureDescriptor* desc = NewNativeDesc(memory.GetLocation());
+    m_Texture = memory.GetNativeObject()->newTexture(desc, (NS::UInteger)offset);
+    desc->release();
+
+    return m_Texture ? Result::SUCCESS : Result::FAILURE;
+}
+
+MTL::Texture* TextureMetal::GetDrawableView(MTL::PixelFormat format) {
+    if (!m_Texture || format == GetPixelFormatMetal(m_Desc.format))
+        return m_Texture;
+
+    // Views are created at recording time, since the drawable texture is unknown at view creation. sRGB <-> linear views don't need "PixelFormatView"
+    std::lock_guard<std::mutex> lock(m_DrawableViewLock);
+
+    for (uint32_t i = 0; i < m_DrawableViewNum; i++) {
+        if (m_DrawableViews[i].format == format)
+            return m_DrawableViews[i].view;
+    }
+
+    NRI_CHECK(m_DrawableViewNum < GetCountOf(m_DrawableViews), "Too many view formats of a swap chain texture");
+
+    MTL::Texture* view = m_DrawableViewNum < GetCountOf(m_DrawableViews) ? m_Texture->newTextureView(format) : nullptr;
+
+    if (!view)
+        return m_Texture;
+
+    m_DrawableViews[m_DrawableViewNum++] = {format, view};
+
+    return view;
+}
+
+NRI_INLINE void TextureMetal::SetDebugName(const char* name) {
+    if (!m_Texture)
+        return;
+
+    NS::String* label = NS::String::alloc()->init(name, NS::UTF8StringEncoding);
+    m_Texture->setLabel(label);
+    label->release();
+}
+
+NRI_INLINE void TextureMetal::GetMemoryDesc(MemoryLocation location, MemoryDesc& memoryDesc) const {
+    MTL::TextureDescriptor* desc = NewNativeDesc(location);
+    MTL::SizeAndAlign requirements = m_Device.GetNativeObject()->heapTextureSizeAndAlign(desc);
+    desc->release();
+
+    memoryDesc = {requirements.size, (uint32_t)requirements.align, (MemoryType)location, false};
+}
+
+void TextureMetal::Release() {
+    if (m_Texture) {
+        if (m_IsResident)
+            m_Device.RemoveResidency(m_Texture);
+
+        m_Texture->release();
+    }
+
+    m_Texture = nullptr;
+    m_IsResident = false;
+}
+
+void TextureMetal::ReleaseDrawableViews() {
+    for (uint32_t i = 0; i < m_DrawableViewNum; i++)
+        m_DrawableViews[i].view->release();
+
+    m_DrawableViewNum = 0;
+    m_DrawableViewParent = nullptr;
+}
+
 MTL::TextureDescriptor* TextureMetal::NewNativeDesc(MemoryLocation location) const {
     Dim_t layerNum = std::max(m_Desc.layerNum, (Dim_t)1);
     Sample_t sampleNum = std::max(m_Desc.sampleNum, (Sample_t)1);
@@ -74,138 +208,4 @@ MTL::TextureDescriptor* TextureMetal::NewNativeDesc(MemoryLocation location) con
     nativeDesc->setUsage(usage);
 
     return nativeDesc;
-}
-
-TextureMetal::~TextureMetal() {
-    ReleaseDrawableViews();
-    Release();
-}
-
-void TextureMetal::ReleaseDrawableViews() {
-    for (uint32_t i = 0; i < m_DrawableViewNum; i++)
-        m_DrawableViews[i].view->release();
-
-    m_DrawableViewNum = 0;
-    m_DrawableViewParent = nullptr;
-}
-
-void TextureMetal::Release() {
-    if (m_Texture) {
-        if (m_IsResident)
-            m_Device.RemoveResidency(m_Texture);
-
-        m_Texture->release();
-    }
-
-    m_Texture = nullptr;
-    m_IsResident = false;
-}
-
-Result TextureMetal::Create(const TextureDesc& desc) {
-    Release();
-    m_Desc = FixTextureDesc(desc);
-
-    return Result::SUCCESS;
-}
-
-Result TextureMetal::Create(const TextureDesc& desc, MemoryLocation location) {
-    Create(desc);
-
-    MTL::TextureDescriptor* nativeDesc = NewNativeDesc(location);
-    m_Texture = m_Device.GetNativeObject()->newTexture(nativeDesc);
-    nativeDesc->release();
-
-    if (!m_Texture)
-        return Result::OUT_OF_MEMORY;
-
-    m_Device.AddResidency(m_Texture);
-    m_IsResident = true;
-
-    return Result::SUCCESS;
-}
-
-Result TextureMetal::Create(const TextureMetalDesc& desc) {
-    Release();
-    m_Desc = FixTextureDesc(desc.desc);
-    m_Texture = (MTL::Texture*)desc.mtlTexture;
-    m_Texture->retain();
-
-    // Residency sets don't support memoryless textures
-    if (m_Texture->storageMode() != MTL::StorageModeMemoryless) {
-        m_Device.AddResidency(m_Texture);
-        m_IsResident = true;
-    }
-
-    return Result::SUCCESS;
-}
-
-Result TextureMetal::Bind(MemoryMetal& memory, uint64_t offset) {
-    Release();
-
-    MTL::TextureDescriptor* desc = NewNativeDesc(memory.GetLocation());
-    m_Texture = memory.GetNativeObject()->newTexture(desc, (NS::UInteger)offset);
-    desc->release();
-
-    return m_Texture ? Result::SUCCESS : Result::FAILURE;
-}
-
-NRI_INLINE void TextureMetal::GetMemoryDesc(MemoryLocation location, MemoryDesc& memoryDesc) const {
-    MTL::TextureDescriptor* desc = NewNativeDesc(location);
-    MTL::SizeAndAlign requirements = m_Device.GetNativeObject()->heapTextureSizeAndAlign(desc);
-    desc->release();
-
-    memoryDesc = {requirements.size, (uint32_t)requirements.align, (MemoryType)location, false};
-}
-
-void TextureMetal::SetDrawableTexture(MTL::Texture* texture, const TextureDesc& desc) {
-    Release();
-    m_Desc = FixTextureDesc(desc);
-    m_Texture = texture;
-    m_IsDrawable = true;
-
-    if (!m_Texture)
-        return;
-
-    m_Texture->retain();
-
-    // The layer has replaced the drawable texture of this slot
-    std::lock_guard<std::mutex> lock(m_DrawableViewLock);
-
-    if (m_DrawableViewParent != m_Texture) {
-        ReleaseDrawableViews();
-        m_DrawableViewParent = m_Texture;
-    }
-}
-
-MTL::Texture* TextureMetal::GetDrawableView(MTL::PixelFormat format) {
-    if (!m_Texture || format == GetPixelFormatMetal(m_Desc.format))
-        return m_Texture;
-
-    // Views are created at recording time, since the drawable texture is unknown at view creation. sRGB <-> linear views don't need "PixelFormatView"
-    std::lock_guard<std::mutex> lock(m_DrawableViewLock);
-
-    for (uint32_t i = 0; i < m_DrawableViewNum; i++) {
-        if (m_DrawableViews[i].format == format)
-            return m_DrawableViews[i].view;
-    }
-
-    NRI_CHECK(m_DrawableViewNum < GetCountOf(m_DrawableViews), "Too many view formats of a swap chain texture");
-
-    MTL::Texture* view = m_DrawableViewNum < GetCountOf(m_DrawableViews) ? m_Texture->newTextureView(format) : nullptr;
-
-    if (!view)
-        return m_Texture;
-
-    m_DrawableViews[m_DrawableViewNum++] = {format, view};
-
-    return view;
-}
-
-NRI_INLINE void TextureMetal::SetDebugName(const char* name) {
-    if (!m_Texture)
-        return;
-
-    NS::String* label = NS::String::alloc()->init(name, NS::UTF8StringEncoding);
-    m_Texture->setLabel(label);
-    label->release();
 }

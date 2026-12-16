@@ -1,5 +1,31 @@
 // © 2021 NVIDIA Corporation
 
+Result TextureD3D11::Create(const TextureDesc& textureDesc) {
+    m_Desc = FixTextureDesc(textureDesc);
+
+    if (m_Desc.usage & TextureUsageBits::SPARSE) {
+        Result result = Allocate(MemoryLocation::DEVICE, 0.0f);
+        if (result != Result::SUCCESS)
+            return result;
+
+        InitializeSparse();
+    }
+
+    return Result::SUCCESS;
+}
+
+Result TextureD3D11::Create(const TextureD3D11Desc& textureD3D11Desc) {
+    if (!GetTextureDesc(textureD3D11Desc, m_Desc))
+        return Result::INVALID_ARGUMENT;
+
+    m_Texture = textureD3D11Desc.d3d11Resource;
+
+    if (m_Desc.usage & TextureUsageBits::SPARSE)
+        InitializeSparse();
+
+    return Result::SUCCESS;
+}
+
 Result TextureD3D11::Allocate(MemoryLocation memoryLocation, float priority) {
     NRI_CHECK(!m_Texture, "Unexpected");
 
@@ -84,32 +110,6 @@ Result TextureD3D11::Allocate(MemoryLocation memoryLocation, float priority) {
     uint32_t evictionPriority = ConvertPriority(priority);
     if (evictionPriority != 0)
         m_Texture->SetEvictionPriority(evictionPriority);
-
-    return Result::SUCCESS;
-}
-
-Result TextureD3D11::Create(const TextureDesc& textureDesc) {
-    m_Desc = FixTextureDesc(textureDesc);
-
-    if (m_Desc.usage & TextureUsageBits::SPARSE) {
-        Result result = Allocate(MemoryLocation::DEVICE, 0.0f);
-        if (result != Result::SUCCESS)
-            return result;
-
-        InitializeSparse();
-    }
-
-    return Result::SUCCESS;
-}
-
-Result TextureD3D11::Create(const TextureD3D11Desc& textureD3D11Desc) {
-    if (!GetTextureDesc(textureD3D11Desc, m_Desc))
-        return Result::INVALID_ARGUMENT;
-
-    m_Texture = textureD3D11Desc.d3d11Resource;
-
-    if (m_Desc.usage & TextureUsageBits::SPARSE)
-        InitializeSparse();
 
     return Result::SUCCESS;
 }

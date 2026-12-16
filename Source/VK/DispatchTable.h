@@ -5,9 +5,7 @@
 #define VK_FUNC(name) PFN_vk##name name
 
 struct DispatchTable {
-    //==========================================================================
     // Instance
-    //==========================================================================
     VK_FUNC(GetInstanceProcAddr);
     VK_FUNC(CreateInstance);
     VK_FUNC(EnumerateInstanceExtensionProperties);
@@ -65,9 +63,7 @@ struct DispatchTable {
     VK_FUNC(CreateAndroidSurfaceKHR);
 #endif
 
-    //==========================================================================
     // Device                                    Thread safety | Accounted
-    //==========================================================================
     VK_FUNC(CreateBuffer);                                // + | +
     VK_FUNC(CreateImage);                                 // + | +
     VK_FUNC(CreateBufferView);                            // + | +

@@ -30,10 +30,6 @@ struct SamplerViewDescVK {
 };
 
 struct DescriptorVK final : public DebugNameBase {
-    inline DescriptorVK(DeviceVK& device)
-        : m_Device(device) {
-    }
-
     inline DeviceVK& GetDevice() const {
         return m_Device;
     }
@@ -88,38 +84,37 @@ struct DescriptorVK final : public DebugNameBase {
         return m_ViewDesc.texture.expectedLayout != VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_STENCIL_READ_ONLY_OPTIMAL && m_ViewDesc.texture.expectedLayout != VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL;
     }
 
+    inline DescriptorVK(DeviceVK& device)
+        : m_Device(device) {
+    }
+
     ~DescriptorVK();
 
+    void FillImageViewCreateInfo(VkImageViewCreateInfo& createInfo, VkImageViewUsageCreateInfo& usageInfo, VkImageViewSlicedCreateInfoEXT& slicesInfo) const;
+    void FillSamplerDesc(SamplerDesc& samplerDesc) const;
     Result Create(const BufferViewDesc& bufferViewDesc);
     Result Create(const TextureViewDesc& textureViewDesc);
     Result Create(const SamplerDesc& samplerDesc);
     Result Create(const AccelerationStructureVK& accelerationStructure);
-    void FillImageViewCreateInfo(VkImageViewCreateInfo& createInfo, VkImageViewUsageCreateInfo& usageInfo, VkImageViewSlicedCreateInfoEXT& slicesInfo) const;
-    void FillSamplerDesc(SamplerDesc& samplerDesc) const;
 
-    //================================================================================================================
     // DebugNameBase
-    //================================================================================================================
 
     void SetDebugName(const char* name) NRI_DEBUG_NAME_OVERRIDE;
 
 private:
-    DeviceVK& m_Device;
-
-    union View {
-        VkImageView image = VK_NULL_HANDLE;
-        VkBufferView buffer;
-        VkSampler sampler;
-        VkAccelerationStructureKHR accelerationStructure;
-    } m_View;
-
     union ViewDesc {
         SamplerViewDescVK sampler = {}; // larger first
         TexViewDescVK texture;
         BufferViewDescVK buffer;
         VkDeviceAddress accelerationStructureAddress;
     } m_ViewDesc;
-
+    DeviceVK& m_Device;
+    union View {
+        VkImageView image = VK_NULL_HANDLE;
+        VkBufferView buffer;
+        VkSampler sampler;
+        VkAccelerationStructureKHR accelerationStructure;
+    } m_View;
     ComponentMapping m_TextureComponents = {};
     DescriptorType m_Type = DescriptorType::MAX_NUM;
     Format m_Format = Format::UNKNOWN;

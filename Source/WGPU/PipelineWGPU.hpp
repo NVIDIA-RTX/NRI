@@ -157,41 +157,6 @@ bool PipelineWGPU::HasBindGroup(uint32_t bindGroupIndex) const {
     return GetDescriptorSetMapping(bindGroupIndex) != nullptr;
 }
 
-const DescriptorSetMappingWGPU* PipelineWGPU::GetDescriptorSetMapping(uint32_t bindGroupIndex) const {
-    for (const DescriptorSetMappingWGPU& mapping : m_SetMappings) {
-        if (mapping.bindGroupIndex == bindGroupIndex && mapping.layout)
-            return &mapping;
-    }
-
-    return nullptr;
-}
-
-WGPUShaderModule PipelineWGPU::CreateShaderModule(const ShaderDesc& shaderDesc) {
-    WGPUShaderModuleDescriptor desc = WGPU_SHADER_MODULE_DESCRIPTOR_INIT;
-
-    if (!IsSpirvBytecode(shaderDesc)) {
-        WGPUShaderSourceWGSL wgsl = WGPU_SHADER_SOURCE_WGSL_INIT;
-        wgsl.code = {(const char*)shaderDesc.bytecode, (size_t)shaderDesc.size};
-        desc.nextInChain = &wgsl.chain;
-
-        return wgpuDeviceCreateShaderModule(m_Device, &desc);
-    }
-
-    const uint32_t* code = (const uint32_t*)shaderDesc.bytecode;
-    uint32_t wordNum = (uint32_t)(shaderDesc.size / sizeof(uint32_t));
-    uint32_t idBound = code[3];
-    Scratch<uint32_t> patchedSpirv = NRI_ALLOCATE_SCRATCH(m_Device, uint32_t, wordNum + idBound * 3);
-    uint32_t patchedWordNum = AddNonReadableDecorationsForWriteOnlyStorageImages(m_Device, shaderDesc, patchedSpirv, wordNum + idBound * 3);
-
-    WGPUShaderSourceSPIRV spirv = WGPU_SHADER_SOURCE_SPIRV_INIT;
-    spirv.codeSize = patchedWordNum ? patchedWordNum : wordNum;
-    spirv.code = patchedWordNum ? patchedSpirv : code;
-
-    desc.nextInChain = &spirv.chain;
-
-    return wgpuDeviceCreateShaderModule(m_Device, &desc);
-}
-
 Result PipelineWGPU::Create(const GraphicsPipelineDesc& graphicsPipelineDesc) {
     m_PipelineLayoutWGPU = (PipelineLayoutWGPU*)graphicsPipelineDesc.pipelineLayout;
     Result result = m_PipelineLayoutWGPU->CreatePipelineLayout(graphicsPipelineDesc.shaders, graphicsPipelineDesc.shaderNum, GRAPHICS_SHADER_STAGE_MASK_WGPU, m_SetMappings, m_PipelineLayout);
@@ -376,4 +341,39 @@ Result PipelineWGPU::Create(const ComputePipelineDesc& computePipelineDesc) {
     wgpuShaderModuleRelease(shader);
 
     return m_ComputePipeline ? Result::SUCCESS : Result::FAILURE;
+}
+
+const DescriptorSetMappingWGPU* PipelineWGPU::GetDescriptorSetMapping(uint32_t bindGroupIndex) const {
+    for (const DescriptorSetMappingWGPU& mapping : m_SetMappings) {
+        if (mapping.bindGroupIndex == bindGroupIndex && mapping.layout)
+            return &mapping;
+    }
+
+    return nullptr;
+}
+
+WGPUShaderModule PipelineWGPU::CreateShaderModule(const ShaderDesc& shaderDesc) {
+    WGPUShaderModuleDescriptor desc = WGPU_SHADER_MODULE_DESCRIPTOR_INIT;
+
+    if (!IsSpirvBytecode(shaderDesc)) {
+        WGPUShaderSourceWGSL wgsl = WGPU_SHADER_SOURCE_WGSL_INIT;
+        wgsl.code = {(const char*)shaderDesc.bytecode, (size_t)shaderDesc.size};
+        desc.nextInChain = &wgsl.chain;
+
+        return wgpuDeviceCreateShaderModule(m_Device, &desc);
+    }
+
+    const uint32_t* code = (const uint32_t*)shaderDesc.bytecode;
+    uint32_t wordNum = (uint32_t)(shaderDesc.size / sizeof(uint32_t));
+    uint32_t idBound = code[3];
+    Scratch<uint32_t> patchedSpirv = NRI_ALLOCATE_SCRATCH(m_Device, uint32_t, wordNum + idBound * 3);
+    uint32_t patchedWordNum = AddNonReadableDecorationsForWriteOnlyStorageImages(m_Device, shaderDesc, patchedSpirv, wordNum + idBound * 3);
+
+    WGPUShaderSourceSPIRV spirv = WGPU_SHADER_SOURCE_SPIRV_INIT;
+    spirv.codeSize = patchedWordNum ? patchedWordNum : wordNum;
+    spirv.code = patchedWordNum ? patchedSpirv : code;
+
+    desc.nextInChain = &spirv.chain;
+
+    return wgpuDeviceCreateShaderModule(m_Device, &desc);
 }

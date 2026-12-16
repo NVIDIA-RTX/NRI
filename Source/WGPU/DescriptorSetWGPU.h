@@ -37,9 +37,6 @@ struct DescriptorSetBindGroupWGPU {
 };
 
 struct DescriptorSetWGPU final : public DebugNameBase {
-    DescriptorSetWGPU(DeviceWGPU& device, const DescriptorSetMappingWGPU& mapping, bool isCopySource);
-    ~DescriptorSetWGPU();
-
     inline WGPUBindGroup GetBindGroup() {
         return GetBindGroup(m_Mapping);
     }
@@ -52,23 +49,29 @@ struct DescriptorSetWGPU final : public DebugNameBase {
         return m_UpdateVersion;
     }
 
+    DescriptorSetWGPU(DeviceWGPU& device, const DescriptorSetMappingWGPU& mapping, bool isCopySource);
+    ~DescriptorSetWGPU();
+
     void UpdateRange(uint32_t rangeIndex, uint32_t baseDescriptor, const Descriptor* const* descriptors, uint32_t descriptorNum);
     void CopyRangeFrom(uint32_t dstRangeIndex, uint32_t dstBaseDescriptor, const DescriptorSetWGPU& srcDescriptorSet, uint32_t srcRangeIndex, uint32_t srcBaseDescriptor, uint32_t descriptorNum);
     void FinalizeUpdate();
-    void GetOffsets(uint32_t& resourceHeapOffset, uint32_t& samplerHeapOffset) const;
     WGPUBindGroup GetBindGroup(const DescriptorSetMappingWGPU& mapping);
+
+    // NRI
+
+    void GetOffsets(uint32_t& resourceHeapOffset, uint32_t& samplerHeapOffset) const;
 
 private:
     bool RecreateBindGroup(const DescriptorSetMappingWGPU& mapping, DescriptorSetBindGroupWGPU& cache);
 
 private:
+    Vector<DescriptorBindingWGPU> m_Descriptors;
     DeviceWGPU& m_Device;
     const DescriptorSetMappingWGPU& m_Mapping;
-    Vector<DescriptorBindingWGPU> m_Descriptors;
+    Lock m_BindGroupLock;
     Vector<DescriptorSetBindGroupWGPU> m_BindGroups;
     uint64_t m_UpdateVersion = 1;
     bool m_IsCopySource = false;
-    Lock m_BindGroupLock;
 };
 
 } // namespace nri

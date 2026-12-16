@@ -5,13 +5,6 @@
 namespace nri {
 
 struct QueueD3D12 final : public DebugNameBase {
-    inline QueueD3D12(DeviceD3D12& device)
-        : m_Device(device) {
-    }
-
-    inline ~QueueD3D12() {
-    }
-
     inline operator ID3D12CommandQueue*() const {
         return m_Queue.GetInterface();
     }
@@ -24,20 +17,20 @@ struct QueueD3D12 final : public DebugNameBase {
         return m_CommandListType;
     }
 
+    inline QueueD3D12(DeviceD3D12& device)
+        : m_Device(device) {
+    }
+
     Result Create(QueueType queueType, float priority);
     Result Create(ID3D12CommandQueue* queue);
 
-    //================================================================================================================
     // DebugNameBase
-    //================================================================================================================
 
-    void SetDebugName(const char* name) NRI_DEBUG_NAME_OVERRIDE {
+    inline void SetDebugName(const char* name) NRI_DEBUG_NAME_OVERRIDE {
         NRI_SET_D3D_DEBUG_OBJECT_NAME(m_Queue, name);
     }
 
-    //================================================================================================================
     // NRI
-    //================================================================================================================
 
     void BeginAnnotation(const char* name, uint32_t bgra);
     void EndAnnotation();

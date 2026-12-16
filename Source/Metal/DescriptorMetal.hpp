@@ -70,6 +70,28 @@ DescriptorMetal::~DescriptorMetal() {
         m_Sampler->release();
 }
 
+void DescriptorMetal::WriteEntry(void* dst) const {
+    // Layout matches "IRDescriptorTableSetBufferView/Texture/Sampler" (see "NRI.metal")
+    DescriptorEntryMetal entry = {};
+
+    if (m_Sampler) {
+        entry.bufferAddress = m_Sampler->gpuResourceID()._impl;
+        memcpy(&entry.metadata, &m_SamplerBias, sizeof(m_SamplerBias));
+    } else {
+        MTL::Buffer* buffer = GetBuffer();
+        if (buffer) {
+            entry.bufferAddress = buffer->gpuAddress() + m_BufferOffset;
+            entry.metadata = (m_BufferSize & 0xFFFFFFFFull) | (uint64_t(m_TextureViewOffset) << 32) | (uint64_t(m_TypedBuffer) << 63);
+        }
+
+        MTL::Texture* texture = GetTexture();
+        if (texture)
+            entry.resourceId = texture->gpuResourceID()._impl;
+    }
+
+    memcpy(dst, &entry, sizeof(entry));
+}
+
 Result DescriptorMetal::Create(const BufferViewDesc& desc) {
     m_Buffer = (BufferMetal*)desc.buffer;
     m_BufferOffset = desc.offset;
@@ -214,6 +236,29 @@ Result DescriptorMetal::Create(const AccelerationStructureMetal& accelerationStr
     return Result::SUCCESS;
 }
 
+Format DescriptorMetal::GetFormat() const {
+    return m_Format;
+}
+
+uint64_t DescriptorMetal::GetBufferOffset() const {
+    return m_BufferOffset;
+}
+
+uint64_t DescriptorMetal::GetBufferSize() const {
+    return m_BufferSize;
+}
+
+uint64_t DescriptorMetal::GetNativeObject() const {
+    if (m_Sampler)
+        return uint64_t(m_Sampler);
+
+    MTL::Texture* texture = GetTexture();
+    if (texture)
+        return uint64_t(texture);
+
+    return uint64_t(GetBuffer());
+}
+
 DeviceMetal& DescriptorMetal::GetDevice() const {
     return m_Device;
 }
@@ -235,53 +280,8 @@ MTL::Texture* DescriptorMetal::GetTexture() const {
     return m_Texture->IsDrawable() ? m_Texture->GetDrawableView(GetPixelFormatMetal(m_Format)) : m_Texture->GetNativeObject();
 }
 
-uint64_t DescriptorMetal::GetBufferOffset() const {
-    return m_BufferOffset;
-}
-
-uint64_t DescriptorMetal::GetBufferSize() const {
-    return m_BufferSize;
-}
-
 const TextureViewDesc& DescriptorMetal::GetTextureViewDesc() const {
     return m_TextureViewDesc;
-}
-
-Format DescriptorMetal::GetFormat() const {
-    return m_Format;
-}
-
-uint64_t DescriptorMetal::GetNativeObject() const {
-    if (m_Sampler)
-        return uint64_t(m_Sampler);
-
-    MTL::Texture* texture = GetTexture();
-    if (texture)
-        return uint64_t(texture);
-
-    return uint64_t(GetBuffer());
-}
-
-void DescriptorMetal::WriteEntry(void* dst) const {
-    // Layout matches "IRDescriptorTableSetBufferView/Texture/Sampler" (see "NRI.metal")
-    DescriptorEntryMetal entry = {};
-
-    if (m_Sampler) {
-        entry.bufferAddress = m_Sampler->gpuResourceID()._impl;
-        memcpy(&entry.metadata, &m_SamplerBias, sizeof(m_SamplerBias));
-    } else {
-        MTL::Buffer* buffer = GetBuffer();
-        if (buffer) {
-            entry.bufferAddress = buffer->gpuAddress() + m_BufferOffset;
-            entry.metadata = (m_BufferSize & 0xFFFFFFFFull) | (uint64_t(m_TextureViewOffset) << 32) | (uint64_t(m_TypedBuffer) << 63);
-        }
-
-        MTL::Texture* texture = GetTexture();
-        if (texture)
-            entry.resourceId = texture->gpuResourceID()._impl;
-    }
-
-    memcpy(dst, &entry, sizeof(entry));
 }
 
 NRI_INLINE void DescriptorMetal::SetDebugName(const char* name) {

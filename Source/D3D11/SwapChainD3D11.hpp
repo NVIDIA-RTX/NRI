@@ -1,14 +1,5 @@
 // © 2021 NVIDIA Corporation
 
-NRI_INLINE Result SwapChainD3D11::GetDisplayRefreshInfo(DisplayRefreshInfo& info) const {
-#if NRI_ENABLE_AMDAGS
-    const auto& amdExt = m_Device.GetAmdExt();
-    return QueryDisplayRefreshInfoD3D(m_Device, m_Hwnd, info, m_Device.HasNvExt(), amdExt.context, amdExt.library);
-#else
-    return QueryDisplayRefreshInfoD3D(m_Device, m_Hwnd, info, m_Device.HasNvExt());
-#endif
-}
-
 constexpr std::array<DXGI_FORMAT, (size_t)SwapChainFormat::MAX_NUM> g_swapChainFormat = {
     DXGI_FORMAT_R16G16B16A16_FLOAT, // BT709_G10_16BIT
     DXGI_FORMAT_R8G8B8A8_UNORM,     // BT709_G22_8BIT
@@ -197,22 +188,13 @@ Result SwapChainD3D11::Create(const SwapChainD3D11Desc& swapChainDesc) {
     return Result::SUCCESS;
 }
 
-Result SwapChainD3D11::CreateTexture() {
-    // D3D11 exposes one logical back buffer, including for flip-model swap chains
-    ComPtr<ID3D11Resource> textureNative;
-    HRESULT hr = m_SwapChain->GetBuffer(0, IID_PPV_ARGS(&textureNative));
-    NRI_RETURN_ON_BAD_HRESULT(&m_Device, hr, "IDXGISwapChain::GetBuffer");
-
-    TextureD3D11Desc textureDesc = {};
-    textureDesc.d3d11Resource = textureNative;
-
-    return m_Device.CreateImplementation<TextureD3D11>(m_Texture, textureDesc);
-}
-
-NRI_INLINE Texture* const* SwapChainD3D11::GetTextures(uint32_t& textureNum) const {
-    textureNum = 1;
-
-    return (Texture**)&m_Texture;
+NRI_INLINE Result SwapChainD3D11::GetDisplayRefreshInfo(DisplayRefreshInfo& info) const {
+#if NRI_ENABLE_AMDAGS
+    const auto& amdExt = m_Device.GetAmdExt();
+    return QueryDisplayRefreshInfoD3D(m_Device, m_Hwnd, info, m_Device.HasNvExt(), amdExt.context, amdExt.library);
+#else
+    return QueryDisplayRefreshInfoD3D(m_Device, m_Hwnd, info, m_Device.HasNvExt());
+#endif
 }
 
 NRI_INLINE Result SwapChainD3D11::AcquireNextTexture(uint32_t& textureIndex) {
@@ -337,4 +319,22 @@ NRI_INLINE Result SwapChainD3D11::GetLatencyReport(LatencyReport& latencyReport)
 #else
     return Result::UNSUPPORTED;
 #endif
+}
+
+NRI_INLINE Texture* const* SwapChainD3D11::GetTextures(uint32_t& textureNum) const {
+    textureNum = 1;
+
+    return (Texture**)&m_Texture;
+}
+
+Result SwapChainD3D11::CreateTexture() {
+    // D3D11 exposes one logical back buffer, including for flip-model swap chains
+    ComPtr<ID3D11Resource> textureNative;
+    HRESULT hr = m_SwapChain->GetBuffer(0, IID_PPV_ARGS(&textureNative));
+    NRI_RETURN_ON_BAD_HRESULT(&m_Device, hr, "IDXGISwapChain::GetBuffer");
+
+    TextureD3D11Desc textureDesc = {};
+    textureDesc.d3d11Resource = textureNative;
+
+    return m_Device.CreateImplementation<TextureD3D11>(m_Texture, textureDesc);
 }

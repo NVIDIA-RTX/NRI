@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <AutoVisualizer xmlns="http://schemas.microsoft.com/vstudio/debugger/natvis/2010">
-<!-- search for .natvis in the code -->
+<!-- Fixed offsets below describe x64 Debug Validation layouts; search for .natvis in the code -->
 <!-- C -->
     <Type Name="NriAccelerationStructure">
         <DisplayString Condition = "((uint64_t*)this)[1] == 0x1234567887654321ull">{{ name={*(char**)((uint8_t*)this + 16),s} }}</DisplayString>
@@ -20,6 +20,12 @@
     <Type Name="NriQueue">
         <DisplayString Condition = "((uint64_t*)this)[1] == 0x1234567887654321ull">{{ name={*(char**)((uint8_t*)this + 16),s} }}</DisplayString>
     </Type>
+    <Type Name="NriDescriptorHeap">
+        <DisplayString Condition = "((uint64_t*)this)[1] == 0x1234567887654321ull">{{ name={*(char**)((uint8_t*)this + 16),s} }}</DisplayString>
+        <Expand>
+            <Item Name="desc" Condition = "((uint64_t*)this)[1] == 0x1234567887654321ull">*(NriDescriptorHeapDesc*)((uint8_t*)this + 40)</Item>
+        </Expand>
+    </Type>
     <Type Name="NriDescriptorPool">
         <DisplayString Condition = "((uint64_t*)this)[1] == 0x1234567887654321ull">{{ name={*(char**)((uint8_t*)this + 16),s} }}</DisplayString>
         <Expand>
@@ -36,15 +42,21 @@
         <DisplayString Condition = "((uint64_t*)this)[1] == 0x1234567887654321ull">{{ name={*(char**)((uint8_t*)this + 16),s} }}</DisplayString>
     </Type>
     <Type Name="NriDevice">
-        <DisplayString Condition = "((uint64_t*)this)[1] == 0x1234567887654321ull">{{ name={*(char**)((uint8_t*)this + 80),s} }}</DisplayString>
+        <DisplayString Condition = "((uint64_t*)this)[1] == 0x1234567887654321ull">{{ name={*(char**)((uint8_t*)this + 88),s} }}</DisplayString>
         <Expand>
-            <Item Name="desc" Condition = "((uint64_t*)this)[1] == 0x1234567887654321ull">*(NriDeviceDesc*)((uint8_t*)this + 88)</Item>
+            <Item Name="desc" Condition = "((uint64_t*)this)[1] == 0x1234567887654321ull">*(NriDeviceDesc*)((uint8_t*)this + 96)</Item>
         </Expand>
     </Type>
     <Type Name="NriFence">
         <DisplayString Condition = "((uint64_t*)this)[1] == 0x1234567887654321ull">{{ name={*(char**)((uint8_t*)this + 16),s} }}</DisplayString>
     </Type>
+    <Type Name="NriImgui">
+        <DisplayString Condition = "((uint64_t*)this)[1] == 0x1234567887654321ull">{{ name={*(char**)((uint8_t*)this + 16),s} }}</DisplayString>
+    </Type>
     <Type Name="NriMemory">
+        <DisplayString Condition = "((uint64_t*)this)[1] == 0x1234567887654321ull">{{ name={*(char**)((uint8_t*)this + 16),s} }}</DisplayString>
+    </Type>
+    <Type Name="NriMicromap">
         <DisplayString Condition = "((uint64_t*)this)[1] == 0x1234567887654321ull">{{ name={*(char**)((uint8_t*)this + 16),s} }}</DisplayString>
     </Type>
     <Type Name="NriPipelineLayout">
@@ -114,6 +126,12 @@
     <Type Name="nri::Queue">
         <DisplayString Condition = "((uint64_t*)this)[1] == 0x1234567887654321ull">{{ name={*(char**)((uint8_t*)this + 16),s} }}</DisplayString>
     </Type>
+    <Type Name="nri::DescriptorHeap">
+        <DisplayString Condition = "((uint64_t*)this)[1] == 0x1234567887654321ull">{{ name={*(char**)((uint8_t*)this + 16),s} }}</DisplayString>
+        <Expand>
+            <Item Name="desc" Condition = "((uint64_t*)this)[1] == 0x1234567887654321ull">*(nri::DescriptorHeapDesc*)((uint8_t*)this + 40)</Item>
+        </Expand>
+    </Type>
     <Type Name="nri::DescriptorPool">
         <DisplayString Condition = "((uint64_t*)this)[1] == 0x1234567887654321ull">{{ name={*(char**)((uint8_t*)this + 16),s} }}</DisplayString>
         <Expand>
@@ -130,15 +148,21 @@
         <DisplayString Condition = "((uint64_t*)this)[1] == 0x1234567887654321ull">{{ name={*(char**)((uint8_t*)this + 16),s} }}</DisplayString>
     </Type>
     <Type Name="nri::Device">
-        <DisplayString Condition = "((uint64_t*)this)[1] == 0x1234567887654321ull">{{ name={*(char**)((uint8_t*)this + 80),s} }}</DisplayString>
+        <DisplayString Condition = "((uint64_t*)this)[1] == 0x1234567887654321ull">{{ name={*(char**)((uint8_t*)this + 88),s} }}</DisplayString>
         <Expand>
-            <Item Name="desc" Condition = "((uint64_t*)this)[1] == 0x1234567887654321ull">*(nri::DeviceDesc*)((uint8_t*)this + 88)</Item>
+            <Item Name="desc" Condition = "((uint64_t*)this)[1] == 0x1234567887654321ull">*(nri::DeviceDesc*)((uint8_t*)this + 96)</Item>
         </Expand>
     </Type>
     <Type Name="nri::Fence">
         <DisplayString Condition = "((uint64_t*)this)[1] == 0x1234567887654321ull">{{ name={*(char**)((uint8_t*)this + 16),s} }}</DisplayString>
     </Type>
+    <Type Name="nri::Imgui">
+        <DisplayString Condition = "((uint64_t*)this)[1] == 0x1234567887654321ull">{{ name={*(char**)((uint8_t*)this + 16),s} }}</DisplayString>
+    </Type>
     <Type Name="nri::Memory">
+        <DisplayString Condition = "((uint64_t*)this)[1] == 0x1234567887654321ull">{{ name={*(char**)((uint8_t*)this + 16),s} }}</DisplayString>
+    </Type>
+    <Type Name="nri::Micromap">
         <DisplayString Condition = "((uint64_t*)this)[1] == 0x1234567887654321ull">{{ name={*(char**)((uint8_t*)this + 16),s} }}</DisplayString>
     </Type>
     <Type Name="nri::PipelineLayout">
@@ -199,7 +223,6 @@
         <DisplayString>{{ codec={m_Desc.codec} size={m_Desc.width}x{m_Desc.height} format={m_Desc.format} }}</DisplayString>
         <Expand>
             <Item Name="desc">m_Desc</Item>
-            <Item Name="pictureAccessGranularity">m_PictureAccessGranularity</Item>
         </Expand>
     </Type>
     <Type Name="nri::VideoSessionParametersVK">

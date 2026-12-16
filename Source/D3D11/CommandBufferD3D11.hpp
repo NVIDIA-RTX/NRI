@@ -48,10 +48,10 @@ static inline Result CreateTextureReadback(DeviceD3D11& device, const TextureD3D
 }
 
 CommandBufferD3D11::CommandBufferD3D11(DeviceD3D11& device)
-    : m_Device(device)
-    , m_DeferredContext(device.GetImmediateContext())
-    , m_BindingState(device.GetStdAllocator())
+    : m_BindingState(device.GetStdAllocator())
     , m_PendingTextureReadbacks(device.GetStdAllocator())
+    , m_Device(device)
+    , m_DeferredContext(device.GetImmediateContext())
     , m_Version(device.GetImmediateContextVersion()) {
     m_DeferredContext->QueryInterface(IID_PPV_ARGS(&m_Annotation));
 }
@@ -78,9 +78,12 @@ CommandBufferD3D11::~CommandBufferD3D11() {
     }
 }
 
-void CommandBufferD3D11::DiscardTextureReadbacks() {
-    for (const PendingTextureReadbackD3D11& pendingTextureReadback : m_PendingTextureReadbacks)
-        Destroy(pendingTextureReadback.textureReadback.texture);
+void CommandBufferD3D11::Submit() {
+    m_Device.GetImmediateContext()->ExecuteCommandList(m_CommandList, FALSE);
+    m_CommandList = nullptr;
+
+    for (PendingTextureReadbackD3D11& pendingTextureReadback : m_PendingTextureReadbacks)
+        pendingTextureReadback.dstBuffer->AddTextureReadback(pendingTextureReadback.textureReadback);
     m_PendingTextureReadbacks.clear();
 }
 
@@ -116,44 +119,6 @@ Result CommandBufferD3D11::Create(ID3D11DeviceContext* precreatedContext) {
         }
 #endif
     }
-
-    return Result::SUCCESS;
-}
-
-void CommandBufferD3D11::Submit() {
-    m_Device.GetImmediateContext()->ExecuteCommandList(m_CommandList, FALSE);
-    m_CommandList = nullptr;
-
-    for (PendingTextureReadbackD3D11& pendingTextureReadback : m_PendingTextureReadbacks)
-        pendingTextureReadback.dstBuffer->AddTextureReadback(pendingTextureReadback.textureReadback);
-    m_PendingTextureReadbacks.clear();
-}
-
-NRI_INLINE Result CommandBufferD3D11::Begin(const DescriptorPool* descriptorPool) {
-    m_CommandList = nullptr;
-    m_Pipeline = nullptr;
-    m_PipelineLayout = nullptr;
-    m_PipelineBindPoint = BindPoint::INHERIT;
-
-    DiscardTextureReadbacks();
-    ResetAttachments();
-
-    // Dynamic state
-    m_SamplePositionsState.Reset();
-    m_StencilRef = 0;
-    m_BlendFactor = {};
-
-    if (descriptorPool)
-        SetDescriptorPool(*descriptorPool);
-
-    return Result::SUCCESS;
-}
-
-NRI_INLINE Result CommandBufferD3D11::End() {
-    HRESULT hr = m_DeferredContext->FinishCommandList(FALSE, &m_CommandList);
-    NRI_RETURN_ON_BAD_HRESULT(&m_Device, hr, "ID3D11DeviceContext::FinishCommandList");
-
-    m_BindingState.UnbindAndReset(m_DeferredContext);
 
     return Result::SUCCESS;
 }
@@ -897,4 +862,39 @@ NRI_INLINE void CommandBufferD3D11::Annotation(const char* name, uint32_t bgra) 
     else
 #endif
         PIXSetMarker(m_Annotation, bgra, name);
+}
+
+NRI_INLINE Result CommandBufferD3D11::Begin(const DescriptorPool* descriptorPool) {
+    m_CommandList = nullptr;
+    m_Pipeline = nullptr;
+    m_PipelineLayout = nullptr;
+    m_PipelineBindPoint = BindPoint::INHERIT;
+
+    DiscardTextureReadbacks();
+    ResetAttachments();
+
+    // Dynamic state
+    m_SamplePositionsState.Reset();
+    m_StencilRef = 0;
+    m_BlendFactor = {};
+
+    if (descriptorPool)
+        SetDescriptorPool(*descriptorPool);
+
+    return Result::SUCCESS;
+}
+
+NRI_INLINE Result CommandBufferD3D11::End() {
+    HRESULT hr = m_DeferredContext->FinishCommandList(FALSE, &m_CommandList);
+    NRI_RETURN_ON_BAD_HRESULT(&m_Device, hr, "ID3D11DeviceContext::FinishCommandList");
+
+    m_BindingState.UnbindAndReset(m_DeferredContext);
+
+    return Result::SUCCESS;
+}
+
+void CommandBufferD3D11::DiscardTextureReadbacks() {
+    for (const PendingTextureReadbackD3D11& pendingTextureReadback : m_PendingTextureReadbacks)
+        Destroy(pendingTextureReadback.textureReadback.texture);
+    m_PendingTextureReadbacks.clear();
 }

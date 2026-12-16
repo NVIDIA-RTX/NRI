@@ -5,10 +5,6 @@
 namespace nri {
 
 struct VideoSessionD3D12 final : public DebugNameBase {
-    inline VideoSessionD3D12(DeviceD3D12& device)
-        : m_Device(device) {
-    }
-
     inline DeviceD3D12& GetDevice() const {
         return m_Device;
     }
@@ -61,40 +57,43 @@ struct VideoSessionD3D12 final : public DebugNameBase {
 
         return static_cast<ID3D12VideoEncoderHeapBest*>(m_Heap.GetInterface());
     }
+#endif
 
+    inline VideoSessionD3D12(DeviceD3D12& device)
+        : m_Device(device) {
+    }
+
+#if NRI_ENABLE_AGILITY_SDK_SUPPORT
     D3D12_VIDEO_ENCODER_SEQUENCE_CONTROL_FLAGS UpdateEncodeGop(const D3D12_VIDEO_ENCODER_SEQUENCE_GOP_STRUCTURE& gop, VideoEncodeRateControlMode rateControlMode);
 #endif
 
-    //================================================================================================================
     // DebugNameBase
-    //================================================================================================================
 
-    void SetDebugName(const char* name) NRI_DEBUG_NAME_OVERRIDE {
+    inline void SetDebugName(const char* name) NRI_DEBUG_NAME_OVERRIDE {
         NRI_SET_D3D_DEBUG_OBJECT_NAME(m_Session, name);
         NRI_SET_D3D_DEBUG_OBJECT_NAME(m_Heap, name);
     }
 
-    //================================================================================================================
     // NRI
-    //================================================================================================================
 
-    Result Create(const VideoSessionDesc& videoSessionDesc);
     void Reset();
+    Result Create(const VideoSessionDesc& videoSessionDesc);
 
 private:
+    VideoSessionDesc m_Desc = {};
+    std::array<uint32_t, (size_t)VideoEncodeRateControlMode::MAX_NUM> m_EncodeSupportFlags = {}; // "D3D12_VIDEO_ENCODER_SUPPORT_FLAGS" per rate-control mode
     DeviceD3D12& m_Device;
     ComPtr<ID3D12Pageable> m_Session; // decoder or encoder
     ComPtr<ID3D12Pageable> m_Heap;
-    VideoSessionDesc m_Desc = {};
     uint32_t m_AV1FeatureFlags = 0;
     uint32_t m_AV1RequiredFeatureFlags = 0;
-    std::array<uint32_t, (size_t)VideoEncodeRateControlMode::MAX_NUM> m_EncodeSupportFlags = {}; // "D3D12_VIDEO_ENCODER_SUPPORT_FLAGS" per rate-control mode
     uint32_t m_RateControlModes = 0;
     bool m_BFrameSupported = false;
+
 #if NRI_ENABLE_AGILITY_SDK_SUPPORT
-    std::array<uint32_t, 5> m_EncodeGop = {}; // GOP length, P period, POC type, frame_num width, POC width (no native struct padding)
     bool m_EncodeGopInitialized = false;
     bool m_EncodeGopChangePending = false;
+    std::array<uint32_t, 5> m_EncodeGop = {}; // GOP length, P period, POC type, frame_num width, POC width (no native struct padding)
 #endif
 };
 

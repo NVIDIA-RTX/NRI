@@ -26,6 +26,10 @@ bool IsMetalFxSupportedMetal(NS::Object* device, UpscalerType type);     // "sup
 #endif
 
 struct UpscalerImpl final : public DebugNameBase {
+    inline Device& GetDevice() {
+        return m_Device;
+    }
+
     inline UpscalerImpl(Device& device, const CoreInterface& NRI)
         : m_Device(device)
         , m_iCore(NRI) {
@@ -33,18 +37,17 @@ struct UpscalerImpl final : public DebugNameBase {
 
     ~UpscalerImpl();
 
-    inline Device& GetDevice() {
-        return m_Device;
-    }
-
     Result Create(const UpscalerDesc& desc);
+
+    // NRI
+
     void GetUpscalerProps(UpscalerProps& upscalerProps) const;
     void CmdDispatchUpscale(CommandBuffer& commandBuffer, const DispatchUpscaleDesc& dispatchUpscaleDesc);
 
 private:
+    UpscalerDesc m_Desc = {};
     Device& m_Device;
     const CoreInterface& m_iCore;
-    UpscalerDesc m_Desc = {};
 
 #if (NRI_ENABLE_NIS_SDK || NRI_ENABLE_FFX_SDK || NRI_ENABLE_XESS_SDK || NRI_ENABLE_NGX_SDK || NRI_ENABLE_METAL_SUPPORT)
     union {

@@ -9,12 +9,6 @@
 namespace nri {
 
 struct QueueMetal final : public DebugNameBase {
-    inline QueueMetal(DeviceMetal& device)
-        : m_Device(device) {
-    }
-
-    ~QueueMetal();
-
     inline DeviceMetal& GetDevice() const {
         return m_Device;
     }
@@ -23,26 +17,39 @@ struct QueueMetal final : public DebugNameBase {
         return m_Queue;
     }
 
-    Result Create();
-    Result Create(MTL4::CommandQueue* queue);
-    Result Submit(const QueueSubmitDesc& queueSubmitDesc);
-    Result WaitIdle();
+    inline QueueMetal(DeviceMetal& device)
+        : m_Device(device) {
+    }
+
+    ~QueueMetal();
+
     void WaitForDrawable(CA::MetalDrawable* drawable, FenceMetal& acquireFence);
     void SignalDrawable(CA::MetalDrawable* drawable, FenceMetal& releaseFence);
-    void GetCalibratedTimestamps(uint64_t& timestampGPU, uint64_t& timestampCPU);
-    Result UploadHostMemoryToTexture(const UploadHostMemoryToTextureDesc* copyDescs, uint32_t copyDescNum);
-    Result ReadbackTextureToHostMemory(const ReadbackTextureToHostMemoryDesc* copyDescs, uint32_t copyDescNum);
+    Result Create();
+    Result Create(MTL4::CommandQueue* queue);
+    Result WaitIdle();
+
+    // DebugNameBase
+
     void SetDebugName(const char* name) NRI_DEBUG_NAME_OVERRIDE;
 
+    // NRI
+
+    void GetCalibratedTimestamps(uint64_t& timestampGPU, uint64_t& timestampCPU);
+    Result Submit(const QueueSubmitDesc& queueSubmitDesc);
+    Result UploadHostMemoryToTexture(const UploadHostMemoryToTextureDesc* copyDescs, uint32_t copyDescNum);
+    Result ReadbackTextureToHostMemory(const ReadbackTextureToHostMemoryDesc* copyDescs, uint32_t copyDescNum);
+
 private:
+    void TrimTransfer();
     Result Finalize();
     Result Commit(const MTL4::CommandBuffer* const* commandBuffers, uint32_t commandBufferNum); // under "m_Lock"
-    uint64_t SignalIdle(uint64_t& commitNum);                                                   // under "m_Lock"
     Result WaitForSignal(uint64_t value, uint64_t commitNum);
     Result BeginTransfer(uint64_t stagingSize, MTL4::ComputeCommandEncoder*& encoder);
     Result EndTransfer();
-    void TrimTransfer();
+    uint64_t SignalIdle(uint64_t& commitNum);                                                   // under "m_Lock"
 
+private:
     DeviceMetal& m_Device;
     MTL4::CommandQueue* m_Queue = nullptr;
     MTL::SharedEvent* m_IdleEvent = nullptr;

@@ -21,9 +21,6 @@ struct HostCopyContextWGPU {
 };
 
 struct DeviceWGPU final : public DeviceBase {
-    DeviceWGPU(const CallbackInterface& callbacks, const AllocationCallbacks& allocationCallbacks);
-    ~DeviceWGPU();
-
     inline operator WGPUDevice() const {
         return m_Device;
     }
@@ -44,10 +41,6 @@ struct DeviceWGPU final : public DeviceBase {
         return m_iCore;
     }
 
-    inline const DeviceDesc& GetDesc() const override {
-        return m_Desc;
-    }
-
     inline const VKBindingOffsets& GetBindingOffsets() const {
         return m_BindingOffsets;
     }
@@ -56,15 +49,25 @@ struct DeviceWGPU final : public DeviceBase {
         return m_IsTimestampQueryInsidePassesSupported;
     }
 
-    void Destruct() override;
-    Result Create(const DeviceCreationDesc& deviceCreationDesc);
-    FormatSupportBits GetFormatSupport(Format format) const;
-
     template <typename Implementation, typename Interface, typename... Args>
     [[nodiscard]] inline Result CreateImplementation(Interface*& entity, Args&&... args) {
         return nri::CreateImplementation(GetAllocationCallbacks(), entity, Allocate<Implementation>(GetAllocationCallbacks(), *this), std::forward<Args>(args)...);
     }
 
+    DeviceWGPU(const CallbackInterface& callbacks, const AllocationCallbacks& allocationCallbacks);
+    ~DeviceWGPU();
+
+    void WriteBuffer(WGPUBuffer buffer, uint64_t offset, const void* data, size_t size);
+    Result Create(const DeviceCreationDesc& deviceCreationDesc);
+    Result ReadBufferWords(WGPUBuffer buffer, const uint64_t* offsets, uint32_t wordNum, uint8_t* data);
+
+    // DeviceBase
+
+    inline const DeviceDesc& GetDesc() const override {
+        return m_Desc;
+    }
+
+    void Destruct() override;
     Result FillFunctionTable(CoreInterface& table) const override;
     Result FillFunctionTable(HelperInterface& table) const override;
     Result FillFunctionTable(LowLatencyInterface& table) const override;
@@ -78,37 +81,39 @@ struct DeviceWGPU final : public DeviceBase {
     Result FillFunctionTable(ImguiInterface& table) const override;
 #endif
 
+    // NRI
+
     Result GetQueue(QueueType queueType, uint32_t queueIndex, Queue*& queue);
     Result WaitIdle();
-    void WriteBuffer(WGPUBuffer buffer, uint64_t offset, const void* data, size_t size);
-    Result ReadBufferWords(WGPUBuffer buffer, const uint64_t* offsets, uint32_t wordNum, uint8_t* data);
     Result UploadHostMemoryToTexture(const UploadHostMemoryToTextureDesc* copyDescs, uint32_t copyDescNum);
     Result ReadbackTextureToHostMemory(const ReadbackTextureToHostMemoryDesc* copyDescs, uint32_t copyDescNum);
+    FormatSupportBits GetFormatSupport(Format format) const;
+
+private:
+    void ReleaseHostCopyContext(HostCopyContextWGPU& context);
+    void FillDesc(const AdapterDesc& adapterDesc);
+    Result AcquireHostCopyContext(HostCopyContextWGPU*& context);
+    Result EnsureReadbackBuffer(HostCopyContextWGPU& context, uint64_t size);
+    Result CreateInstanceAndDevice(const DeviceCreationDesc& deviceCreationDesc);
+    HostCopyLayoutWGPU GetHostCopyLayout(const TextureWGPU& texture, const TextureRegionDesc& region, uint64_t& offset, bool alignForBufferCopy) const;
 
 private:
     friend struct QueueWGPU;
 
-    HostCopyLayoutWGPU GetHostCopyLayout(const TextureWGPU& texture, const TextureRegionDesc& region, uint64_t& offset, bool alignForBufferCopy) const;
-    Result AcquireHostCopyContext(HostCopyContextWGPU*& context);
-    void ReleaseHostCopyContext(HostCopyContextWGPU& context);
-    Result EnsureReadbackBuffer(HostCopyContextWGPU& context, uint64_t size);
-    Result CreateInstanceAndDevice(const DeviceCreationDesc& deviceCreationDesc);
-    void FillDesc(const AdapterDesc& adapterDesc);
-
 private:
     std::array<Vector<QueueWGPU*>, (size_t)QueueType::MAX_NUM> m_QueueFamilies;
     Vector<HostCopyContextWGPU*> m_HostCopyContexts;
-    CoreInterface m_iCore = {};
     DeviceDesc m_Desc = {};
+    CoreInterface m_iCore = {};
+    Lock m_QueueLock;
+    Lock m_HostCopyContextLock;
+    VKBindingOffsets m_BindingOffsets = {};
     WGPUInstance m_Instance = nullptr;
     WGPUAdapter m_Adapter = nullptr;
     WGPUDevice m_Device = nullptr;
     WGPUQueue m_Queue = nullptr;
-    VKBindingOffsets m_BindingOffsets = {};
     bool m_IsTimestampQueryInsidePassesSupported = false;
     bool m_IsSubgroupsSupported = false;
-    Lock m_QueueLock;
-    Lock m_HostCopyContextLock;
 };
 
 } // namespace nri

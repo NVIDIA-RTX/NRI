@@ -431,6 +431,62 @@ static bool CanUseSmallAlignment(const D3D12_RESOURCE_DESC1& desc, const FormatP
     return totalTiles <= 16;
 }
 
+constexpr std::array<D3D12_HEAP_TYPE, (size_t)MemoryLocation::MAX_NUM> g_HeapTypes = {
+    D3D12_HEAP_TYPE_DEFAULT, // DEVICE
+#if NRI_ENABLE_AGILITY_SDK_SUPPORT
+    D3D12_HEAP_TYPE_GPU_UPLOAD, // DEVICE_UPLOAD (Prerequisite: "D3D12_FEATURE_D3D12_OPTIONS16")
+#else
+    D3D12_HEAP_TYPE_UPLOAD, // DEVICE_UPLOAD (silent fallback to HOST_UPLOAD)
+#endif
+    D3D12_HEAP_TYPE_UPLOAD,   // HOST_UPLOAD
+    D3D12_HEAP_TYPE_READBACK, // HOST_READBACK
+};
+NRI_VALIDATE_ARRAY(g_HeapTypes);
+
+NRI_INLINE Result BindBufferMemoryD3D12(const BindBufferMemoryDesc* descs, uint32_t descNum) {
+    for (uint32_t i = 0; i < descNum; i++) {
+        const BindBufferMemoryDesc& desc = descs[i];
+        Result result = ((BufferD3D12*)desc.buffer)->BindMemory(*(MemoryD3D12*)desc.memory, desc.memoryOffset);
+        if (result != Result::SUCCESS)
+            return result;
+    }
+
+    return Result::SUCCESS;
+}
+
+NRI_INLINE Result BindTextureMemoryD3D12(const BindTextureMemoryDesc* descs, uint32_t descNum) {
+    for (uint32_t i = 0; i < descNum; i++) {
+        const BindTextureMemoryDesc& desc = descs[i];
+        Result result = ((TextureD3D12*)desc.texture)->BindMemory(*(MemoryD3D12*)desc.memory, desc.memoryOffset);
+        if (result != Result::SUCCESS)
+            return result;
+    }
+
+    return Result::SUCCESS;
+}
+
+NRI_INLINE Result BindAccelerationStructureMemoryD3D12(const BindAccelerationStructureMemoryDesc* descs, uint32_t descNum) {
+    for (uint32_t i = 0; i < descNum; i++) {
+        const BindAccelerationStructureMemoryDesc& desc = descs[i];
+        Result result = ((AccelerationStructureD3D12*)desc.accelerationStructure)->BindMemory(*(MemoryD3D12*)desc.memory, desc.memoryOffset);
+        if (result != Result::SUCCESS)
+            return result;
+    }
+
+    return Result::SUCCESS;
+}
+
+NRI_INLINE Result BindMicromapMemoryD3D12(const BindMicromapMemoryDesc* descs, uint32_t descNum) {
+    for (uint32_t i = 0; i < descNum; i++) {
+        const BindMicromapMemoryDesc& desc = descs[i];
+        Result result = ((MicromapD3D12*)desc.micromap)->BindMemory(*(MemoryD3D12*)desc.memory, desc.memoryOffset);
+        if (result != Result::SUCCESS)
+            return result;
+    }
+
+    return Result::SUCCESS;
+}
+
 DeviceD3D12::DeviceD3D12(const CallbackInterface& callbacks, const AllocationCallbacks& allocationCallbacks)
     : DeviceBase(callbacks, allocationCallbacks)
     , m_DescriptorHeaps(GetStdAllocator())
@@ -479,6 +535,176 @@ DeviceD3D12::~DeviceD3D12() {
 #if NRI_ENABLE_NVAPI
     if (HasNvExt() && m_CallbackHandle)
         NvAPI_D3D12_UnregisterRaytracingValidationMessageCallback(m_Device, m_CallbackHandle);
+#endif
+}
+
+void DeviceD3D12::FreeDescriptorHandle(const DescriptorHandle& descriptorHandle) {
+    ExclusiveScope lock(m_FreeDescriptorLocks[descriptorHandle.heapType]);
+
+    auto& freeDescriptors = m_FreeDescriptors[descriptorHandle.heapType];
+    freeDescriptors.push_back(descriptorHandle);
+}
+
+void DeviceD3D12::GetResourceDesc(const BufferDesc& bufferDesc, D3D12_RESOURCE_DESC1& desc) const {
+    desc = {};
+    desc.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER;
+    desc.Width = bufferDesc.size;
+    desc.Height = 1;
+    desc.DepthOrArraySize = 1;
+    desc.MipLevels = 1;
+    desc.SampleDesc.Count = 1;
+    desc.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
+    desc.Flags = GetBufferFlags(bufferDesc.usage);
+
+#if NRI_ENABLE_AGILITY_SDK_SUPPORT
+    if (m_TightAlignmentTier != 0 && !(bufferDesc.usage & BufferUsageBits::SPARSE)) {
+        desc.Flags |= D3D12_RESOURCE_FLAG_USE_TIGHT_ALIGNMENT;
+
+        // Tight buffer alignment may be smaller than AS and micromap address requirements
+        if (bufferDesc.usage & BufferUsageBits::ACCELERATION_STRUCTURE_STORAGE)
+            desc.Alignment = D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BYTE_ALIGNMENT;
+
+        if (bufferDesc.usage & BufferUsageBits::MICROMAP_STORAGE)
+            desc.Alignment = std::max(desc.Alignment, (uint64_t)D3D12_RAYTRACING_OPACITY_MICROMAP_ARRAY_BYTE_ALIGNMENT);
+    }
+#endif
+}
+
+void DeviceD3D12::GetResourceDesc(const TextureDesc& textureDesc, D3D12_RESOURCE_DESC1& desc) const {
+    const FormatProps& formatProps = GetFormatProps(textureDesc.format);
+    const DxgiFormat& dxgiFormat = GetDxgiFormat(textureDesc.format);
+
+    desc = {};
+    desc.Dimension = GetResourceDimension(textureDesc.type);
+    desc.Width = Align(textureDesc.width, formatProps.blockWidth);
+    desc.Height = Align(std::max(textureDesc.height, (Dim_t)1), formatProps.blockHeight);
+    desc.DepthOrArraySize = std::max(textureDesc.type == TextureType::TEXTURE_3D ? textureDesc.depth : textureDesc.layerNum, (Dim_t)1);
+    desc.MipLevels = std::max(textureDesc.mipNum, (Dim_t)1);
+    desc.Format = (textureDesc.usage & TextureUsageBits::SHADING_RATE_ATTACHMENT) ? dxgiFormat.typed : dxgiFormat.typeless;
+    desc.SampleDesc.Count = std::max(textureDesc.sampleNum, (Sample_t)1);
+    desc.Layout = D3D12_TEXTURE_LAYOUT_UNKNOWN;
+    desc.Flags = GetTextureFlags(textureDesc.usage);
+
+    if (textureDesc.sharingMode == SharingMode::SIMULTANEOUS)
+        desc.Flags |= D3D12_RESOURCE_FLAG_ALLOW_SIMULTANEOUS_ACCESS;
+
+    // https://learn.microsoft.com/en-us/windows/win32/api/d3d12/ne-d3d12-d3d12_texture_layout
+    if (textureDesc.usage & TextureUsageBits::SPARSE) {
+        desc.Layout = D3D12_TEXTURE_LAYOUT_64KB_UNDEFINED_SWIZZLE;
+
+        return;
+    }
+
+    // https://github.com/microsoft/DirectX-Specs/blob/master/d3d/D3D12TightPlacedResourceAlignment.md
+#if NRI_ENABLE_AGILITY_SDK_SUPPORT
+    if (m_TightAlignmentTier > 1)
+        desc.Flags |= D3D12_RESOURCE_FLAG_USE_TIGHT_ALIGNMENT;
+    else
+#endif
+    {
+        if (CanUseSmallAlignment(desc, formatProps))
+            desc.Alignment = desc.SampleDesc.Count > 1 ? D3D12_SMALL_MSAA_RESOURCE_PLACEMENT_ALIGNMENT : D3D12_SMALL_RESOURCE_PLACEMENT_ALIGNMENT;
+    }
+}
+
+void DeviceD3D12::GetMemoryDesc(MemoryLocation memoryLocation, const D3D12_RESOURCE_DESC1& resourceDesc, MemoryDesc& memoryDesc) const {
+    D3D12_HEAP_TYPE heapType = GetHeapType(memoryLocation);
+    D3D12_HEAP_FLAGS heapFlags = D3D12_HEAP_FLAG_ALLOW_ALL_BUFFERS_AND_TEXTURES;
+    bool isRTorDS = resourceDesc.Flags & (D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET | D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL);
+    bool mustBeDedicated = false;
+    if (m_Desc.tiers.memory == 0) {
+        if (resourceDesc.Dimension == D3D12_RESOURCE_DIMENSION_BUFFER)
+            heapFlags = D3D12_HEAP_FLAG_ALLOW_ONLY_BUFFERS;
+        else if (isRTorDS) {
+            heapFlags = D3D12_HEAP_FLAG_ALLOW_ONLY_RT_DS_TEXTURES;
+            mustBeDedicated = resourceDesc.Layout != D3D12_TEXTURE_LAYOUT_64KB_UNDEFINED_SWIZZLE; // sparse textures share heap tiles
+        } else
+            heapFlags = D3D12_HEAP_FLAG_ALLOW_ONLY_NON_RT_DS_TEXTURES;
+    }
+
+    // Not "1" - "offset" is not needed (we always pass 1 resource, not an array)
+    // Not "2" - "D3D12_RESOURCE_DESC1" is not in use
+    // Not "3" - no castable formats
+    D3D12_RESOURCE_ALLOCATION_INFO resourceAllocationInfo = m_Device->GetResourceAllocationInfo(NODE_MASK, 1, (D3D12_RESOURCE_DESC*)&resourceDesc);
+    NRI_CHECK(resourceAllocationInfo.SizeInBytes != UINT64_MAX, "Invalid arg?");
+
+    MemoryTypeInfo memoryTypeInfo = {};
+    memoryTypeInfo.heapFlags = (uint16_t)heapFlags;
+    memoryTypeInfo.heapType = (uint8_t)heapType;
+    memoryTypeInfo.mustBeDedicated = mustBeDedicated;
+
+    memoryDesc = {};
+    memoryDesc.size = resourceAllocationInfo.SizeInBytes;
+    memoryDesc.alignment = (uint32_t)std::max(resourceAllocationInfo.Alignment, resourceDesc.Alignment); // allocation queries may return less than the requested alignment floor
+    memoryDesc.type = Pack(memoryTypeInfo);
+    memoryDesc.mustBeDedicated = mustBeDedicated;
+}
+
+void DeviceD3D12::GetAccelerationStructurePrebuildInfo(const AccelerationStructureDesc& accelerationStructureDesc, D3D12_RAYTRACING_ACCELERATION_STRUCTURE_PREBUILD_INFO& prebuildInfo) const {
+    // Scratch memory
+    uint32_t geometryNum = 0;
+    uint32_t micromapNum = 0;
+
+    if (accelerationStructureDesc.type == AccelerationStructureType::BOTTOM_LEVEL) {
+        geometryNum = accelerationStructureDesc.geometryOrInstanceNum;
+
+        for (uint32_t i = 0; i < geometryNum; i++) {
+            const BottomLevelGeometryDesc& geometryDesc = accelerationStructureDesc.geometries[i];
+            if (geometryDesc.type == BottomLevelGeometryType::TRIANGLES && geometryDesc.triangles.micromap)
+                micromapNum++;
+        }
+    }
+
+    Scratch<D3D12_RAYTRACING_GEOMETRY_DESC> geometryDescs = NRI_ALLOCATE_SCRATCH(*this, D3D12_RAYTRACING_GEOMETRY_DESC, geometryNum);
+    Scratch<D3D12_RAYTRACING_GEOMETRY_TRIANGLES_DESC> trianglesDescs = NRI_ALLOCATE_SCRATCH(*this, D3D12_RAYTRACING_GEOMETRY_TRIANGLES_DESC, micromapNum);
+    Scratch<D3D12_RAYTRACING_GEOMETRY_OMM_LINKAGE_DESC> ommDescs = NRI_ALLOCATE_SCRATCH(*this, D3D12_RAYTRACING_GEOMETRY_OMM_LINKAGE_DESC, micromapNum);
+
+    D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_INPUTS accelerationStructureInputs = {};
+    accelerationStructureInputs.Type = GetAccelerationStructureType(accelerationStructureDesc.type);
+    accelerationStructureInputs.Flags = GetAccelerationStructureFlags(accelerationStructureDesc.flags);
+    accelerationStructureInputs.NumDescs = accelerationStructureDesc.geometryOrInstanceNum;
+    accelerationStructureInputs.DescsLayout = D3D12_ELEMENTS_LAYOUT_ARRAY; // TODO: "D3D12_ELEMENTS_LAYOUT_ARRAY_OF_POINTERS" support?
+
+    if (accelerationStructureDesc.type == AccelerationStructureType::BOTTOM_LEVEL) {
+        accelerationStructureInputs.pGeometryDescs = geometryDescs;
+        ConvertBottomLevelGeometries(accelerationStructureDesc.geometries, geometryNum, geometryDescs, trianglesDescs, ommDescs);
+    }
+
+    m_Device->GetRaytracingAccelerationStructurePrebuildInfo(&accelerationStructureInputs, &prebuildInfo);
+}
+
+void DeviceD3D12::GetMicromapPrebuildInfo(const MicromapDesc& micromapDesc, D3D12_RAYTRACING_ACCELERATION_STRUCTURE_PREBUILD_INFO& prebuildInfo) const {
+#if NRI_ENABLE_AGILITY_SDK_SUPPORT
+    Scratch<D3D12_RAYTRACING_OPACITY_MICROMAP_HISTOGRAM_ENTRY> usages = NRI_ALLOCATE_SCRATCH(*this, D3D12_RAYTRACING_OPACITY_MICROMAP_HISTOGRAM_ENTRY, micromapDesc.usageNum);
+    for (uint32_t i = 0; i < micromapDesc.usageNum; i++) {
+        const MicromapUsageDesc& in = micromapDesc.usages[i];
+
+        D3D12_RAYTRACING_OPACITY_MICROMAP_HISTOGRAM_ENTRY& out = usages[i];
+        out = {};
+        out.Count = in.triangleNum;
+        out.SubdivisionLevel = in.subdivisionLevel;
+        out.Format = (D3D12_RAYTRACING_OPACITY_MICROMAP_FORMAT)in.format;
+    }
+
+    D3D12_RAYTRACING_OPACITY_MICROMAP_ARRAY_DESC opacityMicromapArrayDesc = {};
+    opacityMicromapArrayDesc.NumOmmHistogramEntries = micromapDesc.usageNum;
+    opacityMicromapArrayDesc.pOmmHistogram = usages;
+
+    // Not dereferenced, but may be checked for null: dummy non-zero values stand for the build's buffers (DXR spec, "GetRaytracingAccelerationStructurePrebuildInfo")
+    opacityMicromapArrayDesc.InputBuffer = 256;
+    opacityMicromapArrayDesc.PerOmmDescs.StartAddress = 256;
+    opacityMicromapArrayDesc.PerOmmDescs.StrideInBytes = sizeof(MicromapTriangle);
+
+    D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_INPUTS accelerationStructureInputs = {};
+    accelerationStructureInputs.Type = D3D12_RAYTRACING_ACCELERATION_STRUCTURE_TYPE_OPACITY_MICROMAP_ARRAY;
+    accelerationStructureInputs.Flags = GetMicromapFlags(micromapDesc.flags);
+    accelerationStructureInputs.NumDescs = 1;
+    accelerationStructureInputs.DescsLayout = D3D12_ELEMENTS_LAYOUT_ARRAY; // TODO: "D3D12_ELEMENTS_LAYOUT_ARRAY_OF_POINTERS" support?
+    accelerationStructureInputs.pOpacityMicromapArrayDesc = &opacityMicromapArrayDesc;
+
+    m_Device->GetRaytracingAccelerationStructurePrebuildInfo(&accelerationStructureInputs, &prebuildInfo);
+#else
+    MaybeUnused(micromapDesc, prebuildInfo);
 #endif
 }
 
@@ -738,41 +964,655 @@ Result DeviceD3D12::Create(const DeviceCreationDesc& desc, const DeviceCreationD
     return FillFunctionTable(m_iCore);
 }
 
-HRESULT DeviceD3D12::CreateVma() {
-    uint32_t flags = (IsMemoryZeroInitializationEnabled() ? 0 : D3D12MA::ALLOCATOR_FLAG_DEFAULT_POOLS_NOT_ZEROED)
-        // NRI uses "tight alignment" under the hood
-        | (m_TightAlignmentTier != 0 ? D3D12MA::ALLOCATOR_FLAG_DONT_PREFER_SMALL_BUFFERS_COMMITTED : 0)
-        // TODO: the doc says "you should always use this flag", but D3D12MA could do better and respect "heap alignment" in "D3D12MA::AllocateMemory"
-        // The presence of this flag can trigger a "wrong alignment" issue if a "Memory" is created via "AllocateMemory(useVMA = true)" and a big MSAA texture gets placed into it.
-        // "D3D12MA::ALLOCATION_FLAG_COMMITTED" could be applied on an allocation inside "AllocateMemory", but it ruins the idea of using VMA for "AllocateMemory"
-        // | D3D12MA::ALLOCATOR_FLAG_MSAA_TEXTURES_ALWAYS_COMMITTED
-        // TODO: currently broken on D3D12MA side. Most likely not needed at all, because NRI passes proper "alignment" and "tight alignment" flag
-        | D3D12MA::ALLOCATOR_FLAG_DONT_USE_TIGHT_ALIGNMENT;
+Result DeviceD3D12::CreateDefaultDrawSignatures(const PipelineLayoutD3D12& pipelineLayout) {
+    ExclusiveScope lock(m_CommandSignatureLock);
 
-    D3D12MA::ALLOCATION_CALLBACKS allocationCallbacks = {};
-    allocationCallbacks.pPrivateData = (void*)&GetAllocationCallbacks();
-    allocationCallbacks.pAllocate = vmaAllocate;
-    allocationCallbacks.pFree = vmaFree;
+    ID3D12RootSignature* rootSignature = pipelineLayout;
 
-    D3D12MA::ALLOCATOR_DESC allocatorDesc = {};
-    allocatorDesc.pDevice = m_Device;
-    allocatorDesc.pAdapter = m_Adapter;
-    allocatorDesc.Flags = (D3D12MA::ALLOCATOR_FLAGS)flags;
-    allocatorDesc.PreferredBlockSize = 0; // = "D3D12MA_DEFAULT_BLOCK_SIZE"
+    // Draw parameters
+    bool enableDrawParametersEmulation = pipelineLayout.IsDrawParametersEmulationEnabled();
+    uint32_t drawParametersRootConstantIndex = enableDrawParametersEmulation ? pipelineLayout.GetDrawParametersRootConstantIndex() : ROOT_CONSTANT_UNUSED;
+    uint32_t drawStride = enableDrawParametersEmulation ? sizeof(DrawBaseDesc) : sizeof(DrawDesc);
+    uint32_t drawIndexedStride = enableDrawParametersEmulation ? sizeof(DrawIndexedBaseDesc) : sizeof(DrawIndexedDesc);
 
-    if (!GetAllocationCallbacks().disable3rdPartyAllocationCallbacks)
-        allocatorDesc.pAllocationCallbacks = &allocationCallbacks;
+    // Draw index
+    bool enableDrawIndexEmulation = pipelineLayout.IsDrawIndexEmulationEnabled();
+    uint32_t drawIndexRootConstantIndex = enableDrawIndexEmulation ? pipelineLayout.GetDrawIndexRootConstantIndex() : ROOT_CONSTANT_UNUSED;
 
-    return D3D12MA::CreateAllocator(&allocatorDesc, &m_Vma);
+    // Draw signature
+    ComPtr<ID3D12CommandSignature> drawCommandSignature = CreateCommandSignature(D3D12_INDIRECT_ARGUMENT_TYPE_DRAW, drawStride, rootSignature, drawParametersRootConstantIndex, drawIndexRootConstantIndex);
+    if (!drawCommandSignature)
+        return Result::FAILURE;
+
+    auto key = HashRootSignatureAndStride(rootSignature, drawStride);
+    m_DrawCommandSignatures.emplace(key, drawCommandSignature);
+
+    ComPtr<ID3D12CommandSignature> drawIndexedCommandSignature = CreateCommandSignature(D3D12_INDIRECT_ARGUMENT_TYPE_DRAW_INDEXED, drawIndexedStride, rootSignature, drawParametersRootConstantIndex, drawIndexRootConstantIndex);
+    if (!drawIndexedCommandSignature)
+        return Result::FAILURE;
+
+    key = HashRootSignatureAndStride(rootSignature, drawIndexedStride);
+    m_DrawIndexedCommandSignatures.emplace(key, drawIndexedCommandSignature);
+
+    return Result::SUCCESS;
 }
 
-HRESULT DeviceD3D12::CheckFeatureSupport(D3D12_FEATURE feature, void* data, uint32_t size) const {
-#if NRI_ENABLE_AGILITY_SDK_SUPPORT
-    if (m_Version >= 16)
-        return m_Device->CheckFeatureSupport1(feature, data, size, NRI_AGILITY_SDK_VERSION_MAJOR);
-#endif
+Result DeviceD3D12::GetDescriptorHandle(D3D12_DESCRIPTOR_HEAP_TYPE type, DescriptorHandle& descriptorHandle) {
+    ExclusiveScope lock1(m_FreeDescriptorLocks[type]);
 
-    return m_Device->CheckFeatureSupport(feature, data, size);
+    descriptorHandle = {};
+
+    // Create a new descriptor heap if there is no a free descriptor
+    auto& freeDescriptors = m_FreeDescriptors[type];
+    if (freeDescriptors.empty()) {
+        ExclusiveScope lock2(m_DescriptorHeapLock);
+
+        // Can't create a new heap because the index doesn't fit into "DESCRIPTOR_HANDLE_HEAP_INDEX_BIT_NUM" bits
+        size_t heapIndex = m_DescriptorHeaps.size();
+        if (heapIndex >= (1 << DESCRIPTOR_HANDLE_HEAP_INDEX_BIT_NUM))
+            return Result::OUT_OF_MEMORY;
+
+        // Create a new batch of descriptors
+        D3D12_DESCRIPTOR_HEAP_DESC desc = {};
+        desc.Type = type;
+        desc.NumDescriptors = DESCRIPTORS_BATCH_SIZE;
+        desc.Flags = D3D12_DESCRIPTOR_HEAP_FLAG_NONE;
+        desc.NodeMask = NODE_MASK;
+
+        ComPtr<ID3D12DescriptorHeap> descriptorHeap;
+        HRESULT hr = m_Device->CreateDescriptorHeap(&desc, IID_PPV_ARGS(&descriptorHeap));
+        NRI_RETURN_ON_BAD_HRESULT(this, hr, "ID3D12Device::CreateDescriptorHeap");
+
+        DescriptorHeapDescD3D12 descriptorHeapDesc = {};
+        descriptorHeapDesc.heap = descriptorHeap;
+        descriptorHeapDesc.baseHandleCPU = descriptorHeap->GetCPUDescriptorHandleForHeapStart().ptr;
+        descriptorHeapDesc.descriptorSize = m_Device->GetDescriptorHandleIncrementSize(type);
+        m_DescriptorHeaps.push_back(descriptorHeapDesc);
+
+        // Add the new batch of free descriptors
+        freeDescriptors.reserve(desc.NumDescriptors);
+
+        for (uint32_t i = 0; i < desc.NumDescriptors; i++) {
+            DescriptorHandle handle = {};
+            handle.heapType = type;
+            handle.heapIndex = heapIndex;
+            handle.heapOffsetPlusOne = i + 1;
+
+            freeDescriptors.push_back(handle);
+        }
+    }
+
+    // Reserve and return one descriptor
+    descriptorHandle = freeDescriptors.back();
+    freeDescriptors.pop_back();
+
+    return Result::SUCCESS;
+}
+
+D3D12_HEAP_TYPE DeviceD3D12::GetHeapType(MemoryLocation memoryLocation) const {
+    if (memoryLocation == MemoryLocation::DEVICE_UPLOAD && m_Desc.memory.deviceUploadHeapSize == 0)
+        memoryLocation = MemoryLocation::HOST_UPLOAD;
+
+    return g_HeapTypes[(size_t)memoryLocation];
+}
+
+DescriptorHandleCPU DeviceD3D12::GetDescriptorHandleCPU(const DescriptorHandle& descriptorHandle) {
+    ExclusiveScope lock(m_DescriptorHeapLock);
+
+    const DescriptorHeapDescD3D12& descriptorHeapDesc = m_DescriptorHeaps[descriptorHandle.heapIndex];
+    DescriptorHandleCPU descriptorHandleCPU = descriptorHeapDesc.baseHandleCPU + (descriptorHandle.heapOffsetPlusOne - 1) * descriptorHeapDesc.descriptorSize;
+
+    return descriptorHandleCPU;
+}
+
+ID3D12CommandSignature* DeviceD3D12::GetDrawCommandSignature(const PipelineLayoutD3D12* pipelineLayout, uint32_t stride) {
+    ExclusiveScope lock(m_CommandSignatureLock);
+
+    ID3D12RootSignature* rootSignature = *pipelineLayout;
+    auto key = HashRootSignatureAndStride(rootSignature, stride);
+    auto commandSignatureIt = m_DrawCommandSignatures.find(key);
+    if (commandSignatureIt != m_DrawCommandSignatures.end())
+        return commandSignatureIt->second;
+
+    bool enableDrawParametersEmulation = pipelineLayout->IsDrawParametersEmulationEnabled();
+    bool enableDrawIndexEmulation = pipelineLayout->IsDrawIndexEmulationEnabled();
+    uint32_t drawParametersRootConstantIndex = enableDrawParametersEmulation ? pipelineLayout->GetDrawParametersRootConstantIndex() : ROOT_CONSTANT_UNUSED;
+    uint32_t drawIndexRootConstantIndex = enableDrawIndexEmulation ? pipelineLayout->GetDrawIndexRootConstantIndex() : ROOT_CONSTANT_UNUSED;
+    ComPtr<ID3D12CommandSignature> commandSignature = CreateCommandSignature(D3D12_INDIRECT_ARGUMENT_TYPE_DRAW, stride, rootSignature, drawParametersRootConstantIndex, drawIndexRootConstantIndex);
+    m_DrawCommandSignatures[key] = commandSignature;
+
+    return commandSignature;
+}
+
+ID3D12CommandSignature* DeviceD3D12::GetDrawIndexedCommandSignature(const PipelineLayoutD3D12* pipelineLayout, uint32_t stride) {
+    ExclusiveScope lock(m_CommandSignatureLock);
+
+    ID3D12RootSignature* rootSignature = *pipelineLayout;
+    auto key = HashRootSignatureAndStride(rootSignature, stride);
+    auto commandSignatureIt = m_DrawIndexedCommandSignatures.find(key);
+    if (commandSignatureIt != m_DrawIndexedCommandSignatures.end())
+        return commandSignatureIt->second;
+
+    bool enableDrawParametersEmulation = pipelineLayout->IsDrawParametersEmulationEnabled();
+    bool enableDrawIndexEmulation = pipelineLayout->IsDrawIndexEmulationEnabled();
+    uint32_t drawParametersRootConstantIndex = enableDrawParametersEmulation ? pipelineLayout->GetDrawParametersRootConstantIndex() : ROOT_CONSTANT_UNUSED;
+    uint32_t drawIndexRootConstantIndex = enableDrawIndexEmulation ? pipelineLayout->GetDrawIndexRootConstantIndex() : ROOT_CONSTANT_UNUSED;
+    ComPtr<ID3D12CommandSignature> commandSignature = CreateCommandSignature(D3D12_INDIRECT_ARGUMENT_TYPE_DRAW_INDEXED, stride, rootSignature, drawParametersRootConstantIndex, drawIndexRootConstantIndex);
+    m_DrawIndexedCommandSignatures[key] = commandSignature;
+
+    return commandSignature;
+}
+
+ID3D12CommandSignature* DeviceD3D12::GetDrawMeshCommandSignature(uint32_t stride) {
+    ExclusiveScope lock(m_CommandSignatureLock);
+
+    auto commandSignatureIt = m_DrawMeshCommandSignatures.find(stride);
+    if (commandSignatureIt != m_DrawMeshCommandSignatures.end())
+        return commandSignatureIt->second;
+
+    ComPtr<ID3D12CommandSignature> commandSignature = CreateCommandSignature(D3D12_INDIRECT_ARGUMENT_TYPE_DISPATCH_MESH, stride, nullptr, ROOT_CONSTANT_UNUSED, ROOT_CONSTANT_UNUSED);
+    m_DrawMeshCommandSignatures[stride] = commandSignature;
+
+    return commandSignature;
+}
+
+ID3D12CommandSignature* DeviceD3D12::GetDispatchRaysCommandSignature() const {
+    return m_DispatchRaysCommandSignature.GetInterface();
+}
+
+ID3D12CommandSignature* DeviceD3D12::GetDispatchCommandSignature() const {
+    return m_DispatchCommandSignature.GetInterface();
+}
+
+void DeviceD3D12::Destruct() {
+    Destroy(GetAllocationCallbacks(), this);
+}
+
+Result DeviceD3D12::ReportDeviceLostInfo(DeviceLostDump& deviceLostDump) {
+    deviceLostDump = {};
+
+    ID3D12Device* nativeDevice = GetNativeObject();
+    HRESULT deviceRemovedReason = nativeDevice->GetDeviceRemovedReason();
+    if (deviceRemovedReason != S_OK) {
+        NRI_REPORT_DEVICE_LOST_INFO(this, "[DeviceLost] GetDeviceRemovedReason: 0x%08X, result=%d", (uint32_t)deviceRemovedReason, (int32_t)GetResultFromHRESULT(deviceRemovedReason));
+        ReportDred(nativeDevice);
+    }
+
+    return Result::SUCCESS;
+}
+
+NRI_INLINE Result DeviceD3D12::CreateCommittedBuffer(MemoryLocation memoryLocation, float priority, const BufferDesc& bufferDesc, Buffer*& buffer) {
+    Result result = CreateImplementation<BufferD3D12>(buffer, bufferDesc);
+
+    if (result == Result::SUCCESS)
+        result = ((BufferD3D12*)buffer)->Allocate(memoryLocation, priority, true);
+
+    if (result != Result::SUCCESS) {
+        Destroy((BufferD3D12*)buffer);
+        buffer = nullptr;
+    }
+
+    return result;
+}
+
+NRI_INLINE Result DeviceD3D12::CreateCommittedTexture(MemoryLocation memoryLocation, float priority, const TextureDesc& textureDesc, Texture*& texture) {
+    Result result = CreateImplementation<TextureD3D12>(texture, textureDesc);
+
+    if (result == Result::SUCCESS)
+        result = ((TextureD3D12*)texture)->Allocate(memoryLocation, priority, true);
+
+    if (result != Result::SUCCESS) {
+        Destroy((TextureD3D12*)texture);
+        texture = nullptr;
+    }
+
+    return result;
+}
+
+NRI_INLINE Result DeviceD3D12::CreatePlacedBuffer(Memory* memory, uint64_t offset, const BufferDesc& bufferDesc, Buffer*& buffer) {
+    Result result = CreateImplementation<BufferD3D12>(buffer, bufferDesc);
+
+    if (result == Result::SUCCESS) {
+        if (memory)
+            result = ((BufferD3D12*)buffer)->BindMemory(*(MemoryD3D12*)memory, offset);
+        else
+            result = ((BufferD3D12*)buffer)->Allocate((MemoryLocation)offset, 0.0f, false);
+    }
+
+    if (result != Result::SUCCESS) {
+        Destroy((BufferD3D12*)buffer);
+        buffer = nullptr;
+    }
+
+    return result;
+}
+
+NRI_INLINE Result DeviceD3D12::CreatePlacedTexture(Memory* memory, uint64_t offset, const TextureDesc& textureDesc, Texture*& texture) {
+    Result result = CreateImplementation<TextureD3D12>(texture, textureDesc);
+
+    if (result == Result::SUCCESS) {
+        if (memory)
+            result = ((TextureD3D12*)texture)->BindMemory(*(MemoryD3D12*)memory, offset);
+        else
+            result = ((TextureD3D12*)texture)->Allocate((MemoryLocation)offset, 0.0f, false);
+    }
+
+    if (result != Result::SUCCESS) {
+        Destroy((TextureD3D12*)texture);
+        texture = nullptr;
+    }
+
+    return result;
+}
+
+NRI_INLINE Result DeviceD3D12::CreateCommittedAccelerationStructure(MemoryLocation memoryLocation, float priority, const AccelerationStructureDesc& accelerationStructureDesc, AccelerationStructure*& accelerationStructure) {
+    Result result = CreateImplementation<AccelerationStructureD3D12>(accelerationStructure, accelerationStructureDesc);
+
+    if (result == Result::SUCCESS)
+        result = ((AccelerationStructureD3D12*)accelerationStructure)->Allocate(memoryLocation, priority, true);
+
+    if (result != Result::SUCCESS) {
+        Destroy((AccelerationStructureD3D12*)accelerationStructure);
+        accelerationStructure = nullptr;
+    }
+
+    return result;
+}
+
+NRI_INLINE Result DeviceD3D12::CreateCommittedMicromap(MemoryLocation memoryLocation, float priority, const MicromapDesc& micromapDesc, Micromap*& micromap) {
+    Result result = CreateImplementation<MicromapD3D12>(micromap, micromapDesc);
+
+    if (result == Result::SUCCESS)
+        result = ((MicromapD3D12*)micromap)->Allocate(memoryLocation, priority, true);
+
+    if (result != Result::SUCCESS) {
+        Destroy((MicromapD3D12*)micromap);
+        micromap = nullptr;
+    }
+
+    return result;
+}
+
+NRI_INLINE Result DeviceD3D12::CreatePlacedAccelerationStructure(Memory* memory, uint64_t offset, const AccelerationStructureDesc& accelerationStructureDesc, AccelerationStructure*& accelerationStructure) {
+    Result result = CreateImplementation<AccelerationStructureD3D12>(accelerationStructure, accelerationStructureDesc);
+
+    if (result == Result::SUCCESS) {
+        if (memory)
+            result = ((AccelerationStructureD3D12*)accelerationStructure)->BindMemory(*(MemoryD3D12*)memory, offset);
+        else
+            result = ((AccelerationStructureD3D12*)accelerationStructure)->Allocate((MemoryLocation)offset, 0.0f, false);
+    }
+
+    if (result != Result::SUCCESS) {
+        Destroy((AccelerationStructureD3D12*)accelerationStructure);
+        accelerationStructure = nullptr;
+    }
+
+    return result;
+}
+
+NRI_INLINE Result DeviceD3D12::CreatePlacedMicromap(Memory* memory, uint64_t offset, const MicromapDesc& micromapDesc, Micromap*& micromap) {
+    Result result = CreateImplementation<MicromapD3D12>(micromap, micromapDesc);
+
+    if (result == Result::SUCCESS) {
+        if (memory)
+            result = ((MicromapD3D12*)micromap)->BindMemory(*(MemoryD3D12*)memory, offset);
+        else
+            result = ((MicromapD3D12*)micromap)->Allocate((MemoryLocation)offset, 0.0f, false);
+    }
+
+    if (result != Result::SUCCESS) {
+        Destroy((MicromapD3D12*)micromap);
+        micromap = nullptr;
+    }
+
+    return result;
+}
+
+NRI_INLINE Result DeviceD3D12::GetQueue(QueueType queueType, uint32_t queueIndex, Queue*& queue) {
+    const auto& queueFamily = m_QueueFamilies[(uint32_t)queueType];
+    if (queueFamily.empty())
+        return Result::UNSUPPORTED;
+
+    if (queueIndex < queueFamily.size()) {
+        queue = (Queue*)m_QueueFamilies[(uint32_t)queueType].at(queueIndex);
+        return Result::SUCCESS;
+    }
+
+    return Result::INVALID_ARGUMENT;
+}
+
+NRI_INLINE Result DeviceD3D12::WaitIdle() {
+    for (auto& queueFamily : m_QueueFamilies) {
+        for (auto queue : queueFamily) {
+            Result result = queue->WaitIdle();
+            if (result != Result::SUCCESS)
+                return result;
+        }
+    }
+
+    return Result::SUCCESS;
+}
+
+Result DeviceD3D12::UploadHostMemoryToTexture(QueueD3D12& queue, const UploadHostMemoryToTextureDesc* copyDescs, uint32_t copyDescNum) {
+    if (!copyDescNum)
+        return Result::SUCCESS;
+
+    TransferContextD3D12* context = nullptr;
+    Result result = AcquireTransferContext(queue, context);
+    if (result != Result::SUCCESS)
+        return result;
+
+    Scratch<HostCopyLayoutD3D12> layouts = NRI_ALLOCATE_SCRATCH(*this, HostCopyLayoutD3D12, copyDescNum);
+    uint64_t stagingSize = 0;
+    for (uint32_t i = 0; i < copyDescNum; i++) {
+        const UploadHostMemoryToTextureDesc& copyDesc = copyDescs[i];
+        layouts[i] = GetHostCopyLayout(*(TextureD3D12*)copyDesc.dstTexture, copyDesc.dstRegion, stagingSize);
+    }
+
+    result = context->EnsureUploadBuffer(stagingSize);
+    if (result == Result::SUCCESS) {
+        uint8_t* stagingData = (uint8_t*)context->GetUploadBuffer().Map(0);
+        for (uint32_t i = 0; i < copyDescNum; i++) {
+            const UploadHostMemoryToTextureDesc& copyDesc = copyDescs[i];
+            const HostCopyLayoutD3D12& layout = layouts[i];
+            uint32_t srcRowPitch = copyDesc.srcRowPitch ? copyDesc.srcRowPitch : layout.rowSize;
+            uint32_t srcSlicePitch = copyDesc.srcSlicePitch ? copyDesc.srcSlicePitch : srcRowPitch * layout.rowNum;
+            CopyTextureData(stagingData + layout.dataLayout.offset, layout.dataLayout.rowPitch, layout.slicePitch, copyDesc.srcData, srcRowPitch, srcSlicePitch, layout.rowSize, layout.rowNum, layout.depth);
+        }
+
+        result = context->GetCommandBuffer().Begin(nullptr);
+    }
+
+    if (result == Result::SUCCESS) {
+        bool restoreCommon = !m_Desc.features.enhancedBarriers && queue.GetType() != D3D12_COMMAND_LIST_TYPE_COPY;
+        Scratch<D3D12_RESOURCE_BARRIER> restorationBarriers = NRI_ALLOCATE_SCRATCH(*this, D3D12_RESOURCE_BARRIER, restoreCommon ? copyDescNum : 0);
+        Map<std::pair<uintptr_t, uint32_t>, bool> copiedSubresources(GetStdAllocator());
+        uint32_t restorationBarrierNum = 0;
+
+        for (uint32_t i = 0; i < copyDescNum; i++) {
+            const UploadHostMemoryToTextureDesc& copyDesc = copyDescs[i];
+
+            if (m_Desc.features.enhancedBarriers) {
+                const TextureD3D12& texture = *(TextureD3D12*)copyDesc.dstTexture;
+                uint32_t subresource = GetSubresourceIndex(copyDesc.dstRegion.layerOffset, texture.GetDesc().layerNum, copyDesc.dstRegion.mipOffset, texture.GetDesc().mipNum, copyDesc.dstRegion.planes);
+                bool isRepeatedSubresource = !copiedSubresources.emplace(std::pair<uintptr_t, uint32_t>{(uintptr_t)&texture, subresource}, true).second;
+                if (isRepeatedSubresource) {
+                    TextureBarrierDesc textureBarrier = {};
+                    textureBarrier.texture = copyDesc.dstTexture;
+                    textureBarrier.mipOffset = copyDesc.dstRegion.mipOffset;
+                    textureBarrier.mipNum = 1;
+                    textureBarrier.layerOffset = copyDesc.dstRegion.layerOffset;
+                    textureBarrier.layerNum = 1;
+                    textureBarrier.planes = copyDesc.dstRegion.planes;
+                    textureBarrier.before = {AccessBits::COPY_DESTINATION, Layout::GENERAL, StageBits::COPY};
+                    textureBarrier.after = textureBarrier.before;
+
+                    BarrierDesc barrierDesc = {};
+                    barrierDesc.textures = &textureBarrier;
+                    barrierDesc.textureNum = 1;
+                    context->GetCommandBuffer().Barrier(barrierDesc);
+                }
+            }
+
+            context->GetCommandBuffer().UploadBufferToTexture(*copyDesc.dstTexture, copyDesc.dstRegion, (Buffer&)context->GetUploadBuffer(), layouts[i].dataLayout);
+
+            if (restoreCommon) {
+                const TextureD3D12& texture = *(TextureD3D12*)copyDesc.dstTexture;
+                ID3D12Resource* resource = texture;
+                D3D12_RESOURCE_DESC resourceDesc = resource->GetDesc();
+                if (!(resourceDesc.Flags & D3D12_RESOURCE_FLAG_ALLOW_SIMULTANEOUS_ACCESS)) {
+                    D3D12_RESOURCE_BARRIER barrier = {};
+                    barrier.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
+                    barrier.Transition.pResource = resource;
+                    barrier.Transition.Subresource = GetSubresourceIndex(copyDesc.dstRegion.layerOffset, texture.GetDesc().layerNum, copyDesc.dstRegion.mipOffset, texture.GetDesc().mipNum, copyDesc.dstRegion.planes);
+                    barrier.Transition.StateBefore = D3D12_RESOURCE_STATE_COPY_DEST;
+                    barrier.Transition.StateAfter = D3D12_RESOURCE_STATE_COMMON;
+                    restorationBarriers[restorationBarrierNum++] = barrier;
+                }
+            }
+        }
+
+        if (restorationBarrierNum) {
+            D3D12_RESOURCE_BARRIER* restorationBarriersBegin = restorationBarriers;
+            std::sort(restorationBarriersBegin, restorationBarriersBegin + restorationBarrierNum, [](const D3D12_RESOURCE_BARRIER& a, const D3D12_RESOURCE_BARRIER& b) {
+                uintptr_t resourceA = (uintptr_t)a.Transition.pResource;
+                uintptr_t resourceB = (uintptr_t)b.Transition.pResource;
+
+                return resourceA == resourceB ? a.Transition.Subresource < b.Transition.Subresource : resourceA < resourceB;
+            });
+
+            D3D12_RESOURCE_BARRIER* end = std::unique(restorationBarriersBegin, restorationBarriersBegin + restorationBarrierNum, [](const D3D12_RESOURCE_BARRIER& a, const D3D12_RESOURCE_BARRIER& b) {
+                return a.Transition.pResource == b.Transition.pResource && a.Transition.Subresource == b.Transition.Subresource;
+            });
+
+            uint32_t barrierNum = (uint32_t)(end - restorationBarriersBegin);
+            ID3D12GraphicsCommandList* commandList = context->GetCommandBuffer().GetGraphicsCommandList();
+            commandList->ResourceBarrier(barrierNum, restorationBarriersBegin);
+        }
+
+        result = context->GetCommandBuffer().End();
+    }
+
+    if (result == Result::SUCCESS)
+        result = context->SubmitAndWait(queue);
+
+    ReleaseTransferContext(*context);
+
+    return result;
+}
+
+Result DeviceD3D12::ReadbackTextureToHostMemory(QueueD3D12& queue, const ReadbackTextureToHostMemoryDesc* copyDescs, uint32_t copyDescNum) {
+    if (!copyDescNum)
+        return Result::SUCCESS;
+
+    TransferContextD3D12* context = nullptr;
+    Result result = AcquireTransferContext(queue, context);
+    if (result != Result::SUCCESS)
+        return result;
+
+    Scratch<HostCopyLayoutD3D12> layouts = NRI_ALLOCATE_SCRATCH(*this, HostCopyLayoutD3D12, copyDescNum);
+    uint64_t stagingSize = 0;
+    for (uint32_t i = 0; i < copyDescNum; i++) {
+        const ReadbackTextureToHostMemoryDesc& copyDesc = copyDescs[i];
+        layouts[i] = GetHostCopyLayout(*(TextureD3D12*)copyDesc.srcTexture, copyDesc.srcRegion, stagingSize);
+    }
+
+    result = context->EnsureReadbackBuffer(stagingSize);
+    if (result == Result::SUCCESS)
+        result = context->GetCommandBuffer().Begin(nullptr);
+
+    if (result == Result::SUCCESS) {
+        // COPY queues can access COPY_SOURCE / COPY_DESTINATION directly from GENERAL / COMMON and decay back to COMMON on submission completion
+        for (uint32_t i = 0; i < copyDescNum; i++) {
+            const ReadbackTextureToHostMemoryDesc& copyDesc = copyDescs[i];
+            context->GetCommandBuffer().ReadbackTextureToBuffer((Buffer&)context->GetReadbackBuffer(), layouts[i].dataLayout, *copyDesc.srcTexture, copyDesc.srcRegion);
+        }
+
+        result = context->GetCommandBuffer().End();
+    }
+
+    if (result == Result::SUCCESS)
+        result = context->SubmitAndWait(queue);
+
+    if (result == Result::SUCCESS) {
+        const uint8_t* stagingData = (const uint8_t*)context->GetReadbackBuffer().Map(0);
+        for (uint32_t i = 0; i < copyDescNum; i++) {
+            const ReadbackTextureToHostMemoryDesc& copyDesc = copyDescs[i];
+            const HostCopyLayoutD3D12& layout = layouts[i];
+            uint32_t dstRowPitch = copyDesc.dstRowPitch ? copyDesc.dstRowPitch : layout.rowSize;
+            uint32_t dstSlicePitch = copyDesc.dstSlicePitch ? copyDesc.dstSlicePitch : dstRowPitch * layout.rowNum;
+            CopyTextureData(copyDesc.dstData, dstRowPitch, dstSlicePitch, stagingData + layout.dataLayout.offset, layout.dataLayout.rowPitch, layout.slicePitch, layout.rowSize, layout.rowNum, layout.depth);
+        }
+    }
+
+    ReleaseTransferContext(*context);
+
+    return result;
+}
+
+#define UPDATE_SUPPORT_BITS(required, optional, bit) \
+    if ((formatSupport.Support1 & (required)) == (required) && ((formatSupport.Support1 & (optional)) != 0 || (optional) == 0)) \
+        supportBits |= bit;
+
+#define UPDATE_SUPPORT2_BITS(optional, bit) \
+    if ((formatSupport.Support2 & (optional)) != 0) \
+        supportBits |= bit;
+
+NRI_INLINE FormatSupportBits DeviceD3D12::GetFormatSupport(Format format) const {
+    DXGI_FORMAT dxgiFormat = GetDxgiFormat(format).typed;
+    if (dxgiFormat == DXGI_FORMAT_UNKNOWN)
+        return FormatSupportBits::UNSUPPORTED;
+
+    D3D12_FEATURE_DATA_FORMAT_SUPPORT formatSupport = {dxgiFormat};
+    HRESULT hr = CheckFeatureSupport(D3D12_FEATURE_FORMAT_SUPPORT, &formatSupport, sizeof(formatSupport));
+    FormatSupportBits supportBits = FormatSupportBits::UNSUPPORTED;
+    if (SUCCEEDED(hr)) {
+        UPDATE_SUPPORT_BITS(0, D3D12_FORMAT_SUPPORT1_SHADER_SAMPLE | D3D12_FORMAT_SUPPORT1_SHADER_LOAD, FormatSupportBits::TEXTURE);
+        UPDATE_SUPPORT_BITS(D3D12_FORMAT_SUPPORT1_TYPED_UNORDERED_ACCESS_VIEW, 0, FormatSupportBits::STORAGE_TEXTURE);
+        UPDATE_SUPPORT_BITS(D3D12_FORMAT_SUPPORT1_RENDER_TARGET, 0, FormatSupportBits::COLOR_ATTACHMENT);
+        UPDATE_SUPPORT_BITS(D3D12_FORMAT_SUPPORT1_DEPTH_STENCIL, 0, FormatSupportBits::DEPTH_STENCIL_ATTACHMENT);
+        UPDATE_SUPPORT_BITS(D3D12_FORMAT_SUPPORT1_BLENDABLE, 0, FormatSupportBits::BLEND);
+
+        const FormatProps& formatProps = GetFormatProps(format);
+        if (!formatProps.isDepth && !formatProps.isStencil) {
+            constexpr uint32_t textureSupport = D3D12_FORMAT_SUPPORT1_TEXTURE1D | D3D12_FORMAT_SUPPORT1_TEXTURE2D | D3D12_FORMAT_SUPPORT1_TEXTURE3D | D3D12_FORMAT_SUPPORT1_TEXTURECUBE;
+            UPDATE_SUPPORT_BITS(0, textureSupport, FormatSupportBits::HOST_COPY);
+        }
+
+        UPDATE_SUPPORT_BITS(D3D12_FORMAT_SUPPORT1_BUFFER, D3D12_FORMAT_SUPPORT1_SHADER_SAMPLE | D3D12_FORMAT_SUPPORT1_SHADER_LOAD, FormatSupportBits::BUFFER);
+        UPDATE_SUPPORT_BITS(D3D12_FORMAT_SUPPORT1_BUFFER | D3D12_FORMAT_SUPPORT1_TYPED_UNORDERED_ACCESS_VIEW, 0, FormatSupportBits::STORAGE_BUFFER);
+        UPDATE_SUPPORT_BITS(D3D12_FORMAT_SUPPORT1_IA_VERTEX_BUFFER, 0, FormatSupportBits::VERTEX_BUFFER);
+        UPDATE_SUPPORT_BITS(D3D12_FORMAT_SUPPORT1_MULTISAMPLE_RESOLVE, 0, FormatSupportBits::MULTISAMPLE_RESOLVE);
+
+        constexpr uint32_t anyAtomics = D3D12_FORMAT_SUPPORT2_UAV_ATOMIC_ADD
+            | D3D12_FORMAT_SUPPORT2_UAV_ATOMIC_BITWISE_OPS
+            | D3D12_FORMAT_SUPPORT2_UAV_ATOMIC_COMPARE_STORE_OR_COMPARE_EXCHANGE
+            | D3D12_FORMAT_SUPPORT2_UAV_ATOMIC_EXCHANGE
+            | D3D12_FORMAT_SUPPORT2_UAV_ATOMIC_SIGNED_MIN_OR_MAX
+            | D3D12_FORMAT_SUPPORT2_UAV_ATOMIC_UNSIGNED_MIN_OR_MAX;
+
+        if (supportBits & FormatSupportBits::STORAGE_TEXTURE)
+            UPDATE_SUPPORT2_BITS(anyAtomics, FormatSupportBits::STORAGE_TEXTURE_ATOMICS);
+
+        if (supportBits & FormatSupportBits::STORAGE_BUFFER)
+            UPDATE_SUPPORT2_BITS(anyAtomics, FormatSupportBits::STORAGE_BUFFER_ATOMICS);
+
+        // Sparse depth-stencil textures are not exposed
+        bool isSparse = m_Desc.tiers.sparseResources && !formatProps.isDepth && !formatProps.isStencil && (formatSupport.Support2 & D3D12_FORMAT_SUPPORT2_TILED);
+
+        if (isSparse && (formatSupport.Support1 & D3D12_FORMAT_SUPPORT1_TEXTURE2D))
+            supportBits |= FormatSupportBits::SPARSE;
+
+        if (isSparse && m_Desc.tiers.sparseResources >= 3 && (formatSupport.Support1 & D3D12_FORMAT_SUPPORT1_TEXTURE3D))
+            supportBits |= FormatSupportBits::SPARSE_3D;
+
+        D3D12_FEATURE_DATA_MULTISAMPLE_QUALITY_LEVELS qualityLevels = {dxgiFormat};
+        for (uint32_t i = 0; i < 3; i++) {
+            qualityLevels.SampleCount = 2 << i;
+            if (SUCCEEDED(CheckFeatureSupport(D3D12_FEATURE_MULTISAMPLE_QUALITY_LEVELS, &qualityLevels, sizeof(qualityLevels))) && qualityLevels.NumQualityLevels > 0)
+                supportBits |= (FormatSupportBits)((uint32_t)FormatSupportBits::MULTISAMPLE_2X << i);
+        }
+    }
+
+    // D3D requires only "unorm / snorm" specification, not a fully qualified format like in VK
+    if (supportBits & (FormatSupportBits::STORAGE_TEXTURE | FormatSupportBits::STORAGE_BUFFER))
+        supportBits |= FormatSupportBits::STORAGE_READ_WITHOUT_FORMAT | FormatSupportBits::STORAGE_WRITE_WITHOUT_FORMAT;
+
+    return supportBits;
+}
+
+#undef UPDATE_SUPPORT_BITS
+#undef UPDATE_SUPPORT2_BITS
+
+void DeviceD3D12::ReportDredAllocationList(const char* listName, const D3D12_DRED_ALLOCATION_NODE1* head) const {
+    uint32_t index = 0;
+    for (const D3D12_DRED_ALLOCATION_NODE1* node = head; node; node = node->pNext, index++) {
+        char allocationName[NRI_MAX_MESSAGE_LENGTH];
+        NRI_REPORT_DEVICE_LOST_INFO(this, "[DeviceLost] %s[%u]: type=%u name=%s", listName, index, (uint32_t)node->AllocationType, GetDredObjectName(node->ObjectNameA, node->ObjectNameW, allocationName, sizeof(allocationName)));
+    }
+}
+
+void DeviceD3D12::ReportDred(ID3D12Device* nativeDevice) const {
+    ComPtr<ID3D12DeviceRemovedExtendedData1> dred1;
+    if (FAILED(nativeDevice->QueryInterface(IID_PPV_ARGS(&dred1))) || !dred1)
+        return;
+
+    ComPtr<ID3D12DeviceRemovedExtendedData2> dred2;
+    if (SUCCEEDED(nativeDevice->QueryInterface(IID_PPV_ARGS(&dred2))) && dred2) {
+        D3D12_DRED_DEVICE_STATE deviceState = dred2->GetDeviceState();
+        NRI_REPORT_DEVICE_LOST_INFO(this, "[DeviceLost] Device state: %s", GetDredDeviceStateName(deviceState));
+    }
+
+    D3D12_DRED_AUTO_BREADCRUMBS_OUTPUT1 breadcrumbs = {};
+    if (SUCCEEDED(dred1->GetAutoBreadcrumbsOutput1(&breadcrumbs))) {
+        uint32_t nodeIndex = 0;
+        for (const D3D12_AUTO_BREADCRUMB_NODE1* node = breadcrumbs.pHeadAutoBreadcrumbNode; node; node = node->pNext, nodeIndex++) {
+            uint32_t completedBreadcrumb = node->pLastBreadcrumbValue ? *node->pLastBreadcrumbValue : 0;
+            char queueName[NRI_MAX_MESSAGE_LENGTH];
+            char commandListName[NRI_MAX_MESSAGE_LENGTH];
+            NRI_REPORT_DEVICE_LOST_INFO(this,
+                "[DeviceLost] BreadcrumbNode[%u]: queue=%s commandList=%s completed=%u/%u",
+                nodeIndex,
+                GetDredObjectName(node->pCommandQueueDebugNameA, node->pCommandQueueDebugNameW, queueName, sizeof(queueName)),
+                GetDredObjectName(node->pCommandListDebugNameA, node->pCommandListDebugNameW, commandListName, sizeof(commandListName)),
+                completedBreadcrumb,
+                node->BreadcrumbCount);
+
+            if (!node->pCommandHistory || node->BreadcrumbCount == 0)
+                continue;
+
+            uint32_t firstRetainedBreadcrumb = node->BreadcrumbCount > DRED_BREADCRUMB_HISTORY_MAX_NUM ? node->BreadcrumbCount - DRED_BREADCRUMB_HISTORY_MAX_NUM : 0;
+            uint32_t start = completedBreadcrumb > DRED_BREADCRUMB_RADIUS ? completedBreadcrumb - DRED_BREADCRUMB_RADIUS : 0;
+            start = std::max(start, firstRetainedBreadcrumb);
+            uint32_t end = (uint32_t)std::min<uint64_t>(node->BreadcrumbCount, (uint64_t)completedBreadcrumb + DRED_BREADCRUMB_RADIUS + 1);
+            for (uint32_t breadcrumbIndex = start; breadcrumbIndex < end; breadcrumbIndex++)
+                NRI_REPORT_DEVICE_LOST_INFO(this,
+                    "[DeviceLost]   op[%u]%s %s",
+                    breadcrumbIndex,
+                    (completedBreadcrumb != 0 && breadcrumbIndex == completedBreadcrumb - 1) ? " <- last completed" : "",
+                    GetDredBreadcrumbOpName(node->pCommandHistory[breadcrumbIndex % DRED_BREADCRUMB_HISTORY_MAX_NUM]));
+
+            for (uint32_t contextIndex = 0; contextIndex < node->BreadcrumbContextsCount; contextIndex++) {
+                const D3D12_DRED_BREADCRUMB_CONTEXT& context = node->pBreadcrumbContexts[contextIndex];
+                if (context.BreadcrumbIndex >= start && context.BreadcrumbIndex < end) {
+                    char contextString[NRI_MAX_MESSAGE_LENGTH];
+                    const char* contextName = "<unnamed>";
+                    if (context.pContextString) {
+                        ConvertWcharToChar(context.pContextString, contextString, sizeof(contextString));
+                        contextName = contextString;
+                    }
+
+                    NRI_REPORT_DEVICE_LOST_INFO(this, "[DeviceLost]   context[%u]: %s", context.BreadcrumbIndex, contextName);
+                }
+            }
+        }
+    }
+
+    if (dred2) {
+        D3D12_DRED_PAGE_FAULT_OUTPUT2 pageFault = {};
+        if (SUCCEEDED(dred2->GetPageFaultAllocationOutput2(&pageFault))) {
+            NRI_REPORT_DEVICE_LOST_INFO(this, "[DeviceLost] PageFaultVA=0x%016llX flags=%u", (unsigned long long)pageFault.PageFaultVA, (uint32_t)pageFault.PageFaultFlags);
+            ReportDredAllocationList("ExistingAllocation", pageFault.pHeadExistingAllocationNode);
+            ReportDredAllocationList("RecentFreedAllocation", pageFault.pHeadRecentFreedAllocationNode);
+        }
+
+        return;
+    }
+
+    D3D12_DRED_PAGE_FAULT_OUTPUT1 pageFault = {};
+    if (SUCCEEDED(dred1->GetPageFaultAllocationOutput1(&pageFault))) {
+        NRI_REPORT_DEVICE_LOST_INFO(this, "[DeviceLost] PageFaultVA=0x%016llX", (unsigned long long)pageFault.PageFaultVA);
+        ReportDredAllocationList("ExistingAllocation", pageFault.pHeadExistingAllocationNode);
+        ReportDredAllocationList("RecentFreedAllocation", pageFault.pHeadRecentFreedAllocationNode);
+    }
+}
+
+void DeviceD3D12::ReleaseTransferContext(TransferContextD3D12& context) {
+    context.Trim();
+
+    ExclusiveScope lock(m_TransferContextLock);
+    context.SetInUse(false);
 }
 
 void DeviceD3D12::FillDesc(bool disableD3D12EnhancedBarrier) {
@@ -1425,254 +2265,89 @@ void DeviceD3D12::InitializePixExt() {
     m_Pix.library = pixLibrary;
 }
 
-Result DeviceD3D12::GetDescriptorHandle(D3D12_DESCRIPTOR_HEAP_TYPE type, DescriptorHandle& descriptorHandle) {
-    ExclusiveScope lock1(m_FreeDescriptorLocks[type]);
+Result DeviceD3D12::AcquireTransferContext(QueueD3D12& queue, TransferContextD3D12*& context) {
+    ExclusiveScope lock(m_TransferContextLock);
 
-    descriptorHandle = {};
+    for (TransferContextD3D12* candidate : m_TransferContexts) {
+        if (!candidate->IsInUse() && candidate->GetType() == queue.GetType() && candidate->TryRecover()) {
+            candidate->SetInUse(true);
+            context = candidate;
 
-    // Create a new descriptor heap if there is no a free descriptor
-    auto& freeDescriptors = m_FreeDescriptors[type];
-    if (freeDescriptors.empty()) {
-        ExclusiveScope lock2(m_DescriptorHeapLock);
-
-        // Can't create a new heap because the index doesn't fit into "DESCRIPTOR_HANDLE_HEAP_INDEX_BIT_NUM" bits
-        size_t heapIndex = m_DescriptorHeaps.size();
-        if (heapIndex >= (1 << DESCRIPTOR_HANDLE_HEAP_INDEX_BIT_NUM))
-            return Result::OUT_OF_MEMORY;
-
-        // Create a new batch of descriptors
-        D3D12_DESCRIPTOR_HEAP_DESC desc = {};
-        desc.Type = type;
-        desc.NumDescriptors = DESCRIPTORS_BATCH_SIZE;
-        desc.Flags = D3D12_DESCRIPTOR_HEAP_FLAG_NONE;
-        desc.NodeMask = NODE_MASK;
-
-        ComPtr<ID3D12DescriptorHeap> descriptorHeap;
-        HRESULT hr = m_Device->CreateDescriptorHeap(&desc, IID_PPV_ARGS(&descriptorHeap));
-        NRI_RETURN_ON_BAD_HRESULT(this, hr, "ID3D12Device::CreateDescriptorHeap");
-
-        DescriptorHeapDescD3D12 descriptorHeapDesc = {};
-        descriptorHeapDesc.heap = descriptorHeap;
-        descriptorHeapDesc.baseHandleCPU = descriptorHeap->GetCPUDescriptorHandleForHeapStart().ptr;
-        descriptorHeapDesc.descriptorSize = m_Device->GetDescriptorHandleIncrementSize(type);
-        m_DescriptorHeaps.push_back(descriptorHeapDesc);
-
-        // Add the new batch of free descriptors
-        freeDescriptors.reserve(desc.NumDescriptors);
-
-        for (uint32_t i = 0; i < desc.NumDescriptors; i++) {
-            DescriptorHandle handle = {};
-            handle.heapType = type;
-            handle.heapIndex = heapIndex;
-            handle.heapOffsetPlusOne = i + 1;
-
-            freeDescriptors.push_back(handle);
+            return Result::SUCCESS;
         }
     }
 
-    // Reserve and return one descriptor
-    descriptorHandle = freeDescriptors.back();
-    freeDescriptors.pop_back();
+    Result result = CreateImplementation<TransferContextD3D12>(context, queue);
+    if (result != Result::SUCCESS)
+        return result;
+
+    context->SetInUse(true);
+    m_TransferContexts.push_back(context);
 
     return Result::SUCCESS;
 }
 
-void DeviceD3D12::FreeDescriptorHandle(const DescriptorHandle& descriptorHandle) {
-    ExclusiveScope lock(m_FreeDescriptorLocks[descriptorHandle.heapType]);
-
-    auto& freeDescriptors = m_FreeDescriptors[descriptorHandle.heapType];
-    freeDescriptors.push_back(descriptorHandle);
-}
-
-DescriptorHandleCPU DeviceD3D12::GetDescriptorHandleCPU(const DescriptorHandle& descriptorHandle) {
-    ExclusiveScope lock(m_DescriptorHeapLock);
-
-    const DescriptorHeapDescD3D12& descriptorHeapDesc = m_DescriptorHeaps[descriptorHandle.heapIndex];
-    DescriptorHandleCPU descriptorHandleCPU = descriptorHeapDesc.baseHandleCPU + (descriptorHandle.heapOffsetPlusOne - 1) * descriptorHeapDesc.descriptorSize;
-
-    return descriptorHandleCPU;
-}
-
-constexpr std::array<D3D12_HEAP_TYPE, (size_t)MemoryLocation::MAX_NUM> g_HeapTypes = {
-    D3D12_HEAP_TYPE_DEFAULT, // DEVICE
+HRESULT DeviceD3D12::CheckFeatureSupport(D3D12_FEATURE feature, void* data, uint32_t size) const {
 #if NRI_ENABLE_AGILITY_SDK_SUPPORT
-    D3D12_HEAP_TYPE_GPU_UPLOAD, // DEVICE_UPLOAD (Prerequisite: "D3D12_FEATURE_D3D12_OPTIONS16")
-#else
-    D3D12_HEAP_TYPE_UPLOAD, // DEVICE_UPLOAD (silent fallback to HOST_UPLOAD)
+    if (m_Version >= 16)
+        return m_Device->CheckFeatureSupport1(feature, data, size, NRI_AGILITY_SDK_VERSION_MAJOR);
 #endif
-    D3D12_HEAP_TYPE_UPLOAD,   // HOST_UPLOAD
-    D3D12_HEAP_TYPE_READBACK, // HOST_READBACK
-};
-NRI_VALIDATE_ARRAY(g_HeapTypes);
 
-D3D12_HEAP_TYPE DeviceD3D12::GetHeapType(MemoryLocation memoryLocation) const {
-    if (memoryLocation == MemoryLocation::DEVICE_UPLOAD && m_Desc.memory.deviceUploadHeapSize == 0)
-        memoryLocation = MemoryLocation::HOST_UPLOAD;
-
-    return g_HeapTypes[(size_t)memoryLocation];
+    return m_Device->CheckFeatureSupport(feature, data, size);
 }
 
-void DeviceD3D12::GetResourceDesc(const BufferDesc& bufferDesc, D3D12_RESOURCE_DESC1& desc) const {
-    desc = {};
-    desc.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER;
-    desc.Width = bufferDesc.size;
-    desc.Height = 1;
-    desc.DepthOrArraySize = 1;
-    desc.MipLevels = 1;
-    desc.SampleDesc.Count = 1;
-    desc.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
-    desc.Flags = GetBufferFlags(bufferDesc.usage);
+HRESULT DeviceD3D12::CreateVma() {
+    uint32_t flags = (IsMemoryZeroInitializationEnabled() ? 0 : D3D12MA::ALLOCATOR_FLAG_DEFAULT_POOLS_NOT_ZEROED)
+        // NRI uses "tight alignment" under the hood
+        | (m_TightAlignmentTier != 0 ? D3D12MA::ALLOCATOR_FLAG_DONT_PREFER_SMALL_BUFFERS_COMMITTED : 0)
+        // TODO: the doc says "you should always use this flag", but D3D12MA could do better and respect "heap alignment" in "D3D12MA::AllocateMemory"
+        // The presence of this flag can trigger a "wrong alignment" issue if a "Memory" is created via "AllocateMemory(useVMA = true)" and a big MSAA texture gets placed into it.
+        // "D3D12MA::ALLOCATION_FLAG_COMMITTED" could be applied on an allocation inside "AllocateMemory", but it ruins the idea of using VMA for "AllocateMemory"
+        // | D3D12MA::ALLOCATOR_FLAG_MSAA_TEXTURES_ALWAYS_COMMITTED
+        // TODO: currently broken on D3D12MA side. Most likely not needed at all, because NRI passes proper "alignment" and "tight alignment" flag
+        | D3D12MA::ALLOCATOR_FLAG_DONT_USE_TIGHT_ALIGNMENT;
 
-#if NRI_ENABLE_AGILITY_SDK_SUPPORT
-    if (m_TightAlignmentTier != 0 && !(bufferDesc.usage & BufferUsageBits::SPARSE)) {
-        desc.Flags |= D3D12_RESOURCE_FLAG_USE_TIGHT_ALIGNMENT;
+    D3D12MA::ALLOCATION_CALLBACKS allocationCallbacks = {};
+    allocationCallbacks.pPrivateData = (void*)&GetAllocationCallbacks();
+    allocationCallbacks.pAllocate = vmaAllocate;
+    allocationCallbacks.pFree = vmaFree;
 
-        // Tight buffer alignment may be smaller than AS and micromap address requirements
-        if (bufferDesc.usage & BufferUsageBits::ACCELERATION_STRUCTURE_STORAGE)
-            desc.Alignment = D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BYTE_ALIGNMENT;
+    D3D12MA::ALLOCATOR_DESC allocatorDesc = {};
+    allocatorDesc.pDevice = m_Device;
+    allocatorDesc.pAdapter = m_Adapter;
+    allocatorDesc.Flags = (D3D12MA::ALLOCATOR_FLAGS)flags;
+    allocatorDesc.PreferredBlockSize = 0; // = "D3D12MA_DEFAULT_BLOCK_SIZE"
 
-        if (bufferDesc.usage & BufferUsageBits::MICROMAP_STORAGE)
-            desc.Alignment = std::max(desc.Alignment, (uint64_t)D3D12_RAYTRACING_OPACITY_MICROMAP_ARRAY_BYTE_ALIGNMENT);
-    }
-#endif
+    if (!GetAllocationCallbacks().disable3rdPartyAllocationCallbacks)
+        allocatorDesc.pAllocationCallbacks = &allocationCallbacks;
+
+    return D3D12MA::CreateAllocator(&allocatorDesc, &m_Vma);
 }
 
-void DeviceD3D12::GetResourceDesc(const TextureDesc& textureDesc, D3D12_RESOURCE_DESC1& desc) const {
+HostCopyLayoutD3D12 DeviceD3D12::GetHostCopyLayout(const TextureD3D12& texture, const TextureRegionDesc& region, uint64_t& offset) const {
+    const TextureDesc& textureDesc = texture.GetDesc();
     const FormatProps& formatProps = GetFormatProps(textureDesc.format);
-    const DxgiFormat& dxgiFormat = GetDxgiFormat(textureDesc.format);
+    uint32_t width = region.width == WHOLE_SIZE ? texture.GetSize(0, region.mipOffset) : region.width;
+    uint32_t height = region.height == WHOLE_SIZE ? texture.GetSize(1, region.mipOffset) : region.height;
+    uint32_t depth = region.depth == WHOLE_SIZE ? texture.GetSize(2, region.mipOffset) : region.depth;
+    uint32_t rowBlockNum = (width + formatProps.blockWidth - 1) / formatProps.blockWidth;
+    uint32_t rowNum = (height + formatProps.blockHeight - 1) / formatProps.blockHeight;
+    uint32_t rowSize = rowBlockNum * formatProps.stride;
+    uint32_t rowPitch = Align(rowSize, GetDesc().memoryAlignment.uploadBufferTextureRow);
 
-    desc = {};
-    desc.Dimension = GetResourceDimension(textureDesc.type);
-    desc.Width = Align(textureDesc.width, formatProps.blockWidth);
-    desc.Height = Align(std::max(textureDesc.height, (Dim_t)1), formatProps.blockHeight);
-    desc.DepthOrArraySize = std::max(textureDesc.type == TextureType::TEXTURE_3D ? textureDesc.depth : textureDesc.layerNum, (Dim_t)1);
-    desc.MipLevels = std::max(textureDesc.mipNum, (Dim_t)1);
-    desc.Format = (textureDesc.usage & TextureUsageBits::SHADING_RATE_ATTACHMENT) ? dxgiFormat.typed : dxgiFormat.typeless;
-    desc.SampleDesc.Count = std::max(textureDesc.sampleNum, (Sample_t)1);
-    desc.Layout = D3D12_TEXTURE_LAYOUT_UNKNOWN;
-    desc.Flags = GetTextureFlags(textureDesc.usage);
+    offset = Align(offset, (uint64_t)GetDesc().memoryAlignment.uploadBufferTextureSlice);
 
-    if (textureDesc.sharingMode == SharingMode::SIMULTANEOUS)
-        desc.Flags |= D3D12_RESOURCE_FLAG_ALLOW_SIMULTANEOUS_ACCESS;
+    HostCopyLayoutD3D12 layout = {};
+    layout.dataLayout.offset = offset;
+    layout.dataLayout.rowPitch = rowPitch;
+    layout.slicePitch = uint64_t(rowPitch) * rowNum;
+    layout.rowSize = rowSize;
+    layout.rowNum = rowNum;
+    layout.depth = depth;
 
-    // https://learn.microsoft.com/en-us/windows/win32/api/d3d12/ne-d3d12-d3d12_texture_layout
-    if (textureDesc.usage & TextureUsageBits::SPARSE) {
-        desc.Layout = D3D12_TEXTURE_LAYOUT_64KB_UNDEFINED_SWIZZLE;
+    offset += layout.slicePitch * depth;
 
-        return;
-    }
-
-    // https://github.com/microsoft/DirectX-Specs/blob/master/d3d/D3D12TightPlacedResourceAlignment.md
-#if NRI_ENABLE_AGILITY_SDK_SUPPORT
-    if (m_TightAlignmentTier > 1)
-        desc.Flags |= D3D12_RESOURCE_FLAG_USE_TIGHT_ALIGNMENT;
-    else
-#endif
-    {
-        if (CanUseSmallAlignment(desc, formatProps))
-            desc.Alignment = desc.SampleDesc.Count > 1 ? D3D12_SMALL_MSAA_RESOURCE_PLACEMENT_ALIGNMENT : D3D12_SMALL_RESOURCE_PLACEMENT_ALIGNMENT;
-    }
-}
-
-void DeviceD3D12::GetMemoryDesc(MemoryLocation memoryLocation, const D3D12_RESOURCE_DESC1& resourceDesc, MemoryDesc& memoryDesc) const {
-    D3D12_HEAP_TYPE heapType = GetHeapType(memoryLocation);
-    D3D12_HEAP_FLAGS heapFlags = D3D12_HEAP_FLAG_ALLOW_ALL_BUFFERS_AND_TEXTURES;
-    bool isRTorDS = resourceDesc.Flags & (D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET | D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL);
-    bool mustBeDedicated = false;
-    if (m_Desc.tiers.memory == 0) {
-        if (resourceDesc.Dimension == D3D12_RESOURCE_DIMENSION_BUFFER)
-            heapFlags = D3D12_HEAP_FLAG_ALLOW_ONLY_BUFFERS;
-        else if (isRTorDS) {
-            heapFlags = D3D12_HEAP_FLAG_ALLOW_ONLY_RT_DS_TEXTURES;
-            mustBeDedicated = resourceDesc.Layout != D3D12_TEXTURE_LAYOUT_64KB_UNDEFINED_SWIZZLE; // sparse textures share heap tiles
-        } else
-            heapFlags = D3D12_HEAP_FLAG_ALLOW_ONLY_NON_RT_DS_TEXTURES;
-    }
-
-    // Not "1" - "offset" is not needed (we always pass 1 resource, not an array)
-    // Not "2" - "D3D12_RESOURCE_DESC1" is not in use
-    // Not "3" - no castable formats
-    D3D12_RESOURCE_ALLOCATION_INFO resourceAllocationInfo = m_Device->GetResourceAllocationInfo(NODE_MASK, 1, (D3D12_RESOURCE_DESC*)&resourceDesc);
-    NRI_CHECK(resourceAllocationInfo.SizeInBytes != UINT64_MAX, "Invalid arg?");
-
-    MemoryTypeInfo memoryTypeInfo = {};
-    memoryTypeInfo.heapFlags = (uint16_t)heapFlags;
-    memoryTypeInfo.heapType = (uint8_t)heapType;
-    memoryTypeInfo.mustBeDedicated = mustBeDedicated;
-
-    memoryDesc = {};
-    memoryDesc.size = resourceAllocationInfo.SizeInBytes;
-    memoryDesc.alignment = (uint32_t)std::max(resourceAllocationInfo.Alignment, resourceDesc.Alignment); // allocation queries may return less than the requested alignment floor
-    memoryDesc.type = Pack(memoryTypeInfo);
-    memoryDesc.mustBeDedicated = mustBeDedicated;
-}
-
-void DeviceD3D12::GetAccelerationStructurePrebuildInfo(const AccelerationStructureDesc& accelerationStructureDesc, D3D12_RAYTRACING_ACCELERATION_STRUCTURE_PREBUILD_INFO& prebuildInfo) const {
-    // Scratch memory
-    uint32_t geometryNum = 0;
-    uint32_t micromapNum = 0;
-
-    if (accelerationStructureDesc.type == AccelerationStructureType::BOTTOM_LEVEL) {
-        geometryNum = accelerationStructureDesc.geometryOrInstanceNum;
-
-        for (uint32_t i = 0; i < geometryNum; i++) {
-            const BottomLevelGeometryDesc& geometryDesc = accelerationStructureDesc.geometries[i];
-            if (geometryDesc.type == BottomLevelGeometryType::TRIANGLES && geometryDesc.triangles.micromap)
-                micromapNum++;
-        }
-    }
-
-    Scratch<D3D12_RAYTRACING_GEOMETRY_DESC> geometryDescs = NRI_ALLOCATE_SCRATCH(*this, D3D12_RAYTRACING_GEOMETRY_DESC, geometryNum);
-    Scratch<D3D12_RAYTRACING_GEOMETRY_TRIANGLES_DESC> trianglesDescs = NRI_ALLOCATE_SCRATCH(*this, D3D12_RAYTRACING_GEOMETRY_TRIANGLES_DESC, micromapNum);
-    Scratch<D3D12_RAYTRACING_GEOMETRY_OMM_LINKAGE_DESC> ommDescs = NRI_ALLOCATE_SCRATCH(*this, D3D12_RAYTRACING_GEOMETRY_OMM_LINKAGE_DESC, micromapNum);
-
-    D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_INPUTS accelerationStructureInputs = {};
-    accelerationStructureInputs.Type = GetAccelerationStructureType(accelerationStructureDesc.type);
-    accelerationStructureInputs.Flags = GetAccelerationStructureFlags(accelerationStructureDesc.flags);
-    accelerationStructureInputs.NumDescs = accelerationStructureDesc.geometryOrInstanceNum;
-    accelerationStructureInputs.DescsLayout = D3D12_ELEMENTS_LAYOUT_ARRAY; // TODO: "D3D12_ELEMENTS_LAYOUT_ARRAY_OF_POINTERS" support?
-
-    if (accelerationStructureDesc.type == AccelerationStructureType::BOTTOM_LEVEL) {
-        accelerationStructureInputs.pGeometryDescs = geometryDescs;
-        ConvertBottomLevelGeometries(accelerationStructureDesc.geometries, geometryNum, geometryDescs, trianglesDescs, ommDescs);
-    }
-
-    m_Device->GetRaytracingAccelerationStructurePrebuildInfo(&accelerationStructureInputs, &prebuildInfo);
-}
-
-void DeviceD3D12::GetMicromapPrebuildInfo(const MicromapDesc& micromapDesc, D3D12_RAYTRACING_ACCELERATION_STRUCTURE_PREBUILD_INFO& prebuildInfo) const {
-#if NRI_ENABLE_AGILITY_SDK_SUPPORT
-    Scratch<D3D12_RAYTRACING_OPACITY_MICROMAP_HISTOGRAM_ENTRY> usages = NRI_ALLOCATE_SCRATCH(*this, D3D12_RAYTRACING_OPACITY_MICROMAP_HISTOGRAM_ENTRY, micromapDesc.usageNum);
-    for (uint32_t i = 0; i < micromapDesc.usageNum; i++) {
-        const MicromapUsageDesc& in = micromapDesc.usages[i];
-
-        D3D12_RAYTRACING_OPACITY_MICROMAP_HISTOGRAM_ENTRY& out = usages[i];
-        out = {};
-        out.Count = in.triangleNum;
-        out.SubdivisionLevel = in.subdivisionLevel;
-        out.Format = (D3D12_RAYTRACING_OPACITY_MICROMAP_FORMAT)in.format;
-    }
-
-    D3D12_RAYTRACING_OPACITY_MICROMAP_ARRAY_DESC opacityMicromapArrayDesc = {};
-    opacityMicromapArrayDesc.NumOmmHistogramEntries = micromapDesc.usageNum;
-    opacityMicromapArrayDesc.pOmmHistogram = usages;
-
-    // Not dereferenced, but may be checked for null: dummy non-zero values stand for the build's buffers (DXR spec, "GetRaytracingAccelerationStructurePrebuildInfo")
-    opacityMicromapArrayDesc.InputBuffer = 256;
-    opacityMicromapArrayDesc.PerOmmDescs.StartAddress = 256;
-    opacityMicromapArrayDesc.PerOmmDescs.StrideInBytes = sizeof(MicromapTriangle);
-
-    D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_INPUTS accelerationStructureInputs = {};
-    accelerationStructureInputs.Type = D3D12_RAYTRACING_ACCELERATION_STRUCTURE_TYPE_OPACITY_MICROMAP_ARRAY;
-    accelerationStructureInputs.Flags = GetMicromapFlags(micromapDesc.flags);
-    accelerationStructureInputs.NumDescs = 1;
-    accelerationStructureInputs.DescsLayout = D3D12_ELEMENTS_LAYOUT_ARRAY; // TODO: "D3D12_ELEMENTS_LAYOUT_ARRAY_OF_POINTERS" support?
-    accelerationStructureInputs.pOpacityMicromapArrayDesc = &opacityMicromapArrayDesc;
-
-    m_Device->GetRaytracingAccelerationStructurePrebuildInfo(&accelerationStructureInputs, &prebuildInfo);
-#else
-    MaybeUnused(micromapDesc, prebuildInfo);
-#endif
+    return layout;
 }
 
 ComPtr<ID3D12CommandSignature> DeviceD3D12::CreateCommandSignature(D3D12_INDIRECT_ARGUMENT_TYPE type, uint32_t stride, ID3D12RootSignature* rootSignature, uint32_t drawParametersRootConstantIndex, uint32_t drawIndexRootConstantIndex) {
@@ -1723,678 +2398,3 @@ ComPtr<ID3D12CommandSignature> DeviceD3D12::CreateCommandSignature(D3D12_INDIREC
 
     return commandSignature;
 }
-
-Result DeviceD3D12::CreateDefaultDrawSignatures(const PipelineLayoutD3D12& pipelineLayout) {
-    ExclusiveScope lock(m_CommandSignatureLock);
-
-    ID3D12RootSignature* rootSignature = pipelineLayout;
-
-    // Draw parameters
-    bool enableDrawParametersEmulation = pipelineLayout.IsDrawParametersEmulationEnabled();
-    uint32_t drawParametersRootConstantIndex = enableDrawParametersEmulation ? pipelineLayout.GetDrawParametersRootConstantIndex() : ROOT_CONSTANT_UNUSED;
-    uint32_t drawStride = enableDrawParametersEmulation ? sizeof(DrawBaseDesc) : sizeof(DrawDesc);
-    uint32_t drawIndexedStride = enableDrawParametersEmulation ? sizeof(DrawIndexedBaseDesc) : sizeof(DrawIndexedDesc);
-
-    // Draw index
-    bool enableDrawIndexEmulation = pipelineLayout.IsDrawIndexEmulationEnabled();
-    uint32_t drawIndexRootConstantIndex = enableDrawIndexEmulation ? pipelineLayout.GetDrawIndexRootConstantIndex() : ROOT_CONSTANT_UNUSED;
-
-    // Draw signature
-    ComPtr<ID3D12CommandSignature> drawCommandSignature = CreateCommandSignature(D3D12_INDIRECT_ARGUMENT_TYPE_DRAW, drawStride, rootSignature, drawParametersRootConstantIndex, drawIndexRootConstantIndex);
-    if (!drawCommandSignature)
-        return Result::FAILURE;
-
-    auto key = HashRootSignatureAndStride(rootSignature, drawStride);
-    m_DrawCommandSignatures.emplace(key, drawCommandSignature);
-
-    ComPtr<ID3D12CommandSignature> drawIndexedCommandSignature = CreateCommandSignature(D3D12_INDIRECT_ARGUMENT_TYPE_DRAW_INDEXED, drawIndexedStride, rootSignature, drawParametersRootConstantIndex, drawIndexRootConstantIndex);
-    if (!drawIndexedCommandSignature)
-        return Result::FAILURE;
-
-    key = HashRootSignatureAndStride(rootSignature, drawIndexedStride);
-    m_DrawIndexedCommandSignatures.emplace(key, drawIndexedCommandSignature);
-
-    return Result::SUCCESS;
-}
-
-ID3D12CommandSignature* DeviceD3D12::GetDrawCommandSignature(const PipelineLayoutD3D12* pipelineLayout, uint32_t stride) {
-    ExclusiveScope lock(m_CommandSignatureLock);
-
-    ID3D12RootSignature* rootSignature = *pipelineLayout;
-    auto key = HashRootSignatureAndStride(rootSignature, stride);
-    auto commandSignatureIt = m_DrawCommandSignatures.find(key);
-    if (commandSignatureIt != m_DrawCommandSignatures.end())
-        return commandSignatureIt->second;
-
-    bool enableDrawParametersEmulation = pipelineLayout->IsDrawParametersEmulationEnabled();
-    bool enableDrawIndexEmulation = pipelineLayout->IsDrawIndexEmulationEnabled();
-    uint32_t drawParametersRootConstantIndex = enableDrawParametersEmulation ? pipelineLayout->GetDrawParametersRootConstantIndex() : ROOT_CONSTANT_UNUSED;
-    uint32_t drawIndexRootConstantIndex = enableDrawIndexEmulation ? pipelineLayout->GetDrawIndexRootConstantIndex() : ROOT_CONSTANT_UNUSED;
-    ComPtr<ID3D12CommandSignature> commandSignature = CreateCommandSignature(D3D12_INDIRECT_ARGUMENT_TYPE_DRAW, stride, rootSignature, drawParametersRootConstantIndex, drawIndexRootConstantIndex);
-    m_DrawCommandSignatures[key] = commandSignature;
-
-    return commandSignature;
-}
-
-ID3D12CommandSignature* DeviceD3D12::GetDrawIndexedCommandSignature(const PipelineLayoutD3D12* pipelineLayout, uint32_t stride) {
-    ExclusiveScope lock(m_CommandSignatureLock);
-
-    ID3D12RootSignature* rootSignature = *pipelineLayout;
-    auto key = HashRootSignatureAndStride(rootSignature, stride);
-    auto commandSignatureIt = m_DrawIndexedCommandSignatures.find(key);
-    if (commandSignatureIt != m_DrawIndexedCommandSignatures.end())
-        return commandSignatureIt->second;
-
-    bool enableDrawParametersEmulation = pipelineLayout->IsDrawParametersEmulationEnabled();
-    bool enableDrawIndexEmulation = pipelineLayout->IsDrawIndexEmulationEnabled();
-    uint32_t drawParametersRootConstantIndex = enableDrawParametersEmulation ? pipelineLayout->GetDrawParametersRootConstantIndex() : ROOT_CONSTANT_UNUSED;
-    uint32_t drawIndexRootConstantIndex = enableDrawIndexEmulation ? pipelineLayout->GetDrawIndexRootConstantIndex() : ROOT_CONSTANT_UNUSED;
-    ComPtr<ID3D12CommandSignature> commandSignature = CreateCommandSignature(D3D12_INDIRECT_ARGUMENT_TYPE_DRAW_INDEXED, stride, rootSignature, drawParametersRootConstantIndex, drawIndexRootConstantIndex);
-    m_DrawIndexedCommandSignatures[key] = commandSignature;
-
-    return commandSignature;
-}
-
-ID3D12CommandSignature* DeviceD3D12::GetDrawMeshCommandSignature(uint32_t stride) {
-    ExclusiveScope lock(m_CommandSignatureLock);
-
-    auto commandSignatureIt = m_DrawMeshCommandSignatures.find(stride);
-    if (commandSignatureIt != m_DrawMeshCommandSignatures.end())
-        return commandSignatureIt->second;
-
-    ComPtr<ID3D12CommandSignature> commandSignature = CreateCommandSignature(D3D12_INDIRECT_ARGUMENT_TYPE_DISPATCH_MESH, stride, nullptr, ROOT_CONSTANT_UNUSED, ROOT_CONSTANT_UNUSED);
-    m_DrawMeshCommandSignatures[stride] = commandSignature;
-
-    return commandSignature;
-}
-
-ID3D12CommandSignature* DeviceD3D12::GetDispatchRaysCommandSignature() const {
-    return m_DispatchRaysCommandSignature.GetInterface();
-}
-
-ID3D12CommandSignature* DeviceD3D12::GetDispatchCommandSignature() const {
-    return m_DispatchCommandSignature.GetInterface();
-}
-
-void DeviceD3D12::ReportDredAllocationList(const char* listName, const D3D12_DRED_ALLOCATION_NODE1* head) const {
-    uint32_t index = 0;
-    for (const D3D12_DRED_ALLOCATION_NODE1* node = head; node; node = node->pNext, index++) {
-        char allocationName[NRI_MAX_MESSAGE_LENGTH];
-        NRI_REPORT_DEVICE_LOST_INFO(this, "[DeviceLost] %s[%u]: type=%u name=%s", listName, index, (uint32_t)node->AllocationType, GetDredObjectName(node->ObjectNameA, node->ObjectNameW, allocationName, sizeof(allocationName)));
-    }
-}
-
-void DeviceD3D12::ReportDred(ID3D12Device* nativeDevice) const {
-    ComPtr<ID3D12DeviceRemovedExtendedData1> dred1;
-    if (FAILED(nativeDevice->QueryInterface(IID_PPV_ARGS(&dred1))) || !dred1)
-        return;
-
-    ComPtr<ID3D12DeviceRemovedExtendedData2> dred2;
-    if (SUCCEEDED(nativeDevice->QueryInterface(IID_PPV_ARGS(&dred2))) && dred2) {
-        D3D12_DRED_DEVICE_STATE deviceState = dred2->GetDeviceState();
-        NRI_REPORT_DEVICE_LOST_INFO(this, "[DeviceLost] Device state: %s", GetDredDeviceStateName(deviceState));
-    }
-
-    D3D12_DRED_AUTO_BREADCRUMBS_OUTPUT1 breadcrumbs = {};
-    if (SUCCEEDED(dred1->GetAutoBreadcrumbsOutput1(&breadcrumbs))) {
-        uint32_t nodeIndex = 0;
-        for (const D3D12_AUTO_BREADCRUMB_NODE1* node = breadcrumbs.pHeadAutoBreadcrumbNode; node; node = node->pNext, nodeIndex++) {
-            uint32_t completedBreadcrumb = node->pLastBreadcrumbValue ? *node->pLastBreadcrumbValue : 0;
-            char queueName[NRI_MAX_MESSAGE_LENGTH];
-            char commandListName[NRI_MAX_MESSAGE_LENGTH];
-            NRI_REPORT_DEVICE_LOST_INFO(this,
-                "[DeviceLost] BreadcrumbNode[%u]: queue=%s commandList=%s completed=%u/%u",
-                nodeIndex,
-                GetDredObjectName(node->pCommandQueueDebugNameA, node->pCommandQueueDebugNameW, queueName, sizeof(queueName)),
-                GetDredObjectName(node->pCommandListDebugNameA, node->pCommandListDebugNameW, commandListName, sizeof(commandListName)),
-                completedBreadcrumb,
-                node->BreadcrumbCount);
-
-            if (!node->pCommandHistory || node->BreadcrumbCount == 0)
-                continue;
-
-            uint32_t firstRetainedBreadcrumb = node->BreadcrumbCount > DRED_BREADCRUMB_HISTORY_MAX_NUM ? node->BreadcrumbCount - DRED_BREADCRUMB_HISTORY_MAX_NUM : 0;
-            uint32_t start = completedBreadcrumb > DRED_BREADCRUMB_RADIUS ? completedBreadcrumb - DRED_BREADCRUMB_RADIUS : 0;
-            start = std::max(start, firstRetainedBreadcrumb);
-            uint32_t end = (uint32_t)std::min<uint64_t>(node->BreadcrumbCount, (uint64_t)completedBreadcrumb + DRED_BREADCRUMB_RADIUS + 1);
-            for (uint32_t breadcrumbIndex = start; breadcrumbIndex < end; breadcrumbIndex++)
-                NRI_REPORT_DEVICE_LOST_INFO(this,
-                    "[DeviceLost]   op[%u]%s %s",
-                    breadcrumbIndex,
-                    (completedBreadcrumb != 0 && breadcrumbIndex == completedBreadcrumb - 1) ? " <- last completed" : "",
-                    GetDredBreadcrumbOpName(node->pCommandHistory[breadcrumbIndex % DRED_BREADCRUMB_HISTORY_MAX_NUM]));
-
-            for (uint32_t contextIndex = 0; contextIndex < node->BreadcrumbContextsCount; contextIndex++) {
-                const D3D12_DRED_BREADCRUMB_CONTEXT& context = node->pBreadcrumbContexts[contextIndex];
-                if (context.BreadcrumbIndex >= start && context.BreadcrumbIndex < end) {
-                    char contextString[NRI_MAX_MESSAGE_LENGTH];
-                    const char* contextName = "<unnamed>";
-                    if (context.pContextString) {
-                        ConvertWcharToChar(context.pContextString, contextString, sizeof(contextString));
-                        contextName = contextString;
-                    }
-
-                    NRI_REPORT_DEVICE_LOST_INFO(this, "[DeviceLost]   context[%u]: %s", context.BreadcrumbIndex, contextName);
-                }
-            }
-        }
-    }
-
-    if (dred2) {
-        D3D12_DRED_PAGE_FAULT_OUTPUT2 pageFault = {};
-        if (SUCCEEDED(dred2->GetPageFaultAllocationOutput2(&pageFault))) {
-            NRI_REPORT_DEVICE_LOST_INFO(this, "[DeviceLost] PageFaultVA=0x%016llX flags=%u", (unsigned long long)pageFault.PageFaultVA, (uint32_t)pageFault.PageFaultFlags);
-            ReportDredAllocationList("ExistingAllocation", pageFault.pHeadExistingAllocationNode);
-            ReportDredAllocationList("RecentFreedAllocation", pageFault.pHeadRecentFreedAllocationNode);
-        }
-
-        return;
-    }
-
-    D3D12_DRED_PAGE_FAULT_OUTPUT1 pageFault = {};
-    if (SUCCEEDED(dred1->GetPageFaultAllocationOutput1(&pageFault))) {
-        NRI_REPORT_DEVICE_LOST_INFO(this, "[DeviceLost] PageFaultVA=0x%016llX", (unsigned long long)pageFault.PageFaultVA);
-        ReportDredAllocationList("ExistingAllocation", pageFault.pHeadExistingAllocationNode);
-        ReportDredAllocationList("RecentFreedAllocation", pageFault.pHeadRecentFreedAllocationNode);
-    }
-}
-
-Result DeviceD3D12::ReportDeviceLostInfo(DeviceLostDump& deviceLostDump) {
-    deviceLostDump = {};
-
-    ID3D12Device* nativeDevice = GetNativeObject();
-    HRESULT deviceRemovedReason = nativeDevice->GetDeviceRemovedReason();
-    if (deviceRemovedReason != S_OK) {
-        NRI_REPORT_DEVICE_LOST_INFO(this, "[DeviceLost] GetDeviceRemovedReason: 0x%08X, result=%d", (uint32_t)deviceRemovedReason, (int32_t)GetResultFromHRESULT(deviceRemovedReason));
-        ReportDred(nativeDevice);
-    }
-
-    return Result::SUCCESS;
-}
-
-void DeviceD3D12::Destruct() {
-    Destroy(GetAllocationCallbacks(), this);
-}
-
-NRI_INLINE Result DeviceD3D12::CreateCommittedBuffer(MemoryLocation memoryLocation, float priority, const BufferDesc& bufferDesc, Buffer*& buffer) {
-    Result result = CreateImplementation<BufferD3D12>(buffer, bufferDesc);
-
-    if (result == Result::SUCCESS)
-        result = ((BufferD3D12*)buffer)->Allocate(memoryLocation, priority, true);
-
-    if (result != Result::SUCCESS) {
-        Destroy((BufferD3D12*)buffer);
-        buffer = nullptr;
-    }
-
-    return result;
-}
-
-NRI_INLINE Result DeviceD3D12::CreateCommittedTexture(MemoryLocation memoryLocation, float priority, const TextureDesc& textureDesc, Texture*& texture) {
-    Result result = CreateImplementation<TextureD3D12>(texture, textureDesc);
-
-    if (result == Result::SUCCESS)
-        result = ((TextureD3D12*)texture)->Allocate(memoryLocation, priority, true);
-
-    if (result != Result::SUCCESS) {
-        Destroy((TextureD3D12*)texture);
-        texture = nullptr;
-    }
-
-    return result;
-}
-
-NRI_INLINE Result DeviceD3D12::CreatePlacedBuffer(Memory* memory, uint64_t offset, const BufferDesc& bufferDesc, Buffer*& buffer) {
-    Result result = CreateImplementation<BufferD3D12>(buffer, bufferDesc);
-
-    if (result == Result::SUCCESS) {
-        if (memory)
-            result = ((BufferD3D12*)buffer)->BindMemory(*(MemoryD3D12*)memory, offset);
-        else
-            result = ((BufferD3D12*)buffer)->Allocate((MemoryLocation)offset, 0.0f, false);
-    }
-
-    if (result != Result::SUCCESS) {
-        Destroy((BufferD3D12*)buffer);
-        buffer = nullptr;
-    }
-
-    return result;
-}
-
-NRI_INLINE Result DeviceD3D12::CreatePlacedTexture(Memory* memory, uint64_t offset, const TextureDesc& textureDesc, Texture*& texture) {
-    Result result = CreateImplementation<TextureD3D12>(texture, textureDesc);
-
-    if (result == Result::SUCCESS) {
-        if (memory)
-            result = ((TextureD3D12*)texture)->BindMemory(*(MemoryD3D12*)memory, offset);
-        else
-            result = ((TextureD3D12*)texture)->Allocate((MemoryLocation)offset, 0.0f, false);
-    }
-
-    if (result != Result::SUCCESS) {
-        Destroy((TextureD3D12*)texture);
-        texture = nullptr;
-    }
-
-    return result;
-}
-
-NRI_INLINE Result DeviceD3D12::CreateCommittedAccelerationStructure(MemoryLocation memoryLocation, float priority, const AccelerationStructureDesc& accelerationStructureDesc, AccelerationStructure*& accelerationStructure) {
-    Result result = CreateImplementation<AccelerationStructureD3D12>(accelerationStructure, accelerationStructureDesc);
-
-    if (result == Result::SUCCESS)
-        result = ((AccelerationStructureD3D12*)accelerationStructure)->Allocate(memoryLocation, priority, true);
-
-    if (result != Result::SUCCESS) {
-        Destroy((AccelerationStructureD3D12*)accelerationStructure);
-        accelerationStructure = nullptr;
-    }
-
-    return result;
-}
-
-NRI_INLINE Result DeviceD3D12::CreateCommittedMicromap(MemoryLocation memoryLocation, float priority, const MicromapDesc& micromapDesc, Micromap*& micromap) {
-    Result result = CreateImplementation<MicromapD3D12>(micromap, micromapDesc);
-
-    if (result == Result::SUCCESS)
-        result = ((MicromapD3D12*)micromap)->Allocate(memoryLocation, priority, true);
-
-    if (result != Result::SUCCESS) {
-        Destroy((MicromapD3D12*)micromap);
-        micromap = nullptr;
-    }
-
-    return result;
-}
-
-NRI_INLINE Result DeviceD3D12::CreatePlacedAccelerationStructure(Memory* memory, uint64_t offset, const AccelerationStructureDesc& accelerationStructureDesc, AccelerationStructure*& accelerationStructure) {
-    Result result = CreateImplementation<AccelerationStructureD3D12>(accelerationStructure, accelerationStructureDesc);
-
-    if (result == Result::SUCCESS) {
-        if (memory)
-            result = ((AccelerationStructureD3D12*)accelerationStructure)->BindMemory(*(MemoryD3D12*)memory, offset);
-        else
-            result = ((AccelerationStructureD3D12*)accelerationStructure)->Allocate((MemoryLocation)offset, 0.0f, false);
-    }
-
-    if (result != Result::SUCCESS) {
-        Destroy((AccelerationStructureD3D12*)accelerationStructure);
-        accelerationStructure = nullptr;
-    }
-
-    return result;
-}
-
-NRI_INLINE Result DeviceD3D12::CreatePlacedMicromap(Memory* memory, uint64_t offset, const MicromapDesc& micromapDesc, Micromap*& micromap) {
-    Result result = CreateImplementation<MicromapD3D12>(micromap, micromapDesc);
-
-    if (result == Result::SUCCESS) {
-        if (memory)
-            result = ((MicromapD3D12*)micromap)->BindMemory(*(MemoryD3D12*)memory, offset);
-        else
-            result = ((MicromapD3D12*)micromap)->Allocate((MemoryLocation)offset, 0.0f, false);
-    }
-
-    if (result != Result::SUCCESS) {
-        Destroy((MicromapD3D12*)micromap);
-        micromap = nullptr;
-    }
-
-    return result;
-}
-
-NRI_INLINE Result DeviceD3D12::GetQueue(QueueType queueType, uint32_t queueIndex, Queue*& queue) {
-    const auto& queueFamily = m_QueueFamilies[(uint32_t)queueType];
-    if (queueFamily.empty())
-        return Result::UNSUPPORTED;
-
-    if (queueIndex < queueFamily.size()) {
-        queue = (Queue*)m_QueueFamilies[(uint32_t)queueType].at(queueIndex);
-        return Result::SUCCESS;
-    }
-
-    return Result::INVALID_ARGUMENT;
-}
-
-NRI_INLINE Result DeviceD3D12::WaitIdle() {
-    for (auto& queueFamily : m_QueueFamilies) {
-        for (auto queue : queueFamily) {
-            Result result = queue->WaitIdle();
-            if (result != Result::SUCCESS)
-                return result;
-        }
-    }
-
-    return Result::SUCCESS;
-}
-
-HostCopyLayoutD3D12 DeviceD3D12::GetHostCopyLayout(const TextureD3D12& texture, const TextureRegionDesc& region, uint64_t& offset) const {
-    const TextureDesc& textureDesc = texture.GetDesc();
-    const FormatProps& formatProps = GetFormatProps(textureDesc.format);
-    uint32_t width = region.width == WHOLE_SIZE ? texture.GetSize(0, region.mipOffset) : region.width;
-    uint32_t height = region.height == WHOLE_SIZE ? texture.GetSize(1, region.mipOffset) : region.height;
-    uint32_t depth = region.depth == WHOLE_SIZE ? texture.GetSize(2, region.mipOffset) : region.depth;
-    uint32_t rowBlockNum = (width + formatProps.blockWidth - 1) / formatProps.blockWidth;
-    uint32_t rowNum = (height + formatProps.blockHeight - 1) / formatProps.blockHeight;
-    uint32_t rowSize = rowBlockNum * formatProps.stride;
-    uint32_t rowPitch = Align(rowSize, GetDesc().memoryAlignment.uploadBufferTextureRow);
-
-    offset = Align(offset, (uint64_t)GetDesc().memoryAlignment.uploadBufferTextureSlice);
-
-    HostCopyLayoutD3D12 layout = {};
-    layout.dataLayout.offset = offset;
-    layout.dataLayout.rowPitch = rowPitch;
-    layout.slicePitch = uint64_t(rowPitch) * rowNum;
-    layout.rowSize = rowSize;
-    layout.rowNum = rowNum;
-    layout.depth = depth;
-
-    offset += layout.slicePitch * depth;
-
-    return layout;
-}
-
-Result DeviceD3D12::UploadHostMemoryToTexture(QueueD3D12& queue, const UploadHostMemoryToTextureDesc* copyDescs, uint32_t copyDescNum) {
-    if (!copyDescNum)
-        return Result::SUCCESS;
-
-    TransferContextD3D12* context = nullptr;
-    Result result = AcquireTransferContext(queue, context);
-    if (result != Result::SUCCESS)
-        return result;
-
-    Scratch<HostCopyLayoutD3D12> layouts = NRI_ALLOCATE_SCRATCH(*this, HostCopyLayoutD3D12, copyDescNum);
-    uint64_t stagingSize = 0;
-    for (uint32_t i = 0; i < copyDescNum; i++) {
-        const UploadHostMemoryToTextureDesc& copyDesc = copyDescs[i];
-        layouts[i] = GetHostCopyLayout(*(TextureD3D12*)copyDesc.dstTexture, copyDesc.dstRegion, stagingSize);
-    }
-
-    result = context->EnsureUploadBuffer(stagingSize);
-    if (result == Result::SUCCESS) {
-        uint8_t* stagingData = (uint8_t*)context->GetUploadBuffer().Map(0);
-        for (uint32_t i = 0; i < copyDescNum; i++) {
-            const UploadHostMemoryToTextureDesc& copyDesc = copyDescs[i];
-            const HostCopyLayoutD3D12& layout = layouts[i];
-            uint32_t srcRowPitch = copyDesc.srcRowPitch ? copyDesc.srcRowPitch : layout.rowSize;
-            uint32_t srcSlicePitch = copyDesc.srcSlicePitch ? copyDesc.srcSlicePitch : srcRowPitch * layout.rowNum;
-            CopyTextureData(stagingData + layout.dataLayout.offset, layout.dataLayout.rowPitch, layout.slicePitch, copyDesc.srcData, srcRowPitch, srcSlicePitch, layout.rowSize, layout.rowNum, layout.depth);
-        }
-
-        result = context->GetCommandBuffer().Begin(nullptr);
-    }
-
-    if (result == Result::SUCCESS) {
-        bool restoreCommon = !m_Desc.features.enhancedBarriers && queue.GetType() != D3D12_COMMAND_LIST_TYPE_COPY;
-        Scratch<D3D12_RESOURCE_BARRIER> restorationBarriers = NRI_ALLOCATE_SCRATCH(*this, D3D12_RESOURCE_BARRIER, restoreCommon ? copyDescNum : 0);
-        Map<std::pair<uintptr_t, uint32_t>, bool> copiedSubresources(GetStdAllocator());
-        uint32_t restorationBarrierNum = 0;
-
-        for (uint32_t i = 0; i < copyDescNum; i++) {
-            const UploadHostMemoryToTextureDesc& copyDesc = copyDescs[i];
-
-            if (m_Desc.features.enhancedBarriers) {
-                const TextureD3D12& texture = *(TextureD3D12*)copyDesc.dstTexture;
-                uint32_t subresource = GetSubresourceIndex(copyDesc.dstRegion.layerOffset, texture.GetDesc().layerNum, copyDesc.dstRegion.mipOffset, texture.GetDesc().mipNum, copyDesc.dstRegion.planes);
-                bool isRepeatedSubresource = !copiedSubresources.emplace(std::pair<uintptr_t, uint32_t>{(uintptr_t)&texture, subresource}, true).second;
-                if (isRepeatedSubresource) {
-                    TextureBarrierDesc textureBarrier = {};
-                    textureBarrier.texture = copyDesc.dstTexture;
-                    textureBarrier.mipOffset = copyDesc.dstRegion.mipOffset;
-                    textureBarrier.mipNum = 1;
-                    textureBarrier.layerOffset = copyDesc.dstRegion.layerOffset;
-                    textureBarrier.layerNum = 1;
-                    textureBarrier.planes = copyDesc.dstRegion.planes;
-                    textureBarrier.before = {AccessBits::COPY_DESTINATION, Layout::GENERAL, StageBits::COPY};
-                    textureBarrier.after = textureBarrier.before;
-
-                    BarrierDesc barrierDesc = {};
-                    barrierDesc.textures = &textureBarrier;
-                    barrierDesc.textureNum = 1;
-                    context->GetCommandBuffer().Barrier(barrierDesc);
-                }
-            }
-
-            context->GetCommandBuffer().UploadBufferToTexture(*copyDesc.dstTexture, copyDesc.dstRegion, (Buffer&)context->GetUploadBuffer(), layouts[i].dataLayout);
-
-            if (restoreCommon) {
-                const TextureD3D12& texture = *(TextureD3D12*)copyDesc.dstTexture;
-                ID3D12Resource* resource = texture;
-                D3D12_RESOURCE_DESC resourceDesc = resource->GetDesc();
-                if (!(resourceDesc.Flags & D3D12_RESOURCE_FLAG_ALLOW_SIMULTANEOUS_ACCESS)) {
-                    D3D12_RESOURCE_BARRIER barrier = {};
-                    barrier.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
-                    barrier.Transition.pResource = resource;
-                    barrier.Transition.Subresource = GetSubresourceIndex(copyDesc.dstRegion.layerOffset, texture.GetDesc().layerNum, copyDesc.dstRegion.mipOffset, texture.GetDesc().mipNum, copyDesc.dstRegion.planes);
-                    barrier.Transition.StateBefore = D3D12_RESOURCE_STATE_COPY_DEST;
-                    barrier.Transition.StateAfter = D3D12_RESOURCE_STATE_COMMON;
-                    restorationBarriers[restorationBarrierNum++] = barrier;
-                }
-            }
-        }
-
-        if (restorationBarrierNum) {
-            D3D12_RESOURCE_BARRIER* restorationBarriersBegin = restorationBarriers;
-            std::sort(restorationBarriersBegin, restorationBarriersBegin + restorationBarrierNum, [](const D3D12_RESOURCE_BARRIER& a, const D3D12_RESOURCE_BARRIER& b) {
-                uintptr_t resourceA = (uintptr_t)a.Transition.pResource;
-                uintptr_t resourceB = (uintptr_t)b.Transition.pResource;
-
-                return resourceA == resourceB ? a.Transition.Subresource < b.Transition.Subresource : resourceA < resourceB;
-            });
-
-            D3D12_RESOURCE_BARRIER* end = std::unique(restorationBarriersBegin, restorationBarriersBegin + restorationBarrierNum, [](const D3D12_RESOURCE_BARRIER& a, const D3D12_RESOURCE_BARRIER& b) {
-                return a.Transition.pResource == b.Transition.pResource && a.Transition.Subresource == b.Transition.Subresource;
-            });
-
-            uint32_t barrierNum = (uint32_t)(end - restorationBarriersBegin);
-            ID3D12GraphicsCommandList* commandList = context->GetCommandBuffer().GetGraphicsCommandList();
-            commandList->ResourceBarrier(barrierNum, restorationBarriersBegin);
-        }
-
-        result = context->GetCommandBuffer().End();
-    }
-
-    if (result == Result::SUCCESS)
-        result = context->SubmitAndWait(queue);
-
-    ReleaseTransferContext(*context);
-
-    return result;
-}
-
-Result DeviceD3D12::ReadbackTextureToHostMemory(QueueD3D12& queue, const ReadbackTextureToHostMemoryDesc* copyDescs, uint32_t copyDescNum) {
-    if (!copyDescNum)
-        return Result::SUCCESS;
-
-    TransferContextD3D12* context = nullptr;
-    Result result = AcquireTransferContext(queue, context);
-    if (result != Result::SUCCESS)
-        return result;
-
-    Scratch<HostCopyLayoutD3D12> layouts = NRI_ALLOCATE_SCRATCH(*this, HostCopyLayoutD3D12, copyDescNum);
-    uint64_t stagingSize = 0;
-    for (uint32_t i = 0; i < copyDescNum; i++) {
-        const ReadbackTextureToHostMemoryDesc& copyDesc = copyDescs[i];
-        layouts[i] = GetHostCopyLayout(*(TextureD3D12*)copyDesc.srcTexture, copyDesc.srcRegion, stagingSize);
-    }
-
-    result = context->EnsureReadbackBuffer(stagingSize);
-    if (result == Result::SUCCESS)
-        result = context->GetCommandBuffer().Begin(nullptr);
-
-    if (result == Result::SUCCESS) {
-        // COPY queues can access COPY_SOURCE / COPY_DESTINATION directly from GENERAL / COMMON and decay back to COMMON on submission completion
-        for (uint32_t i = 0; i < copyDescNum; i++) {
-            const ReadbackTextureToHostMemoryDesc& copyDesc = copyDescs[i];
-            context->GetCommandBuffer().ReadbackTextureToBuffer((Buffer&)context->GetReadbackBuffer(), layouts[i].dataLayout, *copyDesc.srcTexture, copyDesc.srcRegion);
-        }
-
-        result = context->GetCommandBuffer().End();
-    }
-
-    if (result == Result::SUCCESS)
-        result = context->SubmitAndWait(queue);
-
-    if (result == Result::SUCCESS) {
-        const uint8_t* stagingData = (const uint8_t*)context->GetReadbackBuffer().Map(0);
-        for (uint32_t i = 0; i < copyDescNum; i++) {
-            const ReadbackTextureToHostMemoryDesc& copyDesc = copyDescs[i];
-            const HostCopyLayoutD3D12& layout = layouts[i];
-            uint32_t dstRowPitch = copyDesc.dstRowPitch ? copyDesc.dstRowPitch : layout.rowSize;
-            uint32_t dstSlicePitch = copyDesc.dstSlicePitch ? copyDesc.dstSlicePitch : dstRowPitch * layout.rowNum;
-            CopyTextureData(copyDesc.dstData, dstRowPitch, dstSlicePitch, stagingData + layout.dataLayout.offset, layout.dataLayout.rowPitch, layout.slicePitch, layout.rowSize, layout.rowNum, layout.depth);
-        }
-    }
-
-    ReleaseTransferContext(*context);
-
-    return result;
-}
-
-Result DeviceD3D12::AcquireTransferContext(QueueD3D12& queue, TransferContextD3D12*& context) {
-    ExclusiveScope lock(m_TransferContextLock);
-
-    for (TransferContextD3D12* candidate : m_TransferContexts) {
-        if (!candidate->IsInUse() && candidate->GetType() == queue.GetType() && candidate->TryRecover()) {
-            candidate->SetInUse(true);
-            context = candidate;
-
-            return Result::SUCCESS;
-        }
-    }
-
-    Result result = CreateImplementation<TransferContextD3D12>(context, queue);
-    if (result != Result::SUCCESS)
-        return result;
-
-    context->SetInUse(true);
-    m_TransferContexts.push_back(context);
-
-    return Result::SUCCESS;
-}
-
-void DeviceD3D12::ReleaseTransferContext(TransferContextD3D12& context) {
-    context.Trim();
-
-    ExclusiveScope lock(m_TransferContextLock);
-    context.SetInUse(false);
-}
-
-NRI_INLINE Result BindBufferMemoryD3D12(const BindBufferMemoryDesc* descs, uint32_t descNum) {
-    for (uint32_t i = 0; i < descNum; i++) {
-        const BindBufferMemoryDesc& desc = descs[i];
-        Result result = ((BufferD3D12*)desc.buffer)->BindMemory(*(MemoryD3D12*)desc.memory, desc.memoryOffset);
-        if (result != Result::SUCCESS)
-            return result;
-    }
-
-    return Result::SUCCESS;
-}
-
-NRI_INLINE Result BindTextureMemoryD3D12(const BindTextureMemoryDesc* descs, uint32_t descNum) {
-    for (uint32_t i = 0; i < descNum; i++) {
-        const BindTextureMemoryDesc& desc = descs[i];
-        Result result = ((TextureD3D12*)desc.texture)->BindMemory(*(MemoryD3D12*)desc.memory, desc.memoryOffset);
-        if (result != Result::SUCCESS)
-            return result;
-    }
-
-    return Result::SUCCESS;
-}
-
-NRI_INLINE Result BindAccelerationStructureMemoryD3D12(const BindAccelerationStructureMemoryDesc* descs, uint32_t descNum) {
-    for (uint32_t i = 0; i < descNum; i++) {
-        const BindAccelerationStructureMemoryDesc& desc = descs[i];
-        Result result = ((AccelerationStructureD3D12*)desc.accelerationStructure)->BindMemory(*(MemoryD3D12*)desc.memory, desc.memoryOffset);
-        if (result != Result::SUCCESS)
-            return result;
-    }
-
-    return Result::SUCCESS;
-}
-
-NRI_INLINE Result BindMicromapMemoryD3D12(const BindMicromapMemoryDesc* descs, uint32_t descNum) {
-    for (uint32_t i = 0; i < descNum; i++) {
-        const BindMicromapMemoryDesc& desc = descs[i];
-        Result result = ((MicromapD3D12*)desc.micromap)->BindMemory(*(MemoryD3D12*)desc.memory, desc.memoryOffset);
-        if (result != Result::SUCCESS)
-            return result;
-    }
-
-    return Result::SUCCESS;
-}
-
-#define UPDATE_SUPPORT_BITS(required, optional, bit) \
-    if ((formatSupport.Support1 & (required)) == (required) && ((formatSupport.Support1 & (optional)) != 0 || (optional) == 0)) \
-        supportBits |= bit;
-
-#define UPDATE_SUPPORT2_BITS(optional, bit) \
-    if ((formatSupport.Support2 & (optional)) != 0) \
-        supportBits |= bit;
-
-NRI_INLINE FormatSupportBits DeviceD3D12::GetFormatSupport(Format format) const {
-    DXGI_FORMAT dxgiFormat = GetDxgiFormat(format).typed;
-    if (dxgiFormat == DXGI_FORMAT_UNKNOWN)
-        return FormatSupportBits::UNSUPPORTED;
-
-    D3D12_FEATURE_DATA_FORMAT_SUPPORT formatSupport = {dxgiFormat};
-    HRESULT hr = CheckFeatureSupport(D3D12_FEATURE_FORMAT_SUPPORT, &formatSupport, sizeof(formatSupport));
-    FormatSupportBits supportBits = FormatSupportBits::UNSUPPORTED;
-    if (SUCCEEDED(hr)) {
-        UPDATE_SUPPORT_BITS(0, D3D12_FORMAT_SUPPORT1_SHADER_SAMPLE | D3D12_FORMAT_SUPPORT1_SHADER_LOAD, FormatSupportBits::TEXTURE);
-        UPDATE_SUPPORT_BITS(D3D12_FORMAT_SUPPORT1_TYPED_UNORDERED_ACCESS_VIEW, 0, FormatSupportBits::STORAGE_TEXTURE);
-        UPDATE_SUPPORT_BITS(D3D12_FORMAT_SUPPORT1_RENDER_TARGET, 0, FormatSupportBits::COLOR_ATTACHMENT);
-        UPDATE_SUPPORT_BITS(D3D12_FORMAT_SUPPORT1_DEPTH_STENCIL, 0, FormatSupportBits::DEPTH_STENCIL_ATTACHMENT);
-        UPDATE_SUPPORT_BITS(D3D12_FORMAT_SUPPORT1_BLENDABLE, 0, FormatSupportBits::BLEND);
-
-        const FormatProps& formatProps = GetFormatProps(format);
-        if (!formatProps.isDepth && !formatProps.isStencil) {
-            constexpr uint32_t textureSupport = D3D12_FORMAT_SUPPORT1_TEXTURE1D | D3D12_FORMAT_SUPPORT1_TEXTURE2D | D3D12_FORMAT_SUPPORT1_TEXTURE3D | D3D12_FORMAT_SUPPORT1_TEXTURECUBE;
-            UPDATE_SUPPORT_BITS(0, textureSupport, FormatSupportBits::HOST_COPY);
-        }
-
-        UPDATE_SUPPORT_BITS(D3D12_FORMAT_SUPPORT1_BUFFER, D3D12_FORMAT_SUPPORT1_SHADER_SAMPLE | D3D12_FORMAT_SUPPORT1_SHADER_LOAD, FormatSupportBits::BUFFER);
-        UPDATE_SUPPORT_BITS(D3D12_FORMAT_SUPPORT1_BUFFER | D3D12_FORMAT_SUPPORT1_TYPED_UNORDERED_ACCESS_VIEW, 0, FormatSupportBits::STORAGE_BUFFER);
-        UPDATE_SUPPORT_BITS(D3D12_FORMAT_SUPPORT1_IA_VERTEX_BUFFER, 0, FormatSupportBits::VERTEX_BUFFER);
-        UPDATE_SUPPORT_BITS(D3D12_FORMAT_SUPPORT1_MULTISAMPLE_RESOLVE, 0, FormatSupportBits::MULTISAMPLE_RESOLVE);
-
-        constexpr uint32_t anyAtomics = D3D12_FORMAT_SUPPORT2_UAV_ATOMIC_ADD
-            | D3D12_FORMAT_SUPPORT2_UAV_ATOMIC_BITWISE_OPS
-            | D3D12_FORMAT_SUPPORT2_UAV_ATOMIC_COMPARE_STORE_OR_COMPARE_EXCHANGE
-            | D3D12_FORMAT_SUPPORT2_UAV_ATOMIC_EXCHANGE
-            | D3D12_FORMAT_SUPPORT2_UAV_ATOMIC_SIGNED_MIN_OR_MAX
-            | D3D12_FORMAT_SUPPORT2_UAV_ATOMIC_UNSIGNED_MIN_OR_MAX;
-
-        if (supportBits & FormatSupportBits::STORAGE_TEXTURE)
-            UPDATE_SUPPORT2_BITS(anyAtomics, FormatSupportBits::STORAGE_TEXTURE_ATOMICS);
-
-        if (supportBits & FormatSupportBits::STORAGE_BUFFER)
-            UPDATE_SUPPORT2_BITS(anyAtomics, FormatSupportBits::STORAGE_BUFFER_ATOMICS);
-
-        // Sparse depth-stencil textures are not exposed
-        bool isSparse = m_Desc.tiers.sparseResources && !formatProps.isDepth && !formatProps.isStencil && (formatSupport.Support2 & D3D12_FORMAT_SUPPORT2_TILED);
-
-        if (isSparse && (formatSupport.Support1 & D3D12_FORMAT_SUPPORT1_TEXTURE2D))
-            supportBits |= FormatSupportBits::SPARSE;
-
-        if (isSparse && m_Desc.tiers.sparseResources >= 3 && (formatSupport.Support1 & D3D12_FORMAT_SUPPORT1_TEXTURE3D))
-            supportBits |= FormatSupportBits::SPARSE_3D;
-
-        D3D12_FEATURE_DATA_MULTISAMPLE_QUALITY_LEVELS qualityLevels = {dxgiFormat};
-        for (uint32_t i = 0; i < 3; i++) {
-            qualityLevels.SampleCount = 2 << i;
-            if (SUCCEEDED(CheckFeatureSupport(D3D12_FEATURE_MULTISAMPLE_QUALITY_LEVELS, &qualityLevels, sizeof(qualityLevels))) && qualityLevels.NumQualityLevels > 0)
-                supportBits |= (FormatSupportBits)((uint32_t)FormatSupportBits::MULTISAMPLE_2X << i);
-        }
-    }
-
-    // D3D requires only "unorm / snorm" specification, not a fully qualified format like in VK
-    if (supportBits & (FormatSupportBits::STORAGE_TEXTURE | FormatSupportBits::STORAGE_BUFFER))
-        supportBits |= FormatSupportBits::STORAGE_READ_WITHOUT_FORMAT | FormatSupportBits::STORAGE_WRITE_WITHOUT_FORMAT;
-
-    return supportBits;
-}
-
-#undef UPDATE_SUPPORT_BITS
-#undef UPDATE_SUPPORT2_BITS

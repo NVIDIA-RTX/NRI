@@ -16,6 +16,30 @@ BufferVK::~BufferVK() {
     }
 }
 
+void BufferVK::GetMemoryDesc(MemoryLocation memoryLocation, MemoryDesc& memoryDesc) const {
+    VkMemoryDedicatedRequirements dedicatedRequirements = {VK_STRUCTURE_TYPE_MEMORY_DEDICATED_REQUIREMENTS};
+    const auto& vk = m_Device.GetDispatchTable();
+
+    VkMemoryRequirements2 requirements = {VK_STRUCTURE_TYPE_MEMORY_REQUIREMENTS_2};
+    requirements.pNext = &dedicatedRequirements;
+
+    VkBufferMemoryRequirementsInfo2 bufferMemoryRequirements = {VK_STRUCTURE_TYPE_BUFFER_MEMORY_REQUIREMENTS_INFO_2};
+    bufferMemoryRequirements.buffer = m_Handle;
+
+    vk.GetBufferMemoryRequirements2(m_Device, &bufferMemoryRequirements, &requirements);
+
+    requirements.memoryRequirements.alignment = std::max(requirements.memoryRequirements.alignment, m_MemoryAlignment);
+
+    // Vulkan cannot infer scratch alignment from buffer usage. Honor it explicitly when suballocating
+    if (m_Desc.usage & BufferUsageBits::SCRATCH) {
+        VkDeviceSize scratchBufferOffset = m_Device.GetDesc().memoryAlignment.scratchBufferOffset;
+        requirements.memoryRequirements.alignment = std::max(requirements.memoryRequirements.alignment, scratchBufferOffset);
+    }
+
+    memoryDesc = {};
+    m_Device.GetMemoryDesc(memoryLocation, requirements.memoryRequirements, dedicatedRequirements, memoryDesc);
+}
+
 Result BufferVK::Create(const BufferDesc& bufferDesc) {
     m_Desc = bufferDesc;
 
@@ -99,6 +123,21 @@ Result BufferVK::CreateDescriptorHeap(uint64_t size, uint64_t alignment) {
     m_Handle = handle;
 
     return AllocateAndBindMemory(MemoryLocation::DEVICE_UPLOAD, 1.0f, true);
+}
+
+Result BufferVK::FlushMappedRange(uint64_t offset, uint64_t size) {
+    VkResult vkResult = VK_SUCCESS;
+    if (m_VmaAllocation)
+        vkResult = vmaFlushAllocation(m_Device.GetVma(), m_VmaAllocation, offset, size);
+    else {
+        VkMappedMemoryRange memoryRange = GetNonCoherentMappedMemoryRange(offset, size);
+        const auto& vk = m_Device.GetDispatchTable();
+        vkResult = vk.FlushMappedMemoryRanges(m_Device, 1, &memoryRange);
+    }
+
+    NRI_RETURN_ON_BAD_VKRESULT(&m_Device, vkResult, "vkFlushMappedMemoryRanges");
+
+    return Result::SUCCESS;
 }
 
 Result BufferVK::AllocateAndBindMemory(MemoryLocation memoryLocation, float priority, bool committed) {
@@ -253,87 +292,13 @@ Result BufferVK::GetSharedHandle(SharedHandle& sharedHandle) const {
     return m_Device.GetSharedMemoryHandle(m_SharedMemory, m_SharedSize, m_SharedHandle, sharedHandle);
 }
 
-void BufferVK::InitializeSparse() {
-    // Native sparse blocks must divide an NRI tile
-    MemoryDesc memoryDesc = {};
-    GetMemoryDesc(MemoryLocation::DEVICE, memoryDesc);
-
-    m_SparseAlignment = memoryDesc.alignment;
-}
-
-void BufferVK::UpdateDeviceAddress() {
-    if (!m_Device.m_IsSupported.deviceAddress || IsVideoOnly(m_Desc))
-        return;
-
-    VkBufferDeviceAddressInfo info = {VK_STRUCTURE_TYPE_BUFFER_DEVICE_ADDRESS_INFO};
-    info.buffer = m_Handle;
-
-    const auto& vk = m_Device.GetDispatchTable();
-    m_DeviceAddress = vk.GetBufferDeviceAddress(m_Device, &info);
-}
-
-void BufferVK::FillCreateInfo(VkBufferCreateInfo& info) const {
-    m_Device.FillCreateInfo(m_Desc, info);
-
-    if (m_IsDescriptorHeap)
-        info.usage |= VK_BUFFER_USAGE_DESCRIPTOR_HEAP_BIT_EXT | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT;
-}
-
-void BufferVK::GetMemoryDesc(MemoryLocation memoryLocation, MemoryDesc& memoryDesc) const {
-    VkMemoryDedicatedRequirements dedicatedRequirements = {VK_STRUCTURE_TYPE_MEMORY_DEDICATED_REQUIREMENTS};
-    const auto& vk = m_Device.GetDispatchTable();
-
-    VkMemoryRequirements2 requirements = {VK_STRUCTURE_TYPE_MEMORY_REQUIREMENTS_2};
-    requirements.pNext = &dedicatedRequirements;
-
-    VkBufferMemoryRequirementsInfo2 bufferMemoryRequirements = {VK_STRUCTURE_TYPE_BUFFER_MEMORY_REQUIREMENTS_INFO_2};
-    bufferMemoryRequirements.buffer = m_Handle;
-
-    vk.GetBufferMemoryRequirements2(m_Device, &bufferMemoryRequirements, &requirements);
-
-    requirements.memoryRequirements.alignment = std::max(requirements.memoryRequirements.alignment, m_MemoryAlignment);
-
-    // Vulkan cannot infer scratch alignment from buffer usage. Honor it explicitly when suballocating
-    if (m_Desc.usage & BufferUsageBits::SCRATCH) {
-        VkDeviceSize scratchBufferOffset = m_Device.GetDesc().memoryAlignment.scratchBufferOffset;
-        requirements.memoryRequirements.alignment = std::max(requirements.memoryRequirements.alignment, scratchBufferOffset);
-    }
-
-    memoryDesc = {};
-    m_Device.GetMemoryDesc(memoryLocation, requirements.memoryRequirements, dedicatedRequirements, memoryDesc);
-}
-
-Result BufferVK::FlushMappedRange(uint64_t offset, uint64_t size) {
-    VkResult vkResult = VK_SUCCESS;
-    if (m_VmaAllocation)
-        vkResult = vmaFlushAllocation(m_Device.GetVma(), m_VmaAllocation, offset, size);
-    else {
-        VkMappedMemoryRange memoryRange = GetNonCoherentMappedMemoryRange(offset, size);
-        const auto& vk = m_Device.GetDispatchTable();
-        vkResult = vk.FlushMappedMemoryRanges(m_Device, 1, &memoryRange);
-    }
-
-    NRI_RETURN_ON_BAD_VKRESULT(&m_Device, vkResult, "vkFlushMappedMemoryRanges");
-
-    return Result::SUCCESS;
-}
-
-VkMappedMemoryRange BufferVK::GetNonCoherentMappedMemoryRange(uint64_t offset, uint64_t size) const {
-    uint64_t atomSize = m_Device.GetNonCoherentAtomSize();
-    uint64_t rangeBegin = m_NonCoherentDeviceMemoryOffset + offset;
-    uint64_t rangeEnd = rangeBegin + size;
-    uint64_t bufferEnd = m_NonCoherentDeviceMemoryOffset + m_Desc.size;
-
-    VkMappedMemoryRange memoryRange = {VK_STRUCTURE_TYPE_MAPPED_MEMORY_RANGE};
-    memoryRange.memory = m_NonCoherentDeviceMemory;
-    memoryRange.offset = rangeBegin & ~(atomSize - 1);
-    memoryRange.size = (bufferEnd - rangeEnd < atomSize) ? VK_WHOLE_SIZE : (Align(rangeEnd, atomSize) - memoryRange.offset);
-
-    return memoryRange;
-}
-
 NRI_INLINE void BufferVK::SetDebugName(const char* name) {
     m_Device.SetDebugNameToTrivialObject(VK_OBJECT_TYPE_BUFFER, (uint64_t)m_Handle, name);
+}
+
+NRI_INLINE void BufferVK::Unmap() {
+    if (m_NonCoherentDeviceMemory)
+        FlushMappedRange(m_MappedMemoryRangeOffset, m_MappedMemoryRangeSize);
 }
 
 NRI_INLINE void* BufferVK::Map(uint64_t offset, uint64_t size) {
@@ -366,7 +331,42 @@ NRI_INLINE void* BufferVK::Map(uint64_t offset, uint64_t size) {
     return m_MappedMemory + offset;
 }
 
-NRI_INLINE void BufferVK::Unmap() {
-    if (m_NonCoherentDeviceMemory)
-        FlushMappedRange(m_MappedMemoryRangeOffset, m_MappedMemoryRangeSize);
+void BufferVK::UpdateDeviceAddress() {
+    if (!m_Device.m_IsSupported.deviceAddress || IsVideoOnly(m_Desc))
+        return;
+
+    VkBufferDeviceAddressInfo info = {VK_STRUCTURE_TYPE_BUFFER_DEVICE_ADDRESS_INFO};
+    info.buffer = m_Handle;
+
+    const auto& vk = m_Device.GetDispatchTable();
+    m_DeviceAddress = vk.GetBufferDeviceAddress(m_Device, &info);
+}
+
+void BufferVK::InitializeSparse() {
+    // Native sparse blocks must divide an NRI tile
+    MemoryDesc memoryDesc = {};
+    GetMemoryDesc(MemoryLocation::DEVICE, memoryDesc);
+
+    m_SparseAlignment = memoryDesc.alignment;
+}
+
+void BufferVK::FillCreateInfo(VkBufferCreateInfo& info) const {
+    m_Device.FillCreateInfo(m_Desc, info);
+
+    if (m_IsDescriptorHeap)
+        info.usage |= VK_BUFFER_USAGE_DESCRIPTOR_HEAP_BIT_EXT | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT;
+}
+
+VkMappedMemoryRange BufferVK::GetNonCoherentMappedMemoryRange(uint64_t offset, uint64_t size) const {
+    uint64_t atomSize = m_Device.GetNonCoherentAtomSize();
+    uint64_t rangeBegin = m_NonCoherentDeviceMemoryOffset + offset;
+    uint64_t rangeEnd = rangeBegin + size;
+    uint64_t bufferEnd = m_NonCoherentDeviceMemoryOffset + m_Desc.size;
+
+    VkMappedMemoryRange memoryRange = {VK_STRUCTURE_TYPE_MAPPED_MEMORY_RANGE};
+    memoryRange.memory = m_NonCoherentDeviceMemory;
+    memoryRange.offset = rangeBegin & ~(atomSize - 1);
+    memoryRange.size = (bufferEnd - rangeEnd < atomSize) ? VK_WHOLE_SIZE : (Align(rangeEnd, atomSize) - memoryRange.offset);
+
+    return memoryRange;
 }

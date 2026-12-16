@@ -7,21 +7,16 @@ namespace nri {
 typedef Vector<uint32_t> PushBuffer;
 
 struct CommandBufferEmuD3D11 final : public CommandBufferBase {
-    inline CommandBufferEmuD3D11(DeviceD3D11& device)
-        : m_Device(device)
-        , m_PushBuffer(device.GetStdAllocator()) {
-    }
-
-    inline ~CommandBufferEmuD3D11() {
-    }
-
     inline DeviceD3D11& GetDevice() const {
         return m_Device;
     }
 
-    //================================================================================================================
+    inline CommandBufferEmuD3D11(DeviceD3D11& device)
+        : m_PushBuffer(device.GetStdAllocator())
+        , m_Device(device) {
+    }
+
     // CommandBufferBase
-    //================================================================================================================
 
     inline ID3D11DeviceContextBest* GetNativeObject() const override {
         return m_Device.GetImmediateContext();
@@ -31,15 +26,11 @@ struct CommandBufferEmuD3D11 final : public CommandBufferBase {
         return m_Device.GetAllocationCallbacks();
     }
 
-    Result Create(ID3D11DeviceContext* precreatedContext) override;
     void Submit() override;
+    Result Create(ID3D11DeviceContext* precreatedContext) override;
 
-    //================================================================================================================
     // NRI
-    //================================================================================================================
 
-    Result Begin(const DescriptorPool* descriptorPool);
-    Result End();
     void SetViewports(const Viewport* viewports, uint32_t viewportNum);
     void SetScissors(const Rect* rects, uint32_t rectNum);
     void SetDepthBounds(float boundsMin, float boundsMax);
@@ -76,10 +67,12 @@ struct CommandBufferEmuD3D11 final : public CommandBufferBase {
     void BeginAnnotation(const char* name, uint32_t bgra);
     void EndAnnotation();
     void Annotation(const char* name, uint32_t bgra);
+    Result Begin(const DescriptorPool* descriptorPool);
+    Result End();
 
 private:
-    DeviceD3D11& m_Device;
     PushBuffer m_PushBuffer;
+    DeviceD3D11& m_Device;
 };
 
 } // namespace nri

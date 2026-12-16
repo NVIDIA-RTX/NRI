@@ -52,13 +52,6 @@ Result QueryPoolMetal::Create(const QueryPoolDesc& desc) {
     return Result::UNSUPPORTED;
 }
 
-NRI_INLINE void QueryPoolMetal::Reset(uint32_t offset, uint32_t num) {
-    if (m_CounterHeap)
-        m_CounterHeap->invalidateCounterRange(NS::Range(offset, num));
-    else if (m_Type == QueryType::OCCLUSION)
-        memset((uint8_t*)m_VisibilityBuffer->contents() + uint64_t(offset) * sizeof(uint64_t), 0, uint64_t(num) * sizeof(uint64_t));
-}
-
 NRI_INLINE void QueryPoolMetal::SetDebugName(const char* name) {
     NS::String* label = NS::String::alloc()->init(name, NS::UTF8StringEncoding);
 
@@ -69,4 +62,11 @@ NRI_INLINE void QueryPoolMetal::SetDebugName(const char* name) {
         m_VisibilityBuffer->setLabel(label);
 
     label->release();
+}
+
+NRI_INLINE void QueryPoolMetal::Reset(uint32_t offset, uint32_t num) {
+    if (m_CounterHeap)
+        m_CounterHeap->invalidateCounterRange(NS::Range(offset, num));
+    else if (m_Type == QueryType::OCCLUSION)
+        memset((uint8_t*)m_VisibilityBuffer->contents() + uint64_t(offset) * sizeof(uint64_t), 0, uint64_t(num) * sizeof(uint64_t));
 }

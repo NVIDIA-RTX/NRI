@@ -5,10 +5,6 @@
 namespace nri {
 
 struct QueueVK final : public DebugNameBase {
-    inline QueueVK(DeviceVK& device)
-        : m_Device(device) {
-    }
-
     inline operator VkQueue() const {
         return m_Handle;
     }
@@ -29,17 +25,17 @@ struct QueueVK final : public DebugNameBase {
         return *m_Lock;
     }
 
+    inline QueueVK(DeviceVK& device)
+        : m_Device(device) {
+    }
+
     Result Create(QueueType type, uint32_t familyIndex, VkQueue handle, Lock* sharedLock);
 
-    //================================================================================================================
     // DebugNameBase
-    //================================================================================================================
 
     void SetDebugName(const char* name) NRI_DEBUG_NAME_OVERRIDE;
 
-    //================================================================================================================
     // NRI
-    //================================================================================================================
 
     void BeginAnnotation(const char* name, uint32_t bgra);
     void EndAnnotation();

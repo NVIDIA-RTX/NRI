@@ -14,12 +14,6 @@ enum class MemoryResidencyPriority {
 };
 
 struct MemoryD3D11 final : public DebugNameBase {
-    inline MemoryD3D11(DeviceD3D11& device)
-        : m_Device(device) {
-    }
-
-    ~MemoryD3D11();
-
     inline DeviceD3D11& GetDevice() const {
         return m_Device;
     }
@@ -36,14 +30,20 @@ struct MemoryD3D11 final : public DebugNameBase {
         return m_SparseOffset;
     }
 
+    inline MemoryD3D11(DeviceD3D11& device)
+        : m_Device(device) {
+    }
+
+    ~MemoryD3D11();
+
     Result Create(const AllocateMemoryDesc& allocateMemoryDesc);
 
 private:
     DeviceD3D11& m_Device;
-    MemoryLocation m_Location = MemoryLocation::DEVICE;
-    float m_Priority = 0.0f;
     uint64_t m_SparseOffset = 0;
     uint64_t m_SparseSize = 0;
+    float m_Priority = 0.0f;
+    MemoryLocation m_Location = MemoryLocation::DEVICE;
 };
 
 } // namespace nri

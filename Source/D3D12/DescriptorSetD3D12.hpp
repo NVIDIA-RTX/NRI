@@ -1,13 +1,13 @@
 // © 2021 NVIDIA Corporation
 
-DeviceD3D12& DescriptorSetD3D12::GetDevice() const {
-    return m_DescriptorPoolD3D12->GetDevice();
-}
-
 void DescriptorSetD3D12::Create(DescriptorPoolD3D12* desriptorPoolD3D12, const DescriptorSetMapping* descriptorSetMapping, std::array<uint32_t, DescriptorHeapType::MAX_NUM>& heapOffsets) {
     m_DescriptorPoolD3D12 = desriptorPoolD3D12;
     m_DescriptorSetMapping = descriptorSetMapping;
     m_HeapOffsets = heapOffsets;
+}
+
+DeviceD3D12& DescriptorSetD3D12::GetDevice() const {
+    return m_DescriptorPoolD3D12->GetDevice();
 }
 
 DescriptorHandleGPU DescriptorSetD3D12::GetDescriptorHandleGPU(uint32_t rangeIndex, uint32_t baseDescriptor) const {

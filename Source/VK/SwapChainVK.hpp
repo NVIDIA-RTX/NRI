@@ -576,50 +576,11 @@ Result SwapChainVK::Create(const SwapChainVKDesc& swapChainVKDesc) {
     return Result::SUCCESS;
 }
 
-Result SwapChainVK::CreateTextures(VkFormat format, VkImageUsageFlags usage, Dim_t width, Dim_t height, Dim_t layerNum) {
-    const auto& vk = m_Device.GetDispatchTable();
-    uint32_t imageNum = 0;
-    VkResult vkResult = vk.GetSwapchainImagesKHR(m_Device, m_Handle, &imageNum, nullptr);
-    NRI_RETURN_ON_BAD_VKRESULT(&m_Device, vkResult, "vkGetSwapchainImagesKHR");
-
-    Scratch<VkImage> imageHandles = NRI_ALLOCATE_SCRATCH(m_Device, VkImage, imageNum);
-    vkResult = vk.GetSwapchainImagesKHR(m_Device, m_Handle, &imageNum, imageHandles);
-    NRI_RETURN_ON_BAD_VKRESULT(&m_Device, vkResult, "vkGetSwapchainImagesKHR");
-
-    m_Textures.resize(imageNum);
-
-    for (uint32_t i = 0; i < imageNum; i++) {
-        TextureVKDesc desc = {};
-        desc.vkImage = (VKNonDispatchableHandle)imageHandles[i];
-        desc.vkFormat = format;
-        desc.vkImageType = VK_IMAGE_TYPE_2D;
-        desc.vkImageUsageFlags = usage;
-        desc.width = width;
-        desc.height = height;
-        desc.depth = 1;
-        desc.mipNum = 1;
-        desc.layerNum = layerNum;
-        desc.sampleNum = 1;
-
-        Result result = m_Device.CreateImplementation<TextureVK>(m_Textures[i], desc);
-        if (result != Result::SUCCESS)
-            return result;
-    }
-
-    return Result::SUCCESS;
-}
-
 NRI_INLINE void SwapChainVK::SetDebugName(const char* name) {
     if (m_Surface)
         m_Device.SetDebugNameToTrivialObject(VK_OBJECT_TYPE_SURFACE_KHR, (uint64_t)m_Surface, name);
 
     m_Device.SetDebugNameToTrivialObject(VK_OBJECT_TYPE_SWAPCHAIN_KHR, (uint64_t)m_Handle, name);
-}
-
-NRI_INLINE Texture* const* SwapChainVK::GetTextures(uint32_t& textureNum) const {
-    textureNum = (uint32_t)m_Textures.size();
-
-    return (Texture* const*)m_Textures.data();
 }
 
 NRI_INLINE Result SwapChainVK::AcquireNextTexture(FenceVK& acquireSemaphore, uint32_t& textureIndex) {
@@ -717,96 +678,6 @@ NRI_INLINE Result SwapChainVK::Present(FenceVK& releaseSemaphore, uint64_t prese
     NRI_RETURN_ON_BAD_VKRESULT(&m_Device, vkResult, "QueuePresentKHR");
 
     return Result::SUCCESS;
-}
-
-Result SwapChainVK::GetDisplayRefreshInfo(DisplayRefreshInfo& info) {
-    info = {};
-    const auto& vk = m_Device.GetDispatchTable();
-    if (vk.GetSwapchainTimingPropertiesEXT) {
-        VkSwapchainTimingPropertiesEXT properties = {VK_STRUCTURE_TYPE_SWAPCHAIN_TIMING_PROPERTIES_EXT};
-        VkResult vkResult;
-        {
-            ExclusiveScope lock(m_Queue->GetLock());
-            vkResult = vk.GetSwapchainTimingPropertiesEXT(m_Device, m_Handle, &properties, nullptr);
-        }
-        if (vkResult == VK_SUCCESS) {
-            float rate = properties.refreshDuration ? (float)(1e9 / double(properties.refreshDuration)) : 0.0f;
-            if (properties.refreshInterval == UINT64_MAX) {
-                info.variableRefreshSupport = VariableRefreshSupport::SUPPORTED;
-                info.refreshMode = DisplayRefreshMode::VARIABLE;
-                info.maxRefreshRate = rate;
-            } else if (rate && properties.refreshInterval) {
-                info.nominalRefreshRate = rate;
-                info.refreshMode = DisplayRefreshMode::FIXED;
-            }
-        }
-    }
-
-    DisplayRefreshInfo nativeInfo = {};
-    if (QueryDisplayRefreshInfo(m_Device, m_Window, nativeInfo) == Result::SUCCESS) {
-        if (!info.nominalRefreshRate)
-            info.nominalRefreshRate = nativeInfo.nominalRefreshRate;
-        if (info.variableRefreshSupport == VariableRefreshSupport::UNKNOWN)
-            info.variableRefreshSupport = nativeInfo.variableRefreshSupport;
-        if (info.refreshMode == DisplayRefreshMode::UNKNOWN)
-            info.refreshMode = nativeInfo.refreshMode;
-        // Keep both bounds from the same source
-        if (!info.maxRefreshRate && info.refreshMode == nativeInfo.refreshMode) {
-            info.minRefreshRate = nativeInfo.minRefreshRate;
-            info.maxRefreshRate = nativeInfo.maxRefreshRate;
-        }
-    }
-
-    // The GOOGLE extension models VRR displays as fixed-refresh displays
-    if (!info.nominalRefreshRate && info.refreshMode != DisplayRefreshMode::VARIABLE && vk.GetRefreshCycleDurationGOOGLE) {
-        VkRefreshCycleDurationGOOGLE duration = {};
-        ExclusiveScope lock(m_Queue->GetLock());
-        if (vk.GetRefreshCycleDurationGOOGLE(m_Device, m_Handle, &duration) == VK_SUCCESS && duration.refreshDuration)
-            info.nominalRefreshRate = (float)(1e9 / double(duration.refreshDuration));
-    }
-
-    if (info.refreshMode == DisplayRefreshMode::FIXED) {
-        info.minRefreshRate = info.nominalRefreshRate;
-        info.maxRefreshRate = info.nominalRefreshRate;
-    }
-
-    return GetDisplayRefreshInfoResult(info);
-}
-
-Result SwapChainVK::UpdatePresentTimingDomain(uint64_t preferredDomainId) {
-    const auto& vk = m_Device.GetDispatchTable();
-    for (;;) {
-        VkSwapchainTimeDomainPropertiesEXT timeDomainProps = {VK_STRUCTURE_TYPE_SWAPCHAIN_TIME_DOMAIN_PROPERTIES_EXT};
-        VkResult vkResult = vk.GetSwapchainTimeDomainPropertiesEXT(m_Device, m_Handle, &timeDomainProps, nullptr);
-        NRI_RETURN_ON_BAD_VKRESULT(&m_Device, vkResult, "vkGetSwapchainTimeDomainPropertiesEXT");
-
-        Scratch<VkTimeDomainKHR> timeDomains = NRI_ALLOCATE_SCRATCH(m_Device, VkTimeDomainKHR, timeDomainProps.timeDomainCount);
-        Scratch<uint64_t> timeDomainIds = NRI_ALLOCATE_SCRATCH(m_Device, uint64_t, timeDomainProps.timeDomainCount);
-        timeDomainProps.pTimeDomains = timeDomains;
-        timeDomainProps.pTimeDomainIds = timeDomainIds;
-
-        uint64_t timeDomainsCounter = 0;
-        vkResult = vk.GetSwapchainTimeDomainPropertiesEXT(m_Device, m_Handle, &timeDomainProps, &timeDomainsCounter);
-        NRI_RETURN_ON_BAD_VKRESULT(&m_Device, vkResult, "vkGetSwapchainTimeDomainPropertiesEXT");
-
-        if (vkResult == VK_INCOMPLETE)
-            continue;
-
-        // Prefer the presentation engine's current domain after a display change
-        bool isFound = false;
-
-        for (uint32_t i = 0; i < timeDomainProps.timeDomainCount; i++) {
-            if (timeDomains[i] == VK_TIME_DOMAIN_PRESENT_STAGE_LOCAL_EXT && (!isFound || timeDomainIds[i] == preferredDomainId)) {
-                m_PresentTimingDomainId = timeDomainIds[i];
-                isFound = true;
-            }
-        }
-
-        NRI_CHECK(isFound, "A present-stage-local time domain must be supported");
-        m_PresentTimingDomainsCounter = timeDomainsCounter;
-
-        return Result::SUCCESS;
-    }
 }
 
 NRI_INLINE Result SwapChainVK::GetPresentTimings(PresentTiming* presentTimings, uint32_t& presentTimingNum) {
@@ -921,6 +792,60 @@ NRI_INLINE Result SwapChainVK::GetPresentTimings(PresentTiming* presentTimings, 
     return Result::SUCCESS;
 }
 
+Result SwapChainVK::GetDisplayRefreshInfo(DisplayRefreshInfo& info) {
+    info = {};
+    const auto& vk = m_Device.GetDispatchTable();
+    if (vk.GetSwapchainTimingPropertiesEXT) {
+        VkSwapchainTimingPropertiesEXT properties = {VK_STRUCTURE_TYPE_SWAPCHAIN_TIMING_PROPERTIES_EXT};
+        VkResult vkResult;
+        {
+            ExclusiveScope lock(m_Queue->GetLock());
+            vkResult = vk.GetSwapchainTimingPropertiesEXT(m_Device, m_Handle, &properties, nullptr);
+        }
+        if (vkResult == VK_SUCCESS) {
+            float rate = properties.refreshDuration ? (float)(1e9 / double(properties.refreshDuration)) : 0.0f;
+            if (properties.refreshInterval == UINT64_MAX) {
+                info.variableRefreshSupport = VariableRefreshSupport::SUPPORTED;
+                info.refreshMode = DisplayRefreshMode::VARIABLE;
+                info.maxRefreshRate = rate;
+            } else if (rate && properties.refreshInterval) {
+                info.nominalRefreshRate = rate;
+                info.refreshMode = DisplayRefreshMode::FIXED;
+            }
+        }
+    }
+
+    DisplayRefreshInfo nativeInfo = {};
+    if (QueryDisplayRefreshInfo(m_Device, m_Window, nativeInfo) == Result::SUCCESS) {
+        if (!info.nominalRefreshRate)
+            info.nominalRefreshRate = nativeInfo.nominalRefreshRate;
+        if (info.variableRefreshSupport == VariableRefreshSupport::UNKNOWN)
+            info.variableRefreshSupport = nativeInfo.variableRefreshSupport;
+        if (info.refreshMode == DisplayRefreshMode::UNKNOWN)
+            info.refreshMode = nativeInfo.refreshMode;
+        // Keep both bounds from the same source
+        if (!info.maxRefreshRate && info.refreshMode == nativeInfo.refreshMode) {
+            info.minRefreshRate = nativeInfo.minRefreshRate;
+            info.maxRefreshRate = nativeInfo.maxRefreshRate;
+        }
+    }
+
+    // The GOOGLE extension models VRR displays as fixed-refresh displays
+    if (!info.nominalRefreshRate && info.refreshMode != DisplayRefreshMode::VARIABLE && vk.GetRefreshCycleDurationGOOGLE) {
+        VkRefreshCycleDurationGOOGLE duration = {};
+        ExclusiveScope lock(m_Queue->GetLock());
+        if (vk.GetRefreshCycleDurationGOOGLE(m_Device, m_Handle, &duration) == VK_SUCCESS && duration.refreshDuration)
+            info.nominalRefreshRate = (float)(1e9 / double(duration.refreshDuration));
+    }
+
+    if (info.refreshMode == DisplayRefreshMode::FIXED) {
+        info.minRefreshRate = info.nominalRefreshRate;
+        info.maxRefreshRate = info.nominalRefreshRate;
+    }
+
+    return GetDisplayRefreshInfoResult(info);
+}
+
 NRI_INLINE Result SwapChainVK::SetLatencySleepMode(const LatencySleepMode& latencySleepMode) {
     if (!(m_Flags & SwapChainBits::ALLOW_LOW_LATENCY))
         return Result::UNSUPPORTED;
@@ -1014,4 +939,79 @@ NRI_INLINE Result SwapChainVK::GetLatencyReport(LatencyReport& latencyReport) {
     }
 
     return Result::SUCCESS;
+}
+
+NRI_INLINE Texture* const* SwapChainVK::GetTextures(uint32_t& textureNum) const {
+    textureNum = (uint32_t)m_Textures.size();
+
+    return (Texture* const*)m_Textures.data();
+}
+
+Result SwapChainVK::CreateTextures(VkFormat format, VkImageUsageFlags usage, Dim_t width, Dim_t height, Dim_t layerNum) {
+    const auto& vk = m_Device.GetDispatchTable();
+    uint32_t imageNum = 0;
+    VkResult vkResult = vk.GetSwapchainImagesKHR(m_Device, m_Handle, &imageNum, nullptr);
+    NRI_RETURN_ON_BAD_VKRESULT(&m_Device, vkResult, "vkGetSwapchainImagesKHR");
+
+    Scratch<VkImage> imageHandles = NRI_ALLOCATE_SCRATCH(m_Device, VkImage, imageNum);
+    vkResult = vk.GetSwapchainImagesKHR(m_Device, m_Handle, &imageNum, imageHandles);
+    NRI_RETURN_ON_BAD_VKRESULT(&m_Device, vkResult, "vkGetSwapchainImagesKHR");
+
+    m_Textures.resize(imageNum);
+
+    for (uint32_t i = 0; i < imageNum; i++) {
+        TextureVKDesc desc = {};
+        desc.vkImage = (VKNonDispatchableHandle)imageHandles[i];
+        desc.vkFormat = format;
+        desc.vkImageType = VK_IMAGE_TYPE_2D;
+        desc.vkImageUsageFlags = usage;
+        desc.width = width;
+        desc.height = height;
+        desc.depth = 1;
+        desc.mipNum = 1;
+        desc.layerNum = layerNum;
+        desc.sampleNum = 1;
+
+        Result result = m_Device.CreateImplementation<TextureVK>(m_Textures[i], desc);
+        if (result != Result::SUCCESS)
+            return result;
+    }
+
+    return Result::SUCCESS;
+}
+
+Result SwapChainVK::UpdatePresentTimingDomain(uint64_t preferredDomainId) {
+    const auto& vk = m_Device.GetDispatchTable();
+    for (;;) {
+        VkSwapchainTimeDomainPropertiesEXT timeDomainProps = {VK_STRUCTURE_TYPE_SWAPCHAIN_TIME_DOMAIN_PROPERTIES_EXT};
+        VkResult vkResult = vk.GetSwapchainTimeDomainPropertiesEXT(m_Device, m_Handle, &timeDomainProps, nullptr);
+        NRI_RETURN_ON_BAD_VKRESULT(&m_Device, vkResult, "vkGetSwapchainTimeDomainPropertiesEXT");
+
+        Scratch<VkTimeDomainKHR> timeDomains = NRI_ALLOCATE_SCRATCH(m_Device, VkTimeDomainKHR, timeDomainProps.timeDomainCount);
+        Scratch<uint64_t> timeDomainIds = NRI_ALLOCATE_SCRATCH(m_Device, uint64_t, timeDomainProps.timeDomainCount);
+        timeDomainProps.pTimeDomains = timeDomains;
+        timeDomainProps.pTimeDomainIds = timeDomainIds;
+
+        uint64_t timeDomainsCounter = 0;
+        vkResult = vk.GetSwapchainTimeDomainPropertiesEXT(m_Device, m_Handle, &timeDomainProps, &timeDomainsCounter);
+        NRI_RETURN_ON_BAD_VKRESULT(&m_Device, vkResult, "vkGetSwapchainTimeDomainPropertiesEXT");
+
+        if (vkResult == VK_INCOMPLETE)
+            continue;
+
+        // Prefer the presentation engine's current domain after a display change
+        bool isFound = false;
+
+        for (uint32_t i = 0; i < timeDomainProps.timeDomainCount; i++) {
+            if (timeDomains[i] == VK_TIME_DOMAIN_PRESENT_STAGE_LOCAL_EXT && (!isFound || timeDomainIds[i] == preferredDomainId)) {
+                m_PresentTimingDomainId = timeDomainIds[i];
+                isFound = true;
+            }
+        }
+
+        NRI_CHECK(isFound, "A present-stage-local time domain must be supported");
+        m_PresentTimingDomainsCounter = timeDomainsCounter;
+
+        return Result::SUCCESS;
+    }
 }

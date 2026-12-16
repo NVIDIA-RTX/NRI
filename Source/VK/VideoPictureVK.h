@@ -5,10 +5,6 @@
 namespace nri {
 
 struct VideoPictureVK final : public DebugNameBase {
-    inline VideoPictureVK(DeviceVK& device)
-        : m_Device(device) {
-    }
-
     inline DeviceVK& GetDevice() const {
         return m_Device;
     }
@@ -21,26 +17,26 @@ struct VideoPictureVK final : public DebugNameBase {
         return m_Resource;
     }
 
+    inline VideoPictureVK(DeviceVK& device)
+        : m_Device(device) {
+    }
+
     ~VideoPictureVK();
 
-    //================================================================================================================
     // DebugNameBase
-    //================================================================================================================
 
-    void SetDebugName(const char* name) NRI_DEBUG_NAME_OVERRIDE {
+    inline void SetDebugName(const char* name) NRI_DEBUG_NAME_OVERRIDE {
         m_Device.SetDebugNameToTrivialObject(VK_OBJECT_TYPE_IMAGE_VIEW, (uint64_t)m_ImageView, name);
     }
 
-    //================================================================================================================
     // NRI
-    //================================================================================================================
 
     Result Create(const VideoPictureDesc& videoPictureDesc);
 
 private:
+    VkVideoPictureResourceInfoKHR m_Resource = {};
     DeviceVK& m_Device;
     VkImageView m_ImageView = VK_NULL_HANDLE;
-    VkVideoPictureResourceInfoKHR m_Resource = {};
     TextureVK* m_Texture = nullptr;
     uint32_t m_Layer = 0;
 };

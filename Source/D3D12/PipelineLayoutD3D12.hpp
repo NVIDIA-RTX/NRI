@@ -57,6 +57,61 @@ static inline D3D12_ROOT_SIGNATURE_FLAGS GetRootSignatureStageFlags(const Pipeli
     return flags;
 }
 
+void PipelineLayoutD3D12::SetDescriptorSet(ID3D12GraphicsCommandList* graphicsCommandList, BindPoint bindPoint, const SetDescriptorSetDesc& setDescriptorSetDesc) const {
+    const DescriptorSetD3D12& descriptorSetD3D12 = *(DescriptorSetD3D12*)setDescriptorSetDesc.descriptorSet;
+    const DescriptorSetMapping& descriptorSetMapping = m_DescriptorSetMappings[setDescriptorSetDesc.setIndex];
+    uint32_t rangeNum = (uint32_t)descriptorSetMapping.descriptorRangeMappings.size();
+    for (uint32_t i = 0; i < rangeNum; i++) {
+        const DescriptorRangeMapping& descriptorRangeMapping = descriptorSetMapping.descriptorRangeMappings[i];
+        RootParameterIndexType rootParameterIndex = descriptorRangeMapping.rootParameterIndex;
+        if (rootParameterIndex == ROOT_PARAMETER_UNUSED)
+            continue;
+
+        DescriptorHandleGPU descriptorHandleGPU = descriptorSetD3D12.GetDescriptorHandleGPU(i, 0);
+        if (bindPoint == BindPoint::GRAPHICS)
+            graphicsCommandList->SetGraphicsRootDescriptorTable(rootParameterIndex, {descriptorHandleGPU});
+        else
+            graphicsCommandList->SetComputeRootDescriptorTable(rootParameterIndex, {descriptorHandleGPU});
+    }
+}
+
+void PipelineLayoutD3D12::SetRootConstants(ID3D12GraphicsCommandList* graphicsCommandList, BindPoint bindPoint, const SetRootConstantsDesc& setRootConstantsDesc) const {
+    uint32_t rootParameterIndex = m_BaseRootConstant + setRootConstantsDesc.rootConstantIndex;
+    uint32_t num = setRootConstantsDesc.size / 4;
+    uint32_t offset = (uint32_t)(setRootConstantsDesc.offset / 4);
+
+    // TODO: push constants in VK is a global state, visible for any bind point. But "bindPoint" is used explicitly,
+    // because using shader visibility associated with the root constant instead is inefficient if "ALL" is used
+    if (bindPoint == BindPoint::GRAPHICS)
+        graphicsCommandList->SetGraphicsRoot32BitConstants(rootParameterIndex, num, setRootConstantsDesc.data, offset);
+    else
+        graphicsCommandList->SetComputeRoot32BitConstants(rootParameterIndex, num, setRootConstantsDesc.data, offset);
+}
+
+void PipelineLayoutD3D12::SetRootDescriptor(ID3D12GraphicsCommandList* graphicsCommandList, BindPoint bindPoint, const SetRootDescriptorDesc& setRootDescriptorDesc) const {
+    uint32_t rootParameterIndex = m_BaseRootDescriptor + setRootDescriptorDesc.rootDescriptorIndex;
+    const DescriptorD3D12& descriptorD3D12 = *(DescriptorD3D12*)setRootDescriptorDesc.descriptor;
+    D3D12_GPU_VIRTUAL_ADDRESS bufferLocation = descriptorD3D12.GetDeviceAddress() + setRootDescriptorDesc.offset;
+    DescriptorType descriptorType = descriptorD3D12.GetType();
+    if (descriptorType == DescriptorType::CONSTANT_BUFFER) {
+        if (bindPoint == BindPoint::GRAPHICS)
+            graphicsCommandList->SetGraphicsRootConstantBufferView(rootParameterIndex, bufferLocation);
+        else
+            graphicsCommandList->SetComputeRootConstantBufferView(rootParameterIndex, bufferLocation);
+    } else if (descriptorType == DescriptorType::STRUCTURED_BUFFER || descriptorType == DescriptorType::ACCELERATION_STRUCTURE) {
+        if (bindPoint == BindPoint::GRAPHICS)
+            graphicsCommandList->SetGraphicsRootShaderResourceView(rootParameterIndex, bufferLocation);
+        else
+            graphicsCommandList->SetComputeRootShaderResourceView(rootParameterIndex, bufferLocation);
+    } else if (descriptorType == DescriptorType::STORAGE_STRUCTURED_BUFFER) {
+        if (bindPoint == BindPoint::GRAPHICS)
+            graphicsCommandList->SetGraphicsRootUnorderedAccessView(rootParameterIndex, bufferLocation);
+        else
+            graphicsCommandList->SetComputeRootUnorderedAccessView(rootParameterIndex, bufferLocation);
+    } else
+        NRI_CHECK(false, "Unexpected 'descriptorType'");
+}
+
 Result PipelineLayoutD3D12::Create(const PipelineLayoutDesc& pipelineLayoutDescInput) {
     PipelineLayoutDesc pipelineLayoutDesc = pipelineLayoutDescInput;
     pipelineLayoutDesc.shaderStages = GetEffectiveShaderStages(pipelineLayoutDesc.shaderStages);
@@ -312,59 +367,4 @@ Result PipelineLayoutD3D12::Create(const PipelineLayoutDesc& pipelineLayoutDescI
     }
 
     return Result::SUCCESS;
-}
-
-void PipelineLayoutD3D12::SetDescriptorSet(ID3D12GraphicsCommandList* graphicsCommandList, BindPoint bindPoint, const SetDescriptorSetDesc& setDescriptorSetDesc) const {
-    const DescriptorSetD3D12& descriptorSetD3D12 = *(DescriptorSetD3D12*)setDescriptorSetDesc.descriptorSet;
-    const DescriptorSetMapping& descriptorSetMapping = m_DescriptorSetMappings[setDescriptorSetDesc.setIndex];
-    uint32_t rangeNum = (uint32_t)descriptorSetMapping.descriptorRangeMappings.size();
-    for (uint32_t i = 0; i < rangeNum; i++) {
-        const DescriptorRangeMapping& descriptorRangeMapping = descriptorSetMapping.descriptorRangeMappings[i];
-        RootParameterIndexType rootParameterIndex = descriptorRangeMapping.rootParameterIndex;
-        if (rootParameterIndex == ROOT_PARAMETER_UNUSED)
-            continue;
-
-        DescriptorHandleGPU descriptorHandleGPU = descriptorSetD3D12.GetDescriptorHandleGPU(i, 0);
-        if (bindPoint == BindPoint::GRAPHICS)
-            graphicsCommandList->SetGraphicsRootDescriptorTable(rootParameterIndex, {descriptorHandleGPU});
-        else
-            graphicsCommandList->SetComputeRootDescriptorTable(rootParameterIndex, {descriptorHandleGPU});
-    }
-}
-
-void PipelineLayoutD3D12::SetRootConstants(ID3D12GraphicsCommandList* graphicsCommandList, BindPoint bindPoint, const SetRootConstantsDesc& setRootConstantsDesc) const {
-    uint32_t rootParameterIndex = m_BaseRootConstant + setRootConstantsDesc.rootConstantIndex;
-    uint32_t num = setRootConstantsDesc.size / 4;
-    uint32_t offset = (uint32_t)(setRootConstantsDesc.offset / 4);
-
-    // TODO: push constants in VK is a global state, visible for any bind point. But "bindPoint" is used explicitly,
-    // because using shader visibility associated with the root constant instead is inefficient if "ALL" is used
-    if (bindPoint == BindPoint::GRAPHICS)
-        graphicsCommandList->SetGraphicsRoot32BitConstants(rootParameterIndex, num, setRootConstantsDesc.data, offset);
-    else
-        graphicsCommandList->SetComputeRoot32BitConstants(rootParameterIndex, num, setRootConstantsDesc.data, offset);
-}
-
-void PipelineLayoutD3D12::SetRootDescriptor(ID3D12GraphicsCommandList* graphicsCommandList, BindPoint bindPoint, const SetRootDescriptorDesc& setRootDescriptorDesc) const {
-    uint32_t rootParameterIndex = m_BaseRootDescriptor + setRootDescriptorDesc.rootDescriptorIndex;
-    const DescriptorD3D12& descriptorD3D12 = *(DescriptorD3D12*)setRootDescriptorDesc.descriptor;
-    D3D12_GPU_VIRTUAL_ADDRESS bufferLocation = descriptorD3D12.GetDeviceAddress() + setRootDescriptorDesc.offset;
-    DescriptorType descriptorType = descriptorD3D12.GetType();
-    if (descriptorType == DescriptorType::CONSTANT_BUFFER) {
-        if (bindPoint == BindPoint::GRAPHICS)
-            graphicsCommandList->SetGraphicsRootConstantBufferView(rootParameterIndex, bufferLocation);
-        else
-            graphicsCommandList->SetComputeRootConstantBufferView(rootParameterIndex, bufferLocation);
-    } else if (descriptorType == DescriptorType::STRUCTURED_BUFFER || descriptorType == DescriptorType::ACCELERATION_STRUCTURE) {
-        if (bindPoint == BindPoint::GRAPHICS)
-            graphicsCommandList->SetGraphicsRootShaderResourceView(rootParameterIndex, bufferLocation);
-        else
-            graphicsCommandList->SetComputeRootShaderResourceView(rootParameterIndex, bufferLocation);
-    } else if (descriptorType == DescriptorType::STORAGE_STRUCTURED_BUFFER) {
-        if (bindPoint == BindPoint::GRAPHICS)
-            graphicsCommandList->SetGraphicsRootUnorderedAccessView(rootParameterIndex, bufferLocation);
-        else
-            graphicsCommandList->SetComputeRootUnorderedAccessView(rootParameterIndex, bufferLocation);
-    } else
-        NRI_CHECK(false, "Unexpected 'descriptorType'");
 }

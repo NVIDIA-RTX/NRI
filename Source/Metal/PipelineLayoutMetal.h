@@ -16,32 +16,42 @@ struct RootArgumentMetal {
 struct PipelineLayoutMetal final : public DebugNameBase {
     PipelineLayoutMetal(DeviceMetal& device);
     ~PipelineLayoutMetal();
+
+    bool IsDrawParametersEmulationEnabled() const;
+    bool IsDrawIndexEmulationEnabled() const;
+    void InitRootData(void* data) const;
+    void WriteSetPointers(void* data, uint32_t setIndex, const DescriptorSetMetal& set) const;
     Result Create(const PipelineLayoutDesc& desc);
-    DeviceMetal& GetDevice() const;
     uint64_t GetRootSignatureHash() const;
-    const Vector<RootArgumentMetal>& GetRootArguments() const;
     uint32_t GetRootDataSize() const;
     uint32_t GetRootConstantOffset(uint32_t index) const;
     uint32_t GetRootDescriptorOffset(uint32_t index) const;
     uint32_t GetDrawParametersOffset() const;
     uint32_t GetDrawIndexOffset() const;
-    bool IsDrawParametersEmulationEnabled() const;
-    bool IsDrawIndexEmulationEnabled() const;
-    const DescriptorSetMappingMetal& GetDescriptorSetMapping(uint32_t index) const;
-    void InitRootData(void* data) const;
-    void WriteSetPointers(void* data, uint32_t setIndex, const DescriptorSetMetal& set) const;
-    Result GetRootSignature(char* json, uint64_t& size) const;
+    DeviceMetal& GetDevice() const;
+
 #if NRI_ENABLE_METAL_SHADER_CONVERTER
     IRRootSignature* GetRootSignature() const;
 #endif
-    void SetDebugName(const char*) NRI_DEBUG_NAME_OVERRIDE {
+
+    const Vector<RootArgumentMetal>& GetRootArguments() const;
+    const DescriptorSetMappingMetal& GetDescriptorSetMapping(uint32_t index) const;
+
+    // DebugNameBase
+
+    inline void SetDebugName(const char*) NRI_DEBUG_NAME_OVERRIDE {
     }
+
+    // NRI
+
+    Result GetRootSignature(char* json, uint64_t& size) const;
 
 private:
 #if NRI_ENABLE_METAL_SHADER_CONVERTER
     IRVersionedRootSignatureDescriptor GetRootSignatureDesc() const;
 #endif
 
+private:
     DeviceMetal& m_Device;
     Vector<DescriptorSetMappingMetal> m_Sets;
     Vector<uint32_t> m_ConstantOffsets;
@@ -55,6 +65,7 @@ private:
     uint32_t m_DrawIndexOffset = UINT32_MAX;
     uint32_t m_RootDataSize = 0;
     uint64_t m_RootSignatureHash = FNV_INIT;
+
 #if NRI_ENABLE_METAL_SHADER_CONVERTER
     Vector<IRRootParameter1> m_RootParameters; // descriptor tables point into "m_RootRanges"
     Vector<IRDescriptorRange1> m_RootRanges;

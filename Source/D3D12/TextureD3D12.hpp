@@ -48,20 +48,6 @@ Result TextureD3D12::Create(const TextureD3D12Desc& textureD3D12Desc) {
     return Result::SUCCESS;
 }
 
-void TextureD3D12::InitializeSparse() {
-    D3D12_PACKED_MIP_INFO packedMipInfo = {};
-    D3D12_TILE_SHAPE tileShape = {};
-    m_Device->GetResourceTiling(m_Texture, nullptr, &packedMipInfo, &tileShape, nullptr, 0, nullptr);
-
-    // The tile shape may be 0 if all mips are packed
-    m_SparseDesc.tileWidth = (Dim_t)tileShape.WidthInTexels;
-    m_SparseDesc.tileHeight = (Dim_t)tileShape.HeightInTexels;
-    m_SparseDesc.tileDepth = (Dim_t)tileShape.DepthInTexels;
-    m_SparseDesc.standardMipNum = packedMipInfo.NumStandardMips;
-    m_SparseDesc.packedMipNum = packedMipInfo.NumPackedMips;
-    m_SparseDesc.packedTileNum = packedMipInfo.NumTilesForPackedMips;
-}
-
 Result TextureD3D12::Allocate(MemoryLocation memoryLocation, float priority, bool committed) {
     NRI_CHECK(!m_Texture, "Unexpected");
 
@@ -204,4 +190,18 @@ Result TextureD3D12::GetSharedHandle(SharedHandle& sharedHandle) const {
     sharedHandle.size = m_VmaAllocation ? m_VmaAllocation->GetSize() : 0;
 
     return Result::SUCCESS;
+}
+
+void TextureD3D12::InitializeSparse() {
+    D3D12_PACKED_MIP_INFO packedMipInfo = {};
+    D3D12_TILE_SHAPE tileShape = {};
+    m_Device->GetResourceTiling(m_Texture, nullptr, &packedMipInfo, &tileShape, nullptr, 0, nullptr);
+
+    // The tile shape may be 0 if all mips are packed
+    m_SparseDesc.tileWidth = (Dim_t)tileShape.WidthInTexels;
+    m_SparseDesc.tileHeight = (Dim_t)tileShape.HeightInTexels;
+    m_SparseDesc.tileDepth = (Dim_t)tileShape.DepthInTexels;
+    m_SparseDesc.standardMipNum = packedMipInfo.NumStandardMips;
+    m_SparseDesc.packedMipNum = packedMipInfo.NumPackedMips;
+    m_SparseDesc.packedTileNum = packedMipInfo.NumTilesForPackedMips;
 }

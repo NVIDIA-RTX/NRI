@@ -8,6 +8,28 @@ TransferContextD3D12::~TransferContextD3D12() {
     Destroy(m_ReadbackBuffer);
 }
 
+bool TransferContextD3D12::TryRecover() {
+    if (!m_IsReusable && m_Fence->GetFenceValue() >= m_FenceValue)
+        Reset();
+
+    return m_IsReusable;
+}
+
+void TransferContextD3D12::Trim() {
+    if (!m_IsReusable)
+        return;
+
+    if (m_UploadBuffer && m_UploadBuffer->GetDesc().size > MAX_CACHED_HOST_COPY_RESOURCE_SIZE) {
+        Destroy(m_UploadBuffer);
+        m_UploadBuffer = nullptr;
+    }
+
+    if (m_ReadbackBuffer && m_ReadbackBuffer->GetDesc().size > MAX_CACHED_HOST_COPY_RESOURCE_SIZE) {
+        Destroy(m_ReadbackBuffer);
+        m_ReadbackBuffer = nullptr;
+    }
+}
+
 Result TransferContextD3D12::Create(QueueD3D12& queue) {
     m_CommandListType = queue.GetType();
 
@@ -28,6 +50,44 @@ Result TransferContextD3D12::Create(QueueD3D12& queue) {
     m_CommandBuffer = (CommandBufferD3D12*)commandBuffer;
 
     return Result::SUCCESS;
+}
+
+Result TransferContextD3D12::EnsureUploadBuffer(uint64_t size) {
+    return EnsureBuffer(MemoryLocation::HOST_UPLOAD, size, m_UploadBuffer);
+}
+
+Result TransferContextD3D12::EnsureReadbackBuffer(uint64_t size) {
+    return EnsureBuffer(MemoryLocation::HOST_READBACK, size, m_ReadbackBuffer);
+}
+
+Result TransferContextD3D12::SubmitAndWait(QueueD3D12& queue) {
+    FenceSubmitDesc fenceSubmitDesc = {};
+    fenceSubmitDesc.fence = (Fence*)m_Fence;
+    fenceSubmitDesc.value = m_FenceValue;
+
+    CommandBuffer* commandBuffer = (CommandBuffer*)m_CommandBuffer;
+    QueueSubmitDesc queueSubmitDesc = {};
+    queueSubmitDesc.commandBufferNum = 1;
+    queueSubmitDesc.commandBuffers = &commandBuffer;
+    queueSubmitDesc.signalFences = &fenceSubmitDesc;
+    queueSubmitDesc.signalFenceNum = 1;
+
+    m_IsReusable = false;
+
+    Result result = queue.Submit(queueSubmitDesc);
+    if (result == Result::SUCCESS)
+        result = m_Fence->Wait(m_FenceValue);
+
+    if (result == Result::SUCCESS)
+        Reset();
+
+    return result;
+}
+
+void TransferContextD3D12::Reset() {
+    m_CommandAllocator->Reset();
+    m_FenceValue++;
+    m_IsReusable = true;
 }
 
 Result TransferContextD3D12::EnsureBuffer(MemoryLocation memoryLocation, uint64_t size, BufferD3D12*& buffer) {
@@ -57,64 +117,4 @@ Result TransferContextD3D12::EnsureBuffer(MemoryLocation memoryLocation, uint64_
     buffer = newBuffer;
 
     return Result::SUCCESS;
-}
-
-Result TransferContextD3D12::EnsureUploadBuffer(uint64_t size) {
-    return EnsureBuffer(MemoryLocation::HOST_UPLOAD, size, m_UploadBuffer);
-}
-
-Result TransferContextD3D12::EnsureReadbackBuffer(uint64_t size) {
-    return EnsureBuffer(MemoryLocation::HOST_READBACK, size, m_ReadbackBuffer);
-}
-
-void TransferContextD3D12::Reset() {
-    m_CommandAllocator->Reset();
-    m_FenceValue++;
-    m_IsReusable = true;
-}
-
-bool TransferContextD3D12::TryRecover() {
-    if (!m_IsReusable && m_Fence->GetFenceValue() >= m_FenceValue)
-        Reset();
-
-    return m_IsReusable;
-}
-
-void TransferContextD3D12::Trim() {
-    if (!m_IsReusable)
-        return;
-
-    if (m_UploadBuffer && m_UploadBuffer->GetDesc().size > MAX_CACHED_HOST_COPY_RESOURCE_SIZE) {
-        Destroy(m_UploadBuffer);
-        m_UploadBuffer = nullptr;
-    }
-
-    if (m_ReadbackBuffer && m_ReadbackBuffer->GetDesc().size > MAX_CACHED_HOST_COPY_RESOURCE_SIZE) {
-        Destroy(m_ReadbackBuffer);
-        m_ReadbackBuffer = nullptr;
-    }
-}
-
-Result TransferContextD3D12::SubmitAndWait(QueueD3D12& queue) {
-    FenceSubmitDesc fenceSubmitDesc = {};
-    fenceSubmitDesc.fence = (Fence*)m_Fence;
-    fenceSubmitDesc.value = m_FenceValue;
-
-    CommandBuffer* commandBuffer = (CommandBuffer*)m_CommandBuffer;
-    QueueSubmitDesc queueSubmitDesc = {};
-    queueSubmitDesc.commandBufferNum = 1;
-    queueSubmitDesc.commandBuffers = &commandBuffer;
-    queueSubmitDesc.signalFences = &fenceSubmitDesc;
-    queueSubmitDesc.signalFenceNum = 1;
-
-    m_IsReusable = false;
-
-    Result result = queue.Submit(queueSubmitDesc);
-    if (result == Result::SUCCESS)
-        result = m_Fence->Wait(m_FenceValue);
-
-    if (result == Result::SUCCESS)
-        Reset();
-
-    return result;
 }

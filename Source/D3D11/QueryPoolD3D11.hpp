@@ -1,5 +1,26 @@
 // © 2021 NVIDIA Corporation
 
+void QueryPoolD3D11::BeginQuery(ID3D11DeviceContextBest* deferredContext, uint32_t offset) {
+    ID3D11Query* query = m_QueryPool[offset];
+    deferredContext->Begin(query);
+}
+
+void QueryPoolD3D11::EndQuery(ID3D11DeviceContextBest* deferredContext, uint32_t offset) {
+    ID3D11Query* query = m_QueryPool[offset];
+    deferredContext->End(query);
+}
+
+void QueryPoolD3D11::GetData(uint8_t* dstMemory, uint32_t offset, uint32_t num) const {
+    uint32_t querySize = GetQuerySize();
+    for (uint32_t i = 0; i < num; i++) {
+        ID3D11Query* query = m_QueryPool[offset + i];
+        while (m_Device.GetImmediateContext()->GetData(query, dstMemory, querySize, 0) == S_FALSE)
+            ;
+
+        dstMemory += querySize;
+    }
+}
+
 Result QueryPoolD3D11::Create(const QueryPoolDesc& queryPoolDesc) {
     D3D11_QUERY_DESC queryDesc = {};
     if (queryPoolDesc.queryType == QueryType::TIMESTAMP || queryPoolDesc.queryType == QueryType::TIMESTAMP_COPY_QUEUE)
@@ -24,27 +45,6 @@ Result QueryPoolD3D11::Create(const QueryPoolDesc& queryPoolDesc) {
     }
 
     return Result::SUCCESS;
-}
-
-void QueryPoolD3D11::BeginQuery(ID3D11DeviceContextBest* deferredContext, uint32_t offset) {
-    ID3D11Query* query = m_QueryPool[offset];
-    deferredContext->Begin(query);
-}
-
-void QueryPoolD3D11::EndQuery(ID3D11DeviceContextBest* deferredContext, uint32_t offset) {
-    ID3D11Query* query = m_QueryPool[offset];
-    deferredContext->End(query);
-}
-
-void QueryPoolD3D11::GetData(uint8_t* dstMemory, uint32_t offset, uint32_t num) const {
-    uint32_t querySize = GetQuerySize();
-    for (uint32_t i = 0; i < num; i++) {
-        ID3D11Query* query = m_QueryPool[offset + i];
-        while (m_Device.GetImmediateContext()->GetData(query, dstMemory, querySize, 0) == S_FALSE)
-            ;
-
-        dstMemory += querySize;
-    }
 }
 
 NRI_INLINE void QueryPoolD3D11::SetDebugName(const char* name) {

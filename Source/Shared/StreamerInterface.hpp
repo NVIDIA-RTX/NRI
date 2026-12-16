@@ -22,31 +22,6 @@ StreamerImpl::~StreamerImpl() {
     m_iCore.DestroyBuffer(m_DynamicBuffer);
 }
 
-bool StreamerImpl::Grow(uint32_t alignment) {
-    if (m_DynamicBufferOffset <= m_DynamicBufferSizePerFrame && m_DynamicBufferSizePerFrame % alignment == 0)
-        return true;
-
-    uint64_t newSize = Align(std::max(m_DynamicBufferOffset, m_DynamicBufferSizePerFrame), std::max(CHUNK_SIZE, uint64_t(alignment)));
-
-    // Allocate before retiring the current buffer so a failed growth leaves it usable
-    BufferDesc bufferDesc = m_Desc.dynamicBufferDesc;
-    bufferDesc.size = newSize * m_Desc.queuedFrameNum;
-
-    Buffer* buffer = nullptr;
-    Result result = m_iCore.CreateCommittedBuffer(m_Device, m_Desc.dynamicBufferMemoryLocation, 0.0f, bufferDesc, buffer);
-    if (result != Result::SUCCESS)
-        return false;
-
-    // Add to garbage, keeping it alive for some frames
-    if (m_DynamicBuffer)
-        m_GarbageInFlight.push_back({m_DynamicBuffer, 0});
-
-    m_DynamicBuffer = buffer;
-    m_DynamicBufferSizePerFrame = newSize;
-
-    return true;
-}
-
 Result StreamerImpl::Create(const StreamerDesc& desc) {
     if (desc.constantBufferSize) {
         // Create the constant buffer
@@ -78,58 +53,58 @@ Result StreamerImpl::Create(const StreamerDesc& desc) {
     return Result::SUCCESS;
 }
 
-StreamerCopyBatch StreamerImpl::BeginCopyBatch() {
+void StreamerImpl::CmdCopyStreamedData(CommandBuffer& commandBuffer, StreamerCopyBatch copyBatch) {
 #if NRI_STREAMER_THREAD_SAFE
     ExclusiveScope lock(m_Lock);
 #endif
 
-    uint32_t index = 0;
-    for (; index < m_CopyBatches.size(); index++) {
-        if (!m_CopyBatches[index].active)
-            break;
-    }
+    StreamerCopyBatchState& copyBatchState = m_CopyBatches[GetStreamerCopyBatchIndex(copyBatch)];
+    NRI_CHECK(copyBatchState.active && copyBatchState.generation == GetStreamerCopyBatchGeneration(copyBatch), "Invalid 'copyBatch'");
 
-    if (index == m_CopyBatches.size())
-        m_CopyBatches.emplace_back(((DeviceBase&)m_Device).GetStdAllocator());
+    // TODO: verify that each backend keeps dynamic buffers in a state that allows copy reads without a barrier
 
-    StreamerCopyBatchState& copyBatchState = m_CopyBatches[index];
+    // Buffers
+    for (const BufferUpdateRequest& request : copyBatchState.bufferRequests)
+        m_iCore.CmdCopyBuffer(commandBuffer, *request.dstBuffer, request.dstOffset, *request.srcBuffer, request.srcOffset, request.size);
+
+    // Textures
+    for (const TextureUpdateRequest& request : copyBatchState.textureRequests)
+        m_iCore.CmdUploadBufferToTexture(commandBuffer, *request.dstTexture, request.dstRegion, *request.srcBuffer, request.srcDataLayout);
+
+    // Cleanup
     copyBatchState.bufferRequests.clear();
     copyBatchState.textureRequests.clear();
-    copyBatchState.generation++;
-    copyBatchState.active = true;
-
-    return PackStreamerCopyBatch(index, copyBatchState.generation);
+    copyBatchState.active = false;
 }
 
-uint64_t StreamerImpl::StreamConstantData(const void* data, uint32_t dataSize) {
+void StreamerImpl::EndFrame() {
 #if NRI_STREAMER_THREAD_SAFE
     ExclusiveScope lock(m_Lock);
 #endif
 
-    const DeviceDesc& deviceDesc = m_iCore.GetDeviceDesc(m_Device);
-    m_ConstantBufferOffset = Align(m_ConstantBufferOffset, deviceDesc.memoryAlignment.constantBufferOffset);
+    // Process garbage
+    for (size_t i = 0; i < m_GarbageInFlight.size(); i++) {
+        GarbageInFlight& garbageInFlight = m_GarbageInFlight[i];
+        if (garbageInFlight.frameNum < m_Desc.queuedFrameNum)
+            garbageInFlight.frameNum++;
+        else {
+            m_iCore.DestroyBuffer(garbageInFlight.buffer);
 
-    // Update
-    if (m_ConstantBufferOffset + dataSize > m_Desc.constantBufferSize)
-        m_ConstantBufferOffset = 0;
-
-    uint64_t offset = m_ConstantBufferOffset;
-
-    // Increment head
-    m_ConstantBufferOffset += dataSize;
-
-    // Copy
-    if (dataSize) {
-        uint8_t* dst = (uint8_t*)m_iCore.MapBuffer(*m_ConstantBuffer, offset, dataSize);
-        if (!dst)
-            return 0;
-
-        memcpy(dst, data, dataSize);
-
-        m_iCore.UnmapBuffer(*m_ConstantBuffer);
+            m_GarbageInFlight[i--] = m_GarbageInFlight.back();
+            m_GarbageInFlight.pop_back();
+        }
     }
 
-    return offset;
+    // Ignore unprocessed requests, they become invalid on the next frame
+    for (StreamerCopyBatchState& copyBatchState : m_CopyBatches) {
+        copyBatchState.bufferRequests.clear();
+        copyBatchState.textureRequests.clear();
+        copyBatchState.active = false;
+    }
+
+    // Next frame
+    m_FrameIndex = (m_FrameIndex + 1) % m_Desc.queuedFrameNum;
+    m_DynamicBufferOffset = 0;
 }
 
 void* StreamerImpl::StreamHostData(const void* data, uint64_t dataSize, uint32_t placementAlignment) {
@@ -165,6 +140,37 @@ void* StreamerImpl::StreamHostData(const void* data, uint64_t dataSize, uint32_t
         memcpy(dst, data, dataSize);
 
     return dst;
+}
+
+uint64_t StreamerImpl::StreamConstantData(const void* data, uint32_t dataSize) {
+#if NRI_STREAMER_THREAD_SAFE
+    ExclusiveScope lock(m_Lock);
+#endif
+
+    const DeviceDesc& deviceDesc = m_iCore.GetDeviceDesc(m_Device);
+    m_ConstantBufferOffset = Align(m_ConstantBufferOffset, deviceDesc.memoryAlignment.constantBufferOffset);
+
+    // Update
+    if (m_ConstantBufferOffset + dataSize > m_Desc.constantBufferSize)
+        m_ConstantBufferOffset = 0;
+
+    uint64_t offset = m_ConstantBufferOffset;
+
+    // Increment head
+    m_ConstantBufferOffset += dataSize;
+
+    // Copy
+    if (dataSize) {
+        uint8_t* dst = (uint8_t*)m_iCore.MapBuffer(*m_ConstantBuffer, offset, dataSize);
+        if (!dst)
+            return 0;
+
+        memcpy(dst, data, dataSize);
+
+        m_iCore.UnmapBuffer(*m_ConstantBuffer);
+    }
+
+    return offset;
 }
 
 BufferOffset StreamerImpl::StreamBufferData(const StreamBufferDataDesc& streamBufferDataDesc) {
@@ -289,56 +295,50 @@ BufferOffset StreamerImpl::StreamTextureData(const StreamTextureDataDesc& stream
     return {m_DynamicBuffer, offset};
 }
 
-void StreamerImpl::CmdCopyStreamedData(CommandBuffer& commandBuffer, StreamerCopyBatch copyBatch) {
+StreamerCopyBatch StreamerImpl::BeginCopyBatch() {
 #if NRI_STREAMER_THREAD_SAFE
     ExclusiveScope lock(m_Lock);
 #endif
 
-    StreamerCopyBatchState& copyBatchState = m_CopyBatches[GetStreamerCopyBatchIndex(copyBatch)];
-    NRI_CHECK(copyBatchState.active && copyBatchState.generation == GetStreamerCopyBatchGeneration(copyBatch), "Invalid 'copyBatch'");
+    uint32_t index = 0;
+    for (; index < m_CopyBatches.size(); index++) {
+        if (!m_CopyBatches[index].active)
+            break;
+    }
 
-    // TODO: verify that each backend keeps dynamic buffers in a state that allows copy reads without a barrier
+    if (index == m_CopyBatches.size())
+        m_CopyBatches.emplace_back(((DeviceBase&)m_Device).GetStdAllocator());
 
-    // Buffers
-    for (const BufferUpdateRequest& request : copyBatchState.bufferRequests)
-        m_iCore.CmdCopyBuffer(commandBuffer, *request.dstBuffer, request.dstOffset, *request.srcBuffer, request.srcOffset, request.size);
-
-    // Textures
-    for (const TextureUpdateRequest& request : copyBatchState.textureRequests)
-        m_iCore.CmdUploadBufferToTexture(commandBuffer, *request.dstTexture, request.dstRegion, *request.srcBuffer, request.srcDataLayout);
-
-    // Cleanup
+    StreamerCopyBatchState& copyBatchState = m_CopyBatches[index];
     copyBatchState.bufferRequests.clear();
     copyBatchState.textureRequests.clear();
-    copyBatchState.active = false;
+    copyBatchState.generation++;
+    copyBatchState.active = true;
+
+    return PackStreamerCopyBatch(index, copyBatchState.generation);
 }
 
-void StreamerImpl::EndFrame() {
-#if NRI_STREAMER_THREAD_SAFE
-    ExclusiveScope lock(m_Lock);
-#endif
+bool StreamerImpl::Grow(uint32_t alignment) {
+    if (m_DynamicBufferOffset <= m_DynamicBufferSizePerFrame && m_DynamicBufferSizePerFrame % alignment == 0)
+        return true;
 
-    // Process garbage
-    for (size_t i = 0; i < m_GarbageInFlight.size(); i++) {
-        GarbageInFlight& garbageInFlight = m_GarbageInFlight[i];
-        if (garbageInFlight.frameNum < m_Desc.queuedFrameNum)
-            garbageInFlight.frameNum++;
-        else {
-            m_iCore.DestroyBuffer(garbageInFlight.buffer);
+    uint64_t newSize = Align(std::max(m_DynamicBufferOffset, m_DynamicBufferSizePerFrame), std::max(CHUNK_SIZE, uint64_t(alignment)));
 
-            m_GarbageInFlight[i--] = m_GarbageInFlight.back();
-            m_GarbageInFlight.pop_back();
-        }
-    }
+    // Allocate before retiring the current buffer so a failed growth leaves it usable
+    BufferDesc bufferDesc = m_Desc.dynamicBufferDesc;
+    bufferDesc.size = newSize * m_Desc.queuedFrameNum;
 
-    // Ignore unprocessed requests, they become invalid on the next frame
-    for (StreamerCopyBatchState& copyBatchState : m_CopyBatches) {
-        copyBatchState.bufferRequests.clear();
-        copyBatchState.textureRequests.clear();
-        copyBatchState.active = false;
-    }
+    Buffer* buffer = nullptr;
+    Result result = m_iCore.CreateCommittedBuffer(m_Device, m_Desc.dynamicBufferMemoryLocation, 0.0f, bufferDesc, buffer);
+    if (result != Result::SUCCESS)
+        return false;
 
-    // Next frame
-    m_FrameIndex = (m_FrameIndex + 1) % m_Desc.queuedFrameNum;
-    m_DynamicBufferOffset = 0;
+    // Add to garbage, keeping it alive for some frames
+    if (m_DynamicBuffer)
+        m_GarbageInFlight.push_back({m_DynamicBuffer, 0});
+
+    m_DynamicBuffer = buffer;
+    m_DynamicBufferSizePerFrame = newSize;
+
+    return true;
 }

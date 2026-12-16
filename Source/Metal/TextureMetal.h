@@ -5,11 +5,6 @@
 namespace nri {
 
 struct TextureMetal final : public DebugNameBase {
-    inline TextureMetal(DeviceMetal& device) : m_Device(device) {
-    }
-
-    ~TextureMetal();
-
     inline DeviceMetal& GetDevice() const {
         return m_Device;
     }
@@ -26,14 +21,25 @@ struct TextureMetal final : public DebugNameBase {
         return m_IsDrawable;
     }
 
+    inline TextureMetal(DeviceMetal& device) : m_Device(device) {
+    }
+
+    ~TextureMetal();
+
+    void SetDrawableTexture(MTL::Texture* texture, const TextureDesc& desc);
     Result Create(const TextureDesc& desc);
     Result Create(const TextureDesc& desc, MemoryLocation location);
     Result Create(const TextureMetalDesc& desc);
     Result Bind(MemoryMetal& memory, uint64_t offset);
-    void GetMemoryDesc(MemoryLocation location, MemoryDesc& memoryDesc) const;
-    void SetDrawableTexture(MTL::Texture* texture, const TextureDesc& desc);
     MTL::Texture* GetDrawableView(MTL::PixelFormat format); // the current drawable texture, viewed as "format"
+
+    // DebugNameBase
+
     void SetDebugName(const char* name) NRI_DEBUG_NAME_OVERRIDE;
+
+    // NRI
+
+    void GetMemoryDesc(MemoryLocation location, MemoryDesc& memoryDesc) const;
 
 private:
     struct DrawableView {
@@ -41,10 +47,11 @@ private:
         MTL::Texture* view;
     };
 
-    MTL::TextureDescriptor* NewNativeDesc(MemoryLocation location) const; // caller releases
     void Release();
     void ReleaseDrawableViews();
+    MTL::TextureDescriptor* NewNativeDesc(MemoryLocation location) const; // caller releases
 
+private:
     DeviceMetal& m_Device;
     MTL::Texture* m_Texture = nullptr;
     TextureDesc m_Desc = {};

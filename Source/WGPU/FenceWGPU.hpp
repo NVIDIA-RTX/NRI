@@ -1,32 +1,27 @@
 // © 2026 NVIDIA Corporation
 
+void FenceWGPU::Signal(uint64_t value, WGPUSubmissionIndex submissionIndex) {
+    if (m_IsSwapChainSemaphore)
+        return;
+
+    {
+        std::lock_guard<std::mutex> lock(m_Mutex);
+        m_SubmittedValue = std::max(m_SubmittedValue, value);
+        if (submissionIndex)
+            m_Submissions.push_back({value, submissionIndex});
+        else
+            m_CompletedValue = std::max(m_CompletedValue, value);
+    }
+
+    m_ConditionVariable.notify_all();
+}
+
 Result FenceWGPU::Create(uint64_t initialValue) {
     m_IsSwapChainSemaphore = initialValue == SWAPCHAIN_SEMAPHORE;
     m_SubmittedValue = m_IsSwapChainSemaphore ? 0 : initialValue;
     m_CompletedValue = m_SubmittedValue;
 
     return Result::SUCCESS;
-}
-
-uint64_t FenceWGPU::GetValue() const {
-    // TODO: fences are emulated with WGPUSubmissionIndex polling, not native timeline fence objects
-    std::lock_guard<std::mutex> lock(m_Mutex);
-
-    uint32_t completedNum = 0;
-    for (const FenceSubmissionWGPU& submission : m_Submissions) {
-        WGPUSubmissionIndex index = submission.index;
-        if (wgpuDevicePoll(m_Device, WGPU_FALSE, &index) != WGPU_TRUE)
-            break;
-
-        m_CompletedValue = std::max(m_CompletedValue, submission.value);
-        completedNum++;
-    }
-
-    if (completedNum) {
-        m_Submissions.erase(m_Submissions.begin(), m_Submissions.begin() + completedNum);
-    }
-
-    return m_CompletedValue;
 }
 
 void FenceWGPU::Wait(uint64_t value) {
@@ -55,18 +50,23 @@ void FenceWGPU::Wait(uint64_t value) {
     }
 }
 
-void FenceWGPU::Signal(uint64_t value, WGPUSubmissionIndex submissionIndex) {
-    if (m_IsSwapChainSemaphore)
-        return;
+uint64_t FenceWGPU::GetValue() {
+    // TODO: fences are emulated with WGPUSubmissionIndex polling, not native timeline fence objects
+    std::lock_guard<std::mutex> lock(m_Mutex);
 
-    {
-        std::lock_guard<std::mutex> lock(m_Mutex);
-        m_SubmittedValue = std::max(m_SubmittedValue, value);
-        if (submissionIndex)
-            m_Submissions.push_back({value, submissionIndex});
-        else
-            m_CompletedValue = std::max(m_CompletedValue, value);
+    uint32_t completedNum = 0;
+    for (const FenceSubmissionWGPU& submission : m_Submissions) {
+        WGPUSubmissionIndex index = submission.index;
+        if (wgpuDevicePoll(m_Device, WGPU_FALSE, &index) != WGPU_TRUE)
+            break;
+
+        m_CompletedValue = std::max(m_CompletedValue, submission.value);
+        completedNum++;
     }
 
-    m_ConditionVariable.notify_all();
+    if (completedNum) {
+        m_Submissions.erase(m_Submissions.begin(), m_Submissions.begin() + completedNum);
+    }
+
+    return m_CompletedValue;
 }

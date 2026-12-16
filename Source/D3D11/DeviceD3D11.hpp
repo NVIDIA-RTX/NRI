@@ -115,6 +115,30 @@ static uint8_t QueryLatestInterface(ComPtr<ID3D11DeviceBest>& in, ComPtr<ID3D11D
     return n - i - 1;
 }
 
+NRI_INLINE Result BindBufferMemoryD3D11(const BindBufferMemoryDesc* descs, uint32_t descNum) {
+    for (uint32_t i = 0; i < descNum; i++) {
+        const BindBufferMemoryDesc& desc = descs[i];
+        const MemoryD3D11& memory = *(MemoryD3D11*)desc.memory;
+        Result result = ((BufferD3D11*)desc.buffer)->Allocate(memory.GetLocation(), memory.GetPriority());
+        if (result != Result::SUCCESS)
+            return result;
+    }
+
+    return Result::SUCCESS;
+}
+
+NRI_INLINE Result BindTextureMemoryD3D11(const BindTextureMemoryDesc* descs, uint32_t descNum) {
+    for (uint32_t i = 0; i < descNum; i++) {
+        const BindTextureMemoryDesc& desc = descs[i];
+        const MemoryD3D11& memory = *(MemoryD3D11*)desc.memory;
+        Result result = ((TextureD3D11*)desc.texture)->Allocate(memory.GetLocation(), memory.GetPriority());
+        if (result != Result::SUCCESS)
+            return result;
+    }
+
+    return Result::SUCCESS;
+}
+
 DeviceD3D11::DeviceD3D11(const CallbackInterface& callbacks, const AllocationCallbacks& allocationCallbacks)
     : DeviceBase(callbacks, allocationCallbacks)
     , m_FreeSparseRanges(GetStdAllocator())
@@ -162,6 +186,53 @@ DeviceD3D11::~DeviceD3D11() {
     if (HasAmdExt() && !m_IsWrapped)
         m_AmdExt.DestroyDeviceD3D11(m_AmdExt.context, m_Device, nullptr, m_ImmediateContext, nullptr);
 #endif
+}
+
+void DeviceD3D11::GetMemoryDesc(const BufferDesc& bufferDesc, MemoryLocation memoryLocation, MemoryDesc& memoryDesc) const {
+    if (bufferDesc.usage & BufferUsageBits::SPARSE) {
+        memoryDesc = {Align(bufferDesc.size, (uint64_t)SPARSE_TILE_SIZE), SPARSE_TILE_SIZE, (MemoryType)memoryLocation | SPARSE_MEMORY_TYPE, false};
+
+        return;
+    }
+
+    bool isConstantBuffer = (bufferDesc.usage & BufferUsageBits::CONSTANT) == (uint32_t)BufferUsageBits::CONSTANT;
+    uint32_t alignment = 65536;
+    if (isConstantBuffer)
+        alignment = 256;
+    else if (bufferDesc.size <= 4096)
+        alignment = 4096;
+
+    memoryDesc = {};
+    memoryDesc.type = (MemoryType)memoryLocation;
+    memoryDesc.size = Align(bufferDesc.size, alignment);
+    memoryDesc.alignment = alignment;
+}
+
+void DeviceD3D11::GetMemoryDesc(const TextureDesc& textureDesc, MemoryLocation memoryLocation, MemoryDesc& memoryDesc) const {
+    if (textureDesc.usage & TextureUsageBits::SPARSE) {
+        TextureD3D11 texture((DeviceD3D11&)*this);
+        memoryDesc = {};
+
+        if (texture.Create(textureDesc) == Result::SUCCESS)
+            memoryDesc = {(uint64_t)texture.GetSparseTileNum() * SPARSE_TILE_SIZE, SPARSE_TILE_SIZE, (MemoryType)memoryLocation | SPARSE_MEMORY_TYPE, false};
+
+        return;
+    }
+
+    bool isMultisampled = textureDesc.sampleNum > 1;
+    uint64_t size = GetMipmappedSize(textureDesc);
+    uint32_t alignment = 65536;
+    if (isMultisampled)
+        alignment = 4194304;
+    else if (size <= 65536)
+        alignment = 65536;
+
+    size = Align(size, alignment);
+
+    memoryDesc = {};
+    memoryDesc.type = (MemoryType)memoryLocation;
+    memoryDesc.size = size;
+    memoryDesc.alignment = alignment;
 }
 
 Result DeviceD3D11::Create(const DeviceCreationDesc& desc, const DeviceCreationD3D11Desc& descD3D11) {
@@ -416,6 +487,478 @@ Result DeviceD3D11::Create(const DeviceCreationDesc& desc, const DeviceCreationD
     FillDesc();
 
     return FillFunctionTable(m_iCore);
+}
+
+void DeviceD3D11::Destruct() {
+    Destroy(GetAllocationCallbacks(), this);
+}
+
+void DeviceD3D11::FreeSparseMemory(uint64_t offset, uint64_t size) {
+    MultiThreadProtection multiThreadProtection(*this);
+    m_FreeSparseRanges.push_back({offset, size});
+    std::sort(m_FreeSparseRanges.begin(), m_FreeSparseRanges.end(), [](const SparseMemoryRangeD3D11& a, const SparseMemoryRangeD3D11& b) { return a.offset < b.offset; });
+
+    size_t mergedNum = 0;
+
+    for (const SparseMemoryRangeD3D11& range : m_FreeSparseRanges) {
+        if (mergedNum && ((m_FreeSparseRanges[mergedNum - 1].offset + m_FreeSparseRanges[mergedNum - 1].size) == range.offset))
+            m_FreeSparseRanges[mergedNum - 1].size += range.size;
+        else
+            m_FreeSparseRanges[mergedNum++] = range;
+    }
+
+    m_FreeSparseRanges.resize(mergedNum);
+
+    const SparseMemoryRangeD3D11& tail = m_FreeSparseRanges.back();
+    if ((tail.offset + tail.size) == m_SparseTilePoolSize) {
+        HRESULT hr = m_ImmediateContext->ResizeTilePool(m_SparseTilePool, tail.offset);
+        NRI_RETURN_VOID_ON_BAD_HRESULT(this, hr, "ID3D11DeviceContext2::ResizeTilePool");
+        m_SparseTilePoolSize = tail.offset;
+        m_FreeSparseRanges.pop_back();
+    }
+}
+
+NRI_INLINE Result DeviceD3D11::CreateCommittedBuffer(MemoryLocation memoryLocation, float priority, const BufferDesc& bufferDesc, Buffer*& buffer) {
+    Result result = CreateImplementation<BufferD3D11>(buffer, bufferDesc);
+
+    if (result == Result::SUCCESS)
+        result = ((BufferD3D11*)buffer)->Allocate(memoryLocation, priority);
+
+    if (result != Result::SUCCESS) {
+        Destroy((BufferD3D11*)buffer);
+        buffer = nullptr;
+    }
+
+    return result;
+}
+
+NRI_INLINE Result DeviceD3D11::CreateCommittedTexture(MemoryLocation memoryLocation, float priority, const TextureDesc& textureDesc, Texture*& texture) {
+    Result result = CreateImplementation<TextureD3D11>(texture, textureDesc);
+
+    if (result == Result::SUCCESS)
+        result = ((TextureD3D11*)texture)->Allocate(memoryLocation, priority);
+
+    if (result != Result::SUCCESS) {
+        Destroy((TextureD3D11*)texture);
+        texture = nullptr;
+    }
+
+    return result;
+}
+
+NRI_INLINE Result DeviceD3D11::CreatePlacedBuffer(Memory* memory, uint64_t offset, const BufferDesc& bufferDesc, Buffer*& buffer) {
+    MemoryLocation memoryLocation = (MemoryLocation)offset;
+    float priority = 0.0f;
+
+    if (memory) {
+        memoryLocation = ((MemoryD3D11*)memory)->GetLocation();
+        priority = ((MemoryD3D11*)memory)->GetPriority();
+    }
+
+    return CreateCommittedBuffer(memoryLocation, priority, bufferDesc, buffer);
+}
+
+NRI_INLINE Result DeviceD3D11::CreatePlacedTexture(Memory* memory, uint64_t offset, const TextureDesc& textureDesc, Texture*& texture) {
+    MemoryLocation memoryLocation = (MemoryLocation)offset;
+    float priority = 0.0f;
+
+    if (memory) {
+        memoryLocation = ((MemoryD3D11*)memory)->GetLocation();
+        priority = ((MemoryD3D11*)memory)->GetPriority();
+    }
+
+    return CreateCommittedTexture(memoryLocation, priority, textureDesc, texture);
+}
+
+NRI_INLINE Result DeviceD3D11::GetQueue(QueueType queueType, uint32_t queueIndex, Queue*& queue) {
+    const auto& queueFamily = m_QueueFamilies[(uint32_t)queueType];
+    if (queueFamily.empty())
+        return Result::UNSUPPORTED;
+
+    if (queueIndex < queueFamily.size()) {
+        queue = (Queue*)m_QueueFamilies[(uint32_t)queueType].at(queueIndex);
+        return Result::SUCCESS;
+    }
+
+    return Result::INVALID_ARGUMENT;
+}
+
+NRI_INLINE Result DeviceD3D11::WaitIdle() {
+    QueueD3D11* anyQueue = nullptr;
+    for (auto& queueFamily : m_QueueFamilies) {
+        if (!queueFamily.empty()) {
+            anyQueue = queueFamily[0];
+            break;
+        }
+    }
+
+    // Can wait only once on any queue, because there are no real queues in D3D11
+    if (anyQueue)
+        return anyQueue->WaitIdle();
+
+    return Result::SUCCESS;
+}
+
+Result DeviceD3D11::UploadHostMemoryToTexture(QueueD3D11&, const UploadHostMemoryToTextureDesc* copyDescs, uint32_t copyDescNum) {
+    if (!copyDescNum)
+        return Result::SUCCESS;
+
+    MultiThreadProtection multiThreadProtection(*this);
+    ID3D11DeviceContextBest* context = GetImmediateContext();
+
+    auto copyDirect = [context](const UploadHostMemoryToTextureDesc& copyDesc) {
+        TextureD3D11& texture = *(TextureD3D11*)copyDesc.dstTexture;
+        HostCopyLayoutD3D11 layout = GetHostCopyLayout(texture, copyDesc.dstRegion);
+        uint32_t rowPitch = copyDesc.srcRowPitch ? copyDesc.srcRowPitch : layout.rowSize;
+        uint32_t slicePitch = copyDesc.srcSlicePitch ? copyDesc.srcSlicePitch : rowPitch * layout.rowNum;
+        uint32_t subresource = texture.GetSubresourceIndex(copyDesc.dstRegion.layerOffset, copyDesc.dstRegion.mipOffset);
+
+        D3D11_BOX box = {};
+        box.left = copyDesc.dstRegion.x;
+        box.top = copyDesc.dstRegion.y;
+        box.front = copyDesc.dstRegion.z;
+        box.right = box.left + layout.width;
+        box.bottom = box.top + layout.height;
+        box.back = box.front + layout.depth;
+
+        if (IsWholeSubresource(copyDesc.dstRegion, layout))
+            context->UpdateSubresource((ID3D11Resource*)texture, subresource, nullptr, copyDesc.srcData, rowPitch, slicePitch);
+        else
+            context->UpdateSubresource((ID3D11Resource*)texture, subresource, &box, copyDesc.srcData, rowPitch, slicePitch);
+    };
+
+    bool hasReadback = false;
+    for (uint32_t i = 0; i < copyDescNum && !hasReadback; i++) {
+        const UploadHostMemoryToTextureDesc& copyDesc = copyDescs[i];
+        const TextureD3D11& texture = *(TextureD3D11*)copyDesc.dstTexture;
+        HostCopyLayoutD3D11 layout = GetHostCopyLayout(texture, copyDesc.dstRegion);
+        hasReadback = !IsWholeSubresource(copyDesc.dstRegion, layout) && !IsBoxAligned(texture, copyDesc.dstRegion, layout);
+    }
+
+    if (!hasReadback) {
+        for (uint32_t i = 0; i < copyDescNum; i++)
+            copyDirect(copyDescs[i]);
+
+        return Result::SUCCESS;
+    }
+
+    Scratch<uint32_t> sortedIndices = NRI_ALLOCATE_SCRATCH(*this, uint32_t, copyDescNum);
+    for (uint32_t i = 0; i < copyDescNum; i++)
+        sortedIndices[i] = i;
+
+    std::sort((uint32_t*)sortedIndices, (uint32_t*)sortedIndices + copyDescNum, [copyDescs](uint32_t a, uint32_t b) {
+        const UploadHostMemoryToTextureDesc& copyDescA = copyDescs[a];
+        const UploadHostMemoryToTextureDesc& copyDescB = copyDescs[b];
+        if (copyDescA.dstTexture != copyDescB.dstTexture)
+            return (uintptr_t)copyDescA.dstTexture < (uintptr_t)copyDescB.dstTexture;
+
+        const TextureD3D11& texture = *(TextureD3D11*)copyDescA.dstTexture;
+        uint32_t subresourceA = texture.GetSubresourceIndex(copyDescA.dstRegion.layerOffset, copyDescA.dstRegion.mipOffset);
+        uint32_t subresourceB = texture.GetSubresourceIndex(copyDescB.dstRegion.layerOffset, copyDescB.dstRegion.mipOffset);
+
+        return subresourceA < subresourceB;
+    });
+
+    for (uint32_t begin = 0; begin < copyDescNum;) {
+        uint32_t firstCopyIndex = sortedIndices[begin];
+        const UploadHostMemoryToTextureDesc& firstCopyDesc = copyDescs[firstCopyIndex];
+        TextureD3D11& texture = *(TextureD3D11*)firstCopyDesc.dstTexture;
+        uint32_t subresource = texture.GetSubresourceIndex(firstCopyDesc.dstRegion.layerOffset, firstCopyDesc.dstRegion.mipOffset);
+        uint32_t end = begin + 1;
+        for (; end < copyDescNum; end++) {
+            const UploadHostMemoryToTextureDesc& copyDesc = copyDescs[sortedIndices[end]];
+            if (copyDesc.dstTexture != firstCopyDesc.dstTexture || texture.GetSubresourceIndex(copyDesc.dstRegion.layerOffset, copyDesc.dstRegion.mipOffset) != subresource)
+                break;
+        }
+
+        bool requiresReadback = false;
+        for (uint32_t i = begin; i < end && !requiresReadback; i++) {
+            const UploadHostMemoryToTextureDesc& copyDesc = copyDescs[sortedIndices[i]];
+            HostCopyLayoutD3D11 layout = GetHostCopyLayout(texture, copyDesc.dstRegion);
+            requiresReadback = !IsWholeSubresource(copyDesc.dstRegion, layout) && !IsBoxAligned(texture, copyDesc.dstRegion, layout);
+        }
+
+        if (requiresReadback) {
+            HostCopyLayoutD3D11 firstLayout = GetHostCopyLayout(texture, firstCopyDesc.dstRegion);
+            TextureD3D11* readbackTexture = nullptr;
+            uint32_t readbackSubresource = 0;
+            Result result = AcquireHostCopyTexture(texture, firstLayout.mipWidth, firstLayout.mipHeight, firstLayout.mipDepth, readbackTexture, readbackSubresource);
+            if (result != Result::SUCCESS)
+                return result;
+
+            context->CopySubresourceRegion((ID3D11Resource*)*readbackTexture, readbackSubresource, 0, 0, 0, (ID3D11Resource*)texture, subresource, nullptr);
+
+            D3D11_MAPPED_SUBRESOURCE mappedSubresource = {};
+            HRESULT hr = context->Map((ID3D11Resource*)*readbackTexture, readbackSubresource, D3D11_MAP_READ, 0, &mappedSubresource);
+            if (FAILED(hr)) {
+                ReleaseHostCopyTexture(*readbackTexture);
+
+                return GetResultFromHRESULT(hr);
+            }
+
+            const FormatProps& formatProps = GetFormatProps(texture.GetDesc().format);
+            uint32_t mipRowSize = ((firstLayout.mipWidth + formatProps.blockWidth - 1) / formatProps.blockWidth) * formatProps.stride;
+            uint32_t mipRowNum = (firstLayout.mipHeight + formatProps.blockHeight - 1) / formatProps.blockHeight;
+            uint32_t mipSlicePitch = mipRowSize * mipRowNum;
+            uint64_t subresourceSize = uint64_t(mipSlicePitch) * firstLayout.mipDepth;
+            Scratch<uint8_t> subresourceData = NRI_ALLOCATE_SCRATCH(*this, uint8_t, subresourceSize);
+            CopyTextureData(subresourceData, mipRowSize, mipSlicePitch, mappedSubresource.pData, mappedSubresource.RowPitch, mappedSubresource.DepthPitch, mipRowSize, mipRowNum, firstLayout.mipDepth);
+
+            context->Unmap((ID3D11Resource*)*readbackTexture, readbackSubresource);
+            ReleaseHostCopyTexture(*readbackTexture);
+
+            for (uint32_t i = begin; i < end; i++) {
+                const UploadHostMemoryToTextureDesc& copyDesc = copyDescs[sortedIndices[i]];
+                HostCopyLayoutD3D11 layout = GetHostCopyLayout(texture, copyDesc.dstRegion);
+                uint32_t rowPitch = copyDesc.srcRowPitch ? copyDesc.srcRowPitch : layout.rowSize;
+                uint32_t slicePitch = copyDesc.srcSlicePitch ? copyDesc.srcSlicePitch : rowPitch * layout.rowNum;
+                uint32_t dstBlockX = copyDesc.dstRegion.x / formatProps.blockWidth;
+                uint32_t dstBlockY = copyDesc.dstRegion.y / formatProps.blockHeight;
+                uint8_t* dstData = subresourceData + uint64_t(copyDesc.dstRegion.z) * mipSlicePitch + uint64_t(dstBlockY) * mipRowSize + uint64_t(dstBlockX) * formatProps.stride;
+                CopyTextureData(dstData, mipRowSize, mipSlicePitch, copyDesc.srcData, rowPitch, slicePitch, layout.rowSize, layout.rowNum, layout.depth);
+            }
+
+            context->UpdateSubresource((ID3D11Resource*)texture, subresource, nullptr, subresourceData, mipRowSize, mipSlicePitch);
+        } else {
+            for (uint32_t i = begin; i < end; i++)
+                copyDirect(copyDescs[sortedIndices[i]]);
+        }
+
+        begin = end;
+    }
+
+    return Result::SUCCESS;
+}
+
+Result DeviceD3D11::ReadbackTextureToHostMemory(QueueD3D11&, const ReadbackTextureToHostMemoryDesc* copyDescs, uint32_t copyDescNum) {
+    if (!copyDescNum)
+        return Result::SUCCESS;
+
+    MultiThreadProtection multiThreadProtection(*this);
+    ID3D11DeviceContextBest* context = GetImmediateContext();
+    Scratch<HostCopyReadbackD3D11> stagingItems = NRI_ALLOCATE_SCRATCH(*this, HostCopyReadbackD3D11, copyDescNum);
+    for (uint32_t base = 0; base < copyDescNum;) {
+        uint64_t stagingSize = 0;
+        uint32_t stagingTextureNum = 0;
+        uint32_t end = base;
+        for (; end < copyDescNum; end++) {
+            const ReadbackTextureToHostMemoryDesc& copyDesc = copyDescs[end];
+            TextureD3D11& srcTexture = *(TextureD3D11*)copyDesc.srcTexture;
+            HostCopyReadbackD3D11& stagingItem = stagingItems[stagingTextureNum];
+            stagingItem.layout = GetHostCopyLayout(srcTexture, copyDesc.srcRegion);
+            stagingItem.useBox = !IsWholeSubresource(copyDesc.srcRegion, stagingItem.layout) && IsBoxAligned(srcTexture, copyDesc.srcRegion, stagingItem.layout);
+            uint32_t stagingWidth = stagingItem.useBox ? stagingItem.layout.width : stagingItem.layout.mipWidth;
+            uint32_t stagingHeight = stagingItem.useBox ? stagingItem.layout.height : stagingItem.layout.mipHeight;
+            uint32_t stagingDepth = stagingItem.useBox ? stagingItem.layout.depth : stagingItem.layout.mipDepth;
+            TextureDesc stagingTextureDesc = GetHostCopyTextureDesc(srcTexture, stagingWidth, stagingHeight, stagingDepth, stagingItem.subresource);
+            MemoryDesc stagingMemoryDesc = {};
+            GetMemoryDesc(stagingTextureDesc, MemoryLocation::HOST_READBACK, stagingMemoryDesc);
+
+            if (stagingTextureNum && (stagingMemoryDesc.size > MAX_CACHED_HOST_COPY_RESOURCE_SIZE || stagingSize > (MAX_CACHED_HOST_COPY_RESOURCE_SIZE - stagingMemoryDesc.size)))
+                break;
+
+            Result result = AcquireHostCopyTexture(srcTexture, stagingWidth, stagingHeight, stagingDepth, stagingItem.texture, stagingItem.subresource);
+            if (result != Result::SUCCESS) {
+                for (uint32_t i = 0; i < stagingTextureNum; i++)
+                    ReleaseHostCopyTexture(*stagingItems[i].texture);
+
+                return result;
+            }
+
+            stagingTextureNum++;
+            stagingSize += stagingMemoryDesc.size;
+        }
+
+        for (uint32_t i = 0; i < stagingTextureNum; i++) {
+            const ReadbackTextureToHostMemoryDesc& copyDesc = copyDescs[base + i];
+            TextureD3D11& srcTexture = *(TextureD3D11*)copyDesc.srcTexture;
+            const HostCopyReadbackD3D11& stagingItem = stagingItems[i];
+
+            D3D11_BOX srcBox = {};
+            srcBox.left = copyDesc.srcRegion.x;
+            srcBox.top = copyDesc.srcRegion.y;
+            srcBox.front = copyDesc.srcRegion.z;
+            srcBox.right = srcBox.left + stagingItem.layout.width;
+            srcBox.bottom = srcBox.top + stagingItem.layout.height;
+            srcBox.back = srcBox.front + stagingItem.layout.depth;
+
+            uint32_t srcSubresource = srcTexture.GetSubresourceIndex(copyDesc.srcRegion.layerOffset, copyDesc.srcRegion.mipOffset);
+            context->CopySubresourceRegion((ID3D11Resource*)*stagingItem.texture, stagingItem.subresource, 0, 0, 0, (ID3D11Resource*)srcTexture, srcSubresource, stagingItem.useBox ? &srcBox : nullptr);
+        }
+
+        for (uint32_t i = 0; i < stagingTextureNum; i++) {
+            const ReadbackTextureToHostMemoryDesc& copyDesc = copyDescs[base + i];
+            TextureD3D11& srcTexture = *(TextureD3D11*)copyDesc.srcTexture;
+            const HostCopyReadbackD3D11& stagingItem = stagingItems[i];
+
+            D3D11_MAPPED_SUBRESOURCE mappedSubresource = {};
+            HRESULT hr = context->Map((ID3D11Resource*)*stagingItem.texture, stagingItem.subresource, D3D11_MAP_READ, 0, &mappedSubresource);
+            if (FAILED(hr)) {
+                for (uint32_t j = 0; j < stagingTextureNum; j++)
+                    ReleaseHostCopyTexture(*stagingItems[j].texture);
+
+                return GetResultFromHRESULT(hr);
+            }
+
+            uint32_t dstRowPitch = copyDesc.dstRowPitch ? copyDesc.dstRowPitch : stagingItem.layout.rowSize;
+            uint32_t dstSlicePitch = copyDesc.dstSlicePitch ? copyDesc.dstSlicePitch : dstRowPitch * stagingItem.layout.rowNum;
+            const FormatProps& formatProps = GetFormatProps(srcTexture.GetDesc().format);
+            uint32_t srcBlockX = stagingItem.useBox ? 0 : copyDesc.srcRegion.x / formatProps.blockWidth;
+            uint32_t srcBlockY = stagingItem.useBox ? 0 : copyDesc.srcRegion.y / formatProps.blockHeight;
+            uint32_t srcZ = stagingItem.useBox ? 0 : copyDesc.srcRegion.z;
+            const uint8_t* srcData = (const uint8_t*)mappedSubresource.pData + uint64_t(srcZ) * mappedSubresource.DepthPitch + uint64_t(srcBlockY) * mappedSubresource.RowPitch + uint64_t(srcBlockX) * formatProps.stride;
+            CopyTextureData(copyDesc.dstData, dstRowPitch, dstSlicePitch, srcData, mappedSubresource.RowPitch, mappedSubresource.DepthPitch, stagingItem.layout.rowSize, stagingItem.layout.rowNum, stagingItem.layout.depth);
+
+            context->Unmap((ID3D11Resource*)*stagingItem.texture, stagingItem.subresource);
+        }
+
+        for (uint32_t i = 0; i < stagingTextureNum; i++)
+            ReleaseHostCopyTexture(*stagingItems[i].texture);
+
+        base = end;
+    }
+
+    return Result::SUCCESS;
+}
+
+Result DeviceD3D11::AllocateSparseMemory(uint64_t size, uint64_t& offset) {
+    MultiThreadProtection multiThreadProtection(*this);
+
+    // All sparse allocations share a pool because D3D11 permits only one pool per resource
+    for (size_t i = 0; i < m_FreeSparseRanges.size(); i++) {
+        SparseMemoryRangeD3D11& range = m_FreeSparseRanges[i];
+
+        if (range.size < size)
+            continue;
+
+        offset = range.offset;
+        range.offset += size;
+        range.size -= size;
+
+        if (!range.size)
+            m_FreeSparseRanges.erase(m_FreeSparseRanges.begin() + i);
+
+        return Result::SUCCESS;
+    }
+
+    uint64_t maxSize = (uint64_t)UINT32_MAX * SPARSE_TILE_SIZE;
+    NRI_RETURN_ON_FAILURE(this, size <= (maxSize - m_SparseTilePoolSize), Result::OUT_OF_MEMORY, "The D3D11 tile pool has no address space left");
+
+    if (!m_SparseTilePool) {
+        D3D11_BUFFER_DESC desc = {};
+        desc.ByteWidth = SPARSE_TILE_SIZE; // some drivers reject an initially empty pool
+        desc.MiscFlags = D3D11_RESOURCE_MISC_TILE_POOL;
+        HRESULT hr = m_Device->CreateBuffer(&desc, nullptr, &m_SparseTilePool);
+        NRI_RETURN_ON_BAD_HRESULT(this, hr, "ID3D11Device::CreateBuffer(tile pool)");
+    }
+
+    uint64_t newSize = m_SparseTilePoolSize + size;
+    HRESULT hr = m_ImmediateContext->ResizeTilePool(m_SparseTilePool, newSize);
+    NRI_RETURN_ON_BAD_HRESULT(this, hr, "ID3D11DeviceContext2::ResizeTilePool");
+
+    offset = m_SparseTilePoolSize;
+    m_SparseTilePoolSize = newSize;
+
+    return Result::SUCCESS;
+}
+
+#define UPDATE_SUPPORT_BITS(required, optional, bit) \
+    if ((formatSupport.OutFormatSupport & (required)) == (required) && ((formatSupport.OutFormatSupport & (optional)) != 0 || (optional) == 0)) \
+        supportBits |= bit;
+
+#define UPDATE_SUPPORT2_BITS(optional, bit) \
+    if ((formatSupport2.OutFormatSupport2 & (optional)) != 0) \
+        supportBits |= bit;
+
+NRI_INLINE FormatSupportBits DeviceD3D11::GetFormatSupport(Format format) const {
+    DXGI_FORMAT dxgiFormat = GetDxgiFormat(format).typed;
+    if (dxgiFormat == DXGI_FORMAT_UNKNOWN)
+        return FormatSupportBits::UNSUPPORTED;
+
+    D3D11_FEATURE_DATA_FORMAT_SUPPORT formatSupport = {dxgiFormat};
+    HRESULT hr = m_Device->CheckFeatureSupport(D3D11_FEATURE_FORMAT_SUPPORT, &formatSupport, sizeof(formatSupport));
+    FormatSupportBits supportBits = FormatSupportBits::UNSUPPORTED;
+    if (SUCCEEDED(hr)) {
+        UPDATE_SUPPORT_BITS(0, D3D11_FORMAT_SUPPORT_SHADER_SAMPLE | D3D11_FORMAT_SUPPORT_SHADER_LOAD, FormatSupportBits::TEXTURE);
+        UPDATE_SUPPORT_BITS(D3D11_FORMAT_SUPPORT_TYPED_UNORDERED_ACCESS_VIEW, 0, FormatSupportBits::STORAGE_TEXTURE);
+        UPDATE_SUPPORT_BITS(D3D11_FORMAT_SUPPORT_RENDER_TARGET, 0, FormatSupportBits::COLOR_ATTACHMENT);
+        UPDATE_SUPPORT_BITS(D3D11_FORMAT_SUPPORT_DEPTH_STENCIL, 0, FormatSupportBits::DEPTH_STENCIL_ATTACHMENT);
+        UPDATE_SUPPORT_BITS(D3D11_FORMAT_SUPPORT_BLENDABLE, 0, FormatSupportBits::BLEND);
+
+        const FormatProps& formatProps = GetFormatProps(format);
+        if (!formatProps.isDepth && !formatProps.isStencil) {
+            constexpr uint32_t textureSupport = D3D11_FORMAT_SUPPORT_TEXTURE1D | D3D11_FORMAT_SUPPORT_TEXTURE2D | D3D11_FORMAT_SUPPORT_TEXTURE3D | D3D11_FORMAT_SUPPORT_TEXTURECUBE;
+            UPDATE_SUPPORT_BITS(D3D11_FORMAT_SUPPORT_CPU_LOCKABLE, textureSupport, FormatSupportBits::HOST_COPY);
+        }
+
+        UPDATE_SUPPORT_BITS(D3D11_FORMAT_SUPPORT_BUFFER, D3D11_FORMAT_SUPPORT_SHADER_SAMPLE | D3D11_FORMAT_SUPPORT_SHADER_LOAD, FormatSupportBits::BUFFER);
+        UPDATE_SUPPORT_BITS(D3D11_FORMAT_SUPPORT_BUFFER | D3D11_FORMAT_SUPPORT_TYPED_UNORDERED_ACCESS_VIEW, 0, FormatSupportBits::STORAGE_BUFFER);
+        UPDATE_SUPPORT_BITS(D3D11_FORMAT_SUPPORT_IA_VERTEX_BUFFER, 0, FormatSupportBits::VERTEX_BUFFER);
+        UPDATE_SUPPORT_BITS(D3D11_FORMAT_SUPPORT_MULTISAMPLE_RESOLVE, 0, FormatSupportBits::MULTISAMPLE_RESOLVE);
+    }
+
+    D3D11_FEATURE_DATA_FORMAT_SUPPORT2 formatSupport2 = {dxgiFormat};
+    hr = m_Device->CheckFeatureSupport(D3D11_FEATURE_FORMAT_SUPPORT2, &formatSupport2, sizeof(formatSupport2));
+
+    constexpr uint32_t anyAtomics = D3D11_FORMAT_SUPPORT2_UAV_ATOMIC_ADD
+        | D3D11_FORMAT_SUPPORT2_UAV_ATOMIC_BITWISE_OPS
+        | D3D11_FORMAT_SUPPORT2_UAV_ATOMIC_COMPARE_STORE_OR_COMPARE_EXCHANGE
+        | D3D11_FORMAT_SUPPORT2_UAV_ATOMIC_EXCHANGE
+        | D3D11_FORMAT_SUPPORT2_UAV_ATOMIC_SIGNED_MIN_OR_MAX
+        | D3D11_FORMAT_SUPPORT2_UAV_ATOMIC_UNSIGNED_MIN_OR_MAX;
+
+    if (SUCCEEDED(hr)) {
+        if (supportBits & FormatSupportBits::STORAGE_TEXTURE)
+            UPDATE_SUPPORT2_BITS(anyAtomics, FormatSupportBits::STORAGE_TEXTURE_ATOMICS);
+
+        if (supportBits & FormatSupportBits::STORAGE_BUFFER)
+            UPDATE_SUPPORT2_BITS(anyAtomics, FormatSupportBits::STORAGE_BUFFER_ATOMICS);
+
+        const FormatProps& formatProps = GetFormatProps(format);
+        bool isSparse = m_Desc.tiers.sparseResources && !formatProps.isDepth && !formatProps.isStencil && (formatSupport2.OutFormatSupport2 & D3D11_FORMAT_SUPPORT2_TILED);
+
+        if (isSparse && (formatSupport.OutFormatSupport & D3D11_FORMAT_SUPPORT_TEXTURE2D))
+            supportBits |= FormatSupportBits::SPARSE;
+
+        if (isSparse && m_Desc.tiers.sparseResources >= 3 && (formatSupport.OutFormatSupport & D3D11_FORMAT_SUPPORT_TEXTURE3D))
+            supportBits |= FormatSupportBits::SPARSE_3D;
+    }
+
+    for (uint32_t i = 0; i < 3; i++) {
+        uint32_t numQualityLevels = 0;
+        if (SUCCEEDED(m_Device->CheckMultisampleQualityLevels(dxgiFormat, 2 << i, &numQualityLevels)) && numQualityLevels > 0)
+            supportBits |= (FormatSupportBits)((uint32_t)FormatSupportBits::MULTISAMPLE_2X << i);
+    }
+
+    // D3D requires only "unorm / snorm" specification, not a fully qualified format like in VK
+    if (supportBits & (FormatSupportBits::STORAGE_TEXTURE | FormatSupportBits::STORAGE_BUFFER))
+        supportBits |= FormatSupportBits::STORAGE_READ_WITHOUT_FORMAT | FormatSupportBits::STORAGE_WRITE_WITHOUT_FORMAT;
+
+    return supportBits;
+}
+
+#undef UPDATE_SUPPORT_BITS
+#undef UPDATE_SUPPORT2_BITS
+
+void DeviceD3D11::ReleaseHostCopyTexture(TextureD3D11& hostCopyTexture) {
+    for (uint32_t i = 0; i < m_HostCopyTextures.size(); i++) {
+        HostCopyTextureD3D11& candidate = m_HostCopyTextures[i];
+        if (candidate.texture == &hostCopyTexture) {
+            bool keepCached = candidate.size <= MAX_CACHED_HOST_COPY_RESOURCE_SIZE && m_HostCopyTextureCacheSize <= MAX_CACHED_HOST_COPY_RESOURCE_SIZE - candidate.size;
+            if (keepCached) {
+                candidate.isInUse = false;
+                m_HostCopyTextureCacheSize += candidate.size;
+            } else {
+                TextureD3D11* texture = candidate.texture;
+                m_HostCopyTextures.erase(m_HostCopyTextures.begin() + i);
+                Destroy(texture);
+            }
+
+            return;
+        }
+    }
+
+    NRI_CHECK(false, "Unexpected host-copy texture");
 }
 
 void DeviceD3D11::FillDesc() {
@@ -741,204 +1284,6 @@ void DeviceD3D11::InitializeAmdExt(AGSContext* agsContext, bool isImported) {
 #endif
 }
 
-void DeviceD3D11::GetMemoryDesc(const BufferDesc& bufferDesc, MemoryLocation memoryLocation, MemoryDesc& memoryDesc) const {
-    if (bufferDesc.usage & BufferUsageBits::SPARSE) {
-        memoryDesc = {Align(bufferDesc.size, (uint64_t)SPARSE_TILE_SIZE), SPARSE_TILE_SIZE, (MemoryType)memoryLocation | SPARSE_MEMORY_TYPE, false};
-
-        return;
-    }
-
-    bool isConstantBuffer = (bufferDesc.usage & BufferUsageBits::CONSTANT) == (uint32_t)BufferUsageBits::CONSTANT;
-    uint32_t alignment = 65536;
-    if (isConstantBuffer)
-        alignment = 256;
-    else if (bufferDesc.size <= 4096)
-        alignment = 4096;
-
-    memoryDesc = {};
-    memoryDesc.type = (MemoryType)memoryLocation;
-    memoryDesc.size = Align(bufferDesc.size, alignment);
-    memoryDesc.alignment = alignment;
-}
-
-void DeviceD3D11::GetMemoryDesc(const TextureDesc& textureDesc, MemoryLocation memoryLocation, MemoryDesc& memoryDesc) const {
-    if (textureDesc.usage & TextureUsageBits::SPARSE) {
-        TextureD3D11 texture((DeviceD3D11&)*this);
-        memoryDesc = {};
-
-        if (texture.Create(textureDesc) == Result::SUCCESS)
-            memoryDesc = {(uint64_t)texture.GetSparseTileNum() * SPARSE_TILE_SIZE, SPARSE_TILE_SIZE, (MemoryType)memoryLocation | SPARSE_MEMORY_TYPE, false};
-
-        return;
-    }
-
-    bool isMultisampled = textureDesc.sampleNum > 1;
-    uint64_t size = GetMipmappedSize(textureDesc);
-    uint32_t alignment = 65536;
-    if (isMultisampled)
-        alignment = 4194304;
-    else if (size <= 65536)
-        alignment = 65536;
-
-    size = Align(size, alignment);
-
-    memoryDesc = {};
-    memoryDesc.type = (MemoryType)memoryLocation;
-    memoryDesc.size = size;
-    memoryDesc.alignment = alignment;
-}
-
-Result DeviceD3D11::AllocateSparseMemory(uint64_t size, uint64_t& offset) {
-    MultiThreadProtection multiThreadProtection(*this);
-
-    // All sparse allocations share a pool because D3D11 permits only one pool per resource
-    for (size_t i = 0; i < m_FreeSparseRanges.size(); i++) {
-        SparseMemoryRangeD3D11& range = m_FreeSparseRanges[i];
-
-        if (range.size < size)
-            continue;
-
-        offset = range.offset;
-        range.offset += size;
-        range.size -= size;
-
-        if (!range.size)
-            m_FreeSparseRanges.erase(m_FreeSparseRanges.begin() + i);
-
-        return Result::SUCCESS;
-    }
-
-    uint64_t maxSize = (uint64_t)UINT32_MAX * SPARSE_TILE_SIZE;
-    NRI_RETURN_ON_FAILURE(this, size <= (maxSize - m_SparseTilePoolSize), Result::OUT_OF_MEMORY, "The D3D11 tile pool has no address space left");
-
-    if (!m_SparseTilePool) {
-        D3D11_BUFFER_DESC desc = {};
-        desc.ByteWidth = SPARSE_TILE_SIZE; // some drivers reject an initially empty pool
-        desc.MiscFlags = D3D11_RESOURCE_MISC_TILE_POOL;
-        HRESULT hr = m_Device->CreateBuffer(&desc, nullptr, &m_SparseTilePool);
-        NRI_RETURN_ON_BAD_HRESULT(this, hr, "ID3D11Device::CreateBuffer(tile pool)");
-    }
-
-    uint64_t newSize = m_SparseTilePoolSize + size;
-    HRESULT hr = m_ImmediateContext->ResizeTilePool(m_SparseTilePool, newSize);
-    NRI_RETURN_ON_BAD_HRESULT(this, hr, "ID3D11DeviceContext2::ResizeTilePool");
-
-    offset = m_SparseTilePoolSize;
-    m_SparseTilePoolSize = newSize;
-
-    return Result::SUCCESS;
-}
-
-void DeviceD3D11::FreeSparseMemory(uint64_t offset, uint64_t size) {
-    MultiThreadProtection multiThreadProtection(*this);
-    m_FreeSparseRanges.push_back({offset, size});
-    std::sort(m_FreeSparseRanges.begin(), m_FreeSparseRanges.end(), [](const SparseMemoryRangeD3D11& a, const SparseMemoryRangeD3D11& b) { return a.offset < b.offset; });
-
-    size_t mergedNum = 0;
-
-    for (const SparseMemoryRangeD3D11& range : m_FreeSparseRanges) {
-        if (mergedNum && ((m_FreeSparseRanges[mergedNum - 1].offset + m_FreeSparseRanges[mergedNum - 1].size) == range.offset))
-            m_FreeSparseRanges[mergedNum - 1].size += range.size;
-        else
-            m_FreeSparseRanges[mergedNum++] = range;
-    }
-
-    m_FreeSparseRanges.resize(mergedNum);
-
-    const SparseMemoryRangeD3D11& tail = m_FreeSparseRanges.back();
-    if ((tail.offset + tail.size) == m_SparseTilePoolSize) {
-        HRESULT hr = m_ImmediateContext->ResizeTilePool(m_SparseTilePool, tail.offset);
-        NRI_RETURN_VOID_ON_BAD_HRESULT(this, hr, "ID3D11DeviceContext2::ResizeTilePool");
-        m_SparseTilePoolSize = tail.offset;
-        m_FreeSparseRanges.pop_back();
-    }
-}
-
-void DeviceD3D11::Destruct() {
-    Destroy(GetAllocationCallbacks(), this);
-}
-
-NRI_INLINE Result DeviceD3D11::CreateCommittedBuffer(MemoryLocation memoryLocation, float priority, const BufferDesc& bufferDesc, Buffer*& buffer) {
-    Result result = CreateImplementation<BufferD3D11>(buffer, bufferDesc);
-
-    if (result == Result::SUCCESS)
-        result = ((BufferD3D11*)buffer)->Allocate(memoryLocation, priority);
-
-    if (result != Result::SUCCESS) {
-        Destroy((BufferD3D11*)buffer);
-        buffer = nullptr;
-    }
-
-    return result;
-}
-
-NRI_INLINE Result DeviceD3D11::CreateCommittedTexture(MemoryLocation memoryLocation, float priority, const TextureDesc& textureDesc, Texture*& texture) {
-    Result result = CreateImplementation<TextureD3D11>(texture, textureDesc);
-
-    if (result == Result::SUCCESS)
-        result = ((TextureD3D11*)texture)->Allocate(memoryLocation, priority);
-
-    if (result != Result::SUCCESS) {
-        Destroy((TextureD3D11*)texture);
-        texture = nullptr;
-    }
-
-    return result;
-}
-
-NRI_INLINE Result DeviceD3D11::CreatePlacedBuffer(Memory* memory, uint64_t offset, const BufferDesc& bufferDesc, Buffer*& buffer) {
-    MemoryLocation memoryLocation = (MemoryLocation)offset;
-    float priority = 0.0f;
-
-    if (memory) {
-        memoryLocation = ((MemoryD3D11*)memory)->GetLocation();
-        priority = ((MemoryD3D11*)memory)->GetPriority();
-    }
-
-    return CreateCommittedBuffer(memoryLocation, priority, bufferDesc, buffer);
-}
-
-NRI_INLINE Result DeviceD3D11::CreatePlacedTexture(Memory* memory, uint64_t offset, const TextureDesc& textureDesc, Texture*& texture) {
-    MemoryLocation memoryLocation = (MemoryLocation)offset;
-    float priority = 0.0f;
-
-    if (memory) {
-        memoryLocation = ((MemoryD3D11*)memory)->GetLocation();
-        priority = ((MemoryD3D11*)memory)->GetPriority();
-    }
-
-    return CreateCommittedTexture(memoryLocation, priority, textureDesc, texture);
-}
-
-NRI_INLINE Result DeviceD3D11::GetQueue(QueueType queueType, uint32_t queueIndex, Queue*& queue) {
-    const auto& queueFamily = m_QueueFamilies[(uint32_t)queueType];
-    if (queueFamily.empty())
-        return Result::UNSUPPORTED;
-
-    if (queueIndex < queueFamily.size()) {
-        queue = (Queue*)m_QueueFamilies[(uint32_t)queueType].at(queueIndex);
-        return Result::SUCCESS;
-    }
-
-    return Result::INVALID_ARGUMENT;
-}
-
-NRI_INLINE Result DeviceD3D11::WaitIdle() {
-    QueueD3D11* anyQueue = nullptr;
-    for (auto& queueFamily : m_QueueFamilies) {
-        if (!queueFamily.empty()) {
-            anyQueue = queueFamily[0];
-            break;
-        }
-    }
-
-    // Can wait only once on any queue, because there are no real queues in D3D11
-    if (anyQueue)
-        return anyQueue->WaitIdle();
-
-    return Result::SUCCESS;
-}
-
 Result DeviceD3D11::AcquireHostCopyTexture(const TextureD3D11& texture, uint32_t width, uint32_t height, uint32_t depth, TextureD3D11*& hostCopyTexture, uint32_t& hostCopySubresource) {
     TextureDesc textureDesc = GetHostCopyTextureDesc(texture, width, height, depth, hostCopySubresource);
 
@@ -970,348 +1315,3 @@ Result DeviceD3D11::AcquireHostCopyTexture(const TextureD3D11& texture, uint32_t
 
     return Result::SUCCESS;
 }
-
-void DeviceD3D11::ReleaseHostCopyTexture(TextureD3D11& hostCopyTexture) {
-    for (uint32_t i = 0; i < m_HostCopyTextures.size(); i++) {
-        HostCopyTextureD3D11& candidate = m_HostCopyTextures[i];
-        if (candidate.texture == &hostCopyTexture) {
-            bool keepCached = candidate.size <= MAX_CACHED_HOST_COPY_RESOURCE_SIZE && m_HostCopyTextureCacheSize <= MAX_CACHED_HOST_COPY_RESOURCE_SIZE - candidate.size;
-            if (keepCached) {
-                candidate.isInUse = false;
-                m_HostCopyTextureCacheSize += candidate.size;
-            } else {
-                TextureD3D11* texture = candidate.texture;
-                m_HostCopyTextures.erase(m_HostCopyTextures.begin() + i);
-                Destroy(texture);
-            }
-
-            return;
-        }
-    }
-
-    NRI_CHECK(false, "Unexpected host-copy texture");
-}
-
-Result DeviceD3D11::UploadHostMemoryToTexture(QueueD3D11&, const UploadHostMemoryToTextureDesc* copyDescs, uint32_t copyDescNum) {
-    if (!copyDescNum)
-        return Result::SUCCESS;
-
-    MultiThreadProtection multiThreadProtection(*this);
-    ID3D11DeviceContextBest* context = GetImmediateContext();
-
-    auto copyDirect = [context](const UploadHostMemoryToTextureDesc& copyDesc) {
-        TextureD3D11& texture = *(TextureD3D11*)copyDesc.dstTexture;
-        HostCopyLayoutD3D11 layout = GetHostCopyLayout(texture, copyDesc.dstRegion);
-        uint32_t rowPitch = copyDesc.srcRowPitch ? copyDesc.srcRowPitch : layout.rowSize;
-        uint32_t slicePitch = copyDesc.srcSlicePitch ? copyDesc.srcSlicePitch : rowPitch * layout.rowNum;
-        uint32_t subresource = texture.GetSubresourceIndex(copyDesc.dstRegion.layerOffset, copyDesc.dstRegion.mipOffset);
-
-        D3D11_BOX box = {};
-        box.left = copyDesc.dstRegion.x;
-        box.top = copyDesc.dstRegion.y;
-        box.front = copyDesc.dstRegion.z;
-        box.right = box.left + layout.width;
-        box.bottom = box.top + layout.height;
-        box.back = box.front + layout.depth;
-
-        if (IsWholeSubresource(copyDesc.dstRegion, layout))
-            context->UpdateSubresource((ID3D11Resource*)texture, subresource, nullptr, copyDesc.srcData, rowPitch, slicePitch);
-        else
-            context->UpdateSubresource((ID3D11Resource*)texture, subresource, &box, copyDesc.srcData, rowPitch, slicePitch);
-    };
-
-    bool hasReadback = false;
-    for (uint32_t i = 0; i < copyDescNum && !hasReadback; i++) {
-        const UploadHostMemoryToTextureDesc& copyDesc = copyDescs[i];
-        const TextureD3D11& texture = *(TextureD3D11*)copyDesc.dstTexture;
-        HostCopyLayoutD3D11 layout = GetHostCopyLayout(texture, copyDesc.dstRegion);
-        hasReadback = !IsWholeSubresource(copyDesc.dstRegion, layout) && !IsBoxAligned(texture, copyDesc.dstRegion, layout);
-    }
-
-    if (!hasReadback) {
-        for (uint32_t i = 0; i < copyDescNum; i++)
-            copyDirect(copyDescs[i]);
-
-        return Result::SUCCESS;
-    }
-
-    Scratch<uint32_t> sortedIndices = NRI_ALLOCATE_SCRATCH(*this, uint32_t, copyDescNum);
-    for (uint32_t i = 0; i < copyDescNum; i++)
-        sortedIndices[i] = i;
-
-    std::sort((uint32_t*)sortedIndices, (uint32_t*)sortedIndices + copyDescNum, [copyDescs](uint32_t a, uint32_t b) {
-        const UploadHostMemoryToTextureDesc& copyDescA = copyDescs[a];
-        const UploadHostMemoryToTextureDesc& copyDescB = copyDescs[b];
-        if (copyDescA.dstTexture != copyDescB.dstTexture)
-            return (uintptr_t)copyDescA.dstTexture < (uintptr_t)copyDescB.dstTexture;
-
-        const TextureD3D11& texture = *(TextureD3D11*)copyDescA.dstTexture;
-        uint32_t subresourceA = texture.GetSubresourceIndex(copyDescA.dstRegion.layerOffset, copyDescA.dstRegion.mipOffset);
-        uint32_t subresourceB = texture.GetSubresourceIndex(copyDescB.dstRegion.layerOffset, copyDescB.dstRegion.mipOffset);
-
-        return subresourceA < subresourceB;
-    });
-
-    for (uint32_t begin = 0; begin < copyDescNum;) {
-        uint32_t firstCopyIndex = sortedIndices[begin];
-        const UploadHostMemoryToTextureDesc& firstCopyDesc = copyDescs[firstCopyIndex];
-        TextureD3D11& texture = *(TextureD3D11*)firstCopyDesc.dstTexture;
-        uint32_t subresource = texture.GetSubresourceIndex(firstCopyDesc.dstRegion.layerOffset, firstCopyDesc.dstRegion.mipOffset);
-        uint32_t end = begin + 1;
-        for (; end < copyDescNum; end++) {
-            const UploadHostMemoryToTextureDesc& copyDesc = copyDescs[sortedIndices[end]];
-            if (copyDesc.dstTexture != firstCopyDesc.dstTexture || texture.GetSubresourceIndex(copyDesc.dstRegion.layerOffset, copyDesc.dstRegion.mipOffset) != subresource)
-                break;
-        }
-
-        bool requiresReadback = false;
-        for (uint32_t i = begin; i < end && !requiresReadback; i++) {
-            const UploadHostMemoryToTextureDesc& copyDesc = copyDescs[sortedIndices[i]];
-            HostCopyLayoutD3D11 layout = GetHostCopyLayout(texture, copyDesc.dstRegion);
-            requiresReadback = !IsWholeSubresource(copyDesc.dstRegion, layout) && !IsBoxAligned(texture, copyDesc.dstRegion, layout);
-        }
-
-        if (requiresReadback) {
-            HostCopyLayoutD3D11 firstLayout = GetHostCopyLayout(texture, firstCopyDesc.dstRegion);
-            TextureD3D11* readbackTexture = nullptr;
-            uint32_t readbackSubresource = 0;
-            Result result = AcquireHostCopyTexture(texture, firstLayout.mipWidth, firstLayout.mipHeight, firstLayout.mipDepth, readbackTexture, readbackSubresource);
-            if (result != Result::SUCCESS)
-                return result;
-
-            context->CopySubresourceRegion((ID3D11Resource*)*readbackTexture, readbackSubresource, 0, 0, 0, (ID3D11Resource*)texture, subresource, nullptr);
-
-            D3D11_MAPPED_SUBRESOURCE mappedSubresource = {};
-            HRESULT hr = context->Map((ID3D11Resource*)*readbackTexture, readbackSubresource, D3D11_MAP_READ, 0, &mappedSubresource);
-            if (FAILED(hr)) {
-                ReleaseHostCopyTexture(*readbackTexture);
-
-                return GetResultFromHRESULT(hr);
-            }
-
-            const FormatProps& formatProps = GetFormatProps(texture.GetDesc().format);
-            uint32_t mipRowSize = ((firstLayout.mipWidth + formatProps.blockWidth - 1) / formatProps.blockWidth) * formatProps.stride;
-            uint32_t mipRowNum = (firstLayout.mipHeight + formatProps.blockHeight - 1) / formatProps.blockHeight;
-            uint32_t mipSlicePitch = mipRowSize * mipRowNum;
-            uint64_t subresourceSize = uint64_t(mipSlicePitch) * firstLayout.mipDepth;
-            Scratch<uint8_t> subresourceData = NRI_ALLOCATE_SCRATCH(*this, uint8_t, subresourceSize);
-            CopyTextureData(subresourceData, mipRowSize, mipSlicePitch, mappedSubresource.pData, mappedSubresource.RowPitch, mappedSubresource.DepthPitch, mipRowSize, mipRowNum, firstLayout.mipDepth);
-
-            context->Unmap((ID3D11Resource*)*readbackTexture, readbackSubresource);
-            ReleaseHostCopyTexture(*readbackTexture);
-
-            for (uint32_t i = begin; i < end; i++) {
-                const UploadHostMemoryToTextureDesc& copyDesc = copyDescs[sortedIndices[i]];
-                HostCopyLayoutD3D11 layout = GetHostCopyLayout(texture, copyDesc.dstRegion);
-                uint32_t rowPitch = copyDesc.srcRowPitch ? copyDesc.srcRowPitch : layout.rowSize;
-                uint32_t slicePitch = copyDesc.srcSlicePitch ? copyDesc.srcSlicePitch : rowPitch * layout.rowNum;
-                uint32_t dstBlockX = copyDesc.dstRegion.x / formatProps.blockWidth;
-                uint32_t dstBlockY = copyDesc.dstRegion.y / formatProps.blockHeight;
-                uint8_t* dstData = subresourceData + uint64_t(copyDesc.dstRegion.z) * mipSlicePitch + uint64_t(dstBlockY) * mipRowSize + uint64_t(dstBlockX) * formatProps.stride;
-                CopyTextureData(dstData, mipRowSize, mipSlicePitch, copyDesc.srcData, rowPitch, slicePitch, layout.rowSize, layout.rowNum, layout.depth);
-            }
-
-            context->UpdateSubresource((ID3D11Resource*)texture, subresource, nullptr, subresourceData, mipRowSize, mipSlicePitch);
-        } else {
-            for (uint32_t i = begin; i < end; i++)
-                copyDirect(copyDescs[sortedIndices[i]]);
-        }
-
-        begin = end;
-    }
-
-    return Result::SUCCESS;
-}
-
-Result DeviceD3D11::ReadbackTextureToHostMemory(QueueD3D11&, const ReadbackTextureToHostMemoryDesc* copyDescs, uint32_t copyDescNum) {
-    if (!copyDescNum)
-        return Result::SUCCESS;
-
-    MultiThreadProtection multiThreadProtection(*this);
-    ID3D11DeviceContextBest* context = GetImmediateContext();
-    Scratch<HostCopyReadbackD3D11> stagingItems = NRI_ALLOCATE_SCRATCH(*this, HostCopyReadbackD3D11, copyDescNum);
-    for (uint32_t base = 0; base < copyDescNum;) {
-        uint64_t stagingSize = 0;
-        uint32_t stagingTextureNum = 0;
-        uint32_t end = base;
-        for (; end < copyDescNum; end++) {
-            const ReadbackTextureToHostMemoryDesc& copyDesc = copyDescs[end];
-            TextureD3D11& srcTexture = *(TextureD3D11*)copyDesc.srcTexture;
-            HostCopyReadbackD3D11& stagingItem = stagingItems[stagingTextureNum];
-            stagingItem.layout = GetHostCopyLayout(srcTexture, copyDesc.srcRegion);
-            stagingItem.useBox = !IsWholeSubresource(copyDesc.srcRegion, stagingItem.layout) && IsBoxAligned(srcTexture, copyDesc.srcRegion, stagingItem.layout);
-            uint32_t stagingWidth = stagingItem.useBox ? stagingItem.layout.width : stagingItem.layout.mipWidth;
-            uint32_t stagingHeight = stagingItem.useBox ? stagingItem.layout.height : stagingItem.layout.mipHeight;
-            uint32_t stagingDepth = stagingItem.useBox ? stagingItem.layout.depth : stagingItem.layout.mipDepth;
-            TextureDesc stagingTextureDesc = GetHostCopyTextureDesc(srcTexture, stagingWidth, stagingHeight, stagingDepth, stagingItem.subresource);
-            MemoryDesc stagingMemoryDesc = {};
-            GetMemoryDesc(stagingTextureDesc, MemoryLocation::HOST_READBACK, stagingMemoryDesc);
-
-            if (stagingTextureNum && (stagingMemoryDesc.size > MAX_CACHED_HOST_COPY_RESOURCE_SIZE || stagingSize > (MAX_CACHED_HOST_COPY_RESOURCE_SIZE - stagingMemoryDesc.size)))
-                break;
-
-            Result result = AcquireHostCopyTexture(srcTexture, stagingWidth, stagingHeight, stagingDepth, stagingItem.texture, stagingItem.subresource);
-            if (result != Result::SUCCESS) {
-                for (uint32_t i = 0; i < stagingTextureNum; i++)
-                    ReleaseHostCopyTexture(*stagingItems[i].texture);
-
-                return result;
-            }
-
-            stagingTextureNum++;
-            stagingSize += stagingMemoryDesc.size;
-        }
-
-        for (uint32_t i = 0; i < stagingTextureNum; i++) {
-            const ReadbackTextureToHostMemoryDesc& copyDesc = copyDescs[base + i];
-            TextureD3D11& srcTexture = *(TextureD3D11*)copyDesc.srcTexture;
-            const HostCopyReadbackD3D11& stagingItem = stagingItems[i];
-
-            D3D11_BOX srcBox = {};
-            srcBox.left = copyDesc.srcRegion.x;
-            srcBox.top = copyDesc.srcRegion.y;
-            srcBox.front = copyDesc.srcRegion.z;
-            srcBox.right = srcBox.left + stagingItem.layout.width;
-            srcBox.bottom = srcBox.top + stagingItem.layout.height;
-            srcBox.back = srcBox.front + stagingItem.layout.depth;
-
-            uint32_t srcSubresource = srcTexture.GetSubresourceIndex(copyDesc.srcRegion.layerOffset, copyDesc.srcRegion.mipOffset);
-            context->CopySubresourceRegion((ID3D11Resource*)*stagingItem.texture, stagingItem.subresource, 0, 0, 0, (ID3D11Resource*)srcTexture, srcSubresource, stagingItem.useBox ? &srcBox : nullptr);
-        }
-
-        for (uint32_t i = 0; i < stagingTextureNum; i++) {
-            const ReadbackTextureToHostMemoryDesc& copyDesc = copyDescs[base + i];
-            TextureD3D11& srcTexture = *(TextureD3D11*)copyDesc.srcTexture;
-            const HostCopyReadbackD3D11& stagingItem = stagingItems[i];
-
-            D3D11_MAPPED_SUBRESOURCE mappedSubresource = {};
-            HRESULT hr = context->Map((ID3D11Resource*)*stagingItem.texture, stagingItem.subresource, D3D11_MAP_READ, 0, &mappedSubresource);
-            if (FAILED(hr)) {
-                for (uint32_t j = 0; j < stagingTextureNum; j++)
-                    ReleaseHostCopyTexture(*stagingItems[j].texture);
-
-                return GetResultFromHRESULT(hr);
-            }
-
-            uint32_t dstRowPitch = copyDesc.dstRowPitch ? copyDesc.dstRowPitch : stagingItem.layout.rowSize;
-            uint32_t dstSlicePitch = copyDesc.dstSlicePitch ? copyDesc.dstSlicePitch : dstRowPitch * stagingItem.layout.rowNum;
-            const FormatProps& formatProps = GetFormatProps(srcTexture.GetDesc().format);
-            uint32_t srcBlockX = stagingItem.useBox ? 0 : copyDesc.srcRegion.x / formatProps.blockWidth;
-            uint32_t srcBlockY = stagingItem.useBox ? 0 : copyDesc.srcRegion.y / formatProps.blockHeight;
-            uint32_t srcZ = stagingItem.useBox ? 0 : copyDesc.srcRegion.z;
-            const uint8_t* srcData = (const uint8_t*)mappedSubresource.pData + uint64_t(srcZ) * mappedSubresource.DepthPitch + uint64_t(srcBlockY) * mappedSubresource.RowPitch + uint64_t(srcBlockX) * formatProps.stride;
-            CopyTextureData(copyDesc.dstData, dstRowPitch, dstSlicePitch, srcData, mappedSubresource.RowPitch, mappedSubresource.DepthPitch, stagingItem.layout.rowSize, stagingItem.layout.rowNum, stagingItem.layout.depth);
-
-            context->Unmap((ID3D11Resource*)*stagingItem.texture, stagingItem.subresource);
-        }
-
-        for (uint32_t i = 0; i < stagingTextureNum; i++)
-            ReleaseHostCopyTexture(*stagingItems[i].texture);
-
-        base = end;
-    }
-
-    return Result::SUCCESS;
-}
-
-NRI_INLINE Result BindBufferMemoryD3D11(const BindBufferMemoryDesc* descs, uint32_t descNum) {
-    for (uint32_t i = 0; i < descNum; i++) {
-        const BindBufferMemoryDesc& desc = descs[i];
-        const MemoryD3D11& memory = *(MemoryD3D11*)desc.memory;
-        Result result = ((BufferD3D11*)desc.buffer)->Allocate(memory.GetLocation(), memory.GetPriority());
-        if (result != Result::SUCCESS)
-            return result;
-    }
-
-    return Result::SUCCESS;
-}
-
-NRI_INLINE Result BindTextureMemoryD3D11(const BindTextureMemoryDesc* descs, uint32_t descNum) {
-    for (uint32_t i = 0; i < descNum; i++) {
-        const BindTextureMemoryDesc& desc = descs[i];
-        const MemoryD3D11& memory = *(MemoryD3D11*)desc.memory;
-        Result result = ((TextureD3D11*)desc.texture)->Allocate(memory.GetLocation(), memory.GetPriority());
-        if (result != Result::SUCCESS)
-            return result;
-    }
-
-    return Result::SUCCESS;
-}
-
-#define UPDATE_SUPPORT_BITS(required, optional, bit) \
-    if ((formatSupport.OutFormatSupport & (required)) == (required) && ((formatSupport.OutFormatSupport & (optional)) != 0 || (optional) == 0)) \
-        supportBits |= bit;
-
-#define UPDATE_SUPPORT2_BITS(optional, bit) \
-    if ((formatSupport2.OutFormatSupport2 & (optional)) != 0) \
-        supportBits |= bit;
-
-NRI_INLINE FormatSupportBits DeviceD3D11::GetFormatSupport(Format format) const {
-    DXGI_FORMAT dxgiFormat = GetDxgiFormat(format).typed;
-    if (dxgiFormat == DXGI_FORMAT_UNKNOWN)
-        return FormatSupportBits::UNSUPPORTED;
-
-    D3D11_FEATURE_DATA_FORMAT_SUPPORT formatSupport = {dxgiFormat};
-    HRESULT hr = m_Device->CheckFeatureSupport(D3D11_FEATURE_FORMAT_SUPPORT, &formatSupport, sizeof(formatSupport));
-    FormatSupportBits supportBits = FormatSupportBits::UNSUPPORTED;
-    if (SUCCEEDED(hr)) {
-        UPDATE_SUPPORT_BITS(0, D3D11_FORMAT_SUPPORT_SHADER_SAMPLE | D3D11_FORMAT_SUPPORT_SHADER_LOAD, FormatSupportBits::TEXTURE);
-        UPDATE_SUPPORT_BITS(D3D11_FORMAT_SUPPORT_TYPED_UNORDERED_ACCESS_VIEW, 0, FormatSupportBits::STORAGE_TEXTURE);
-        UPDATE_SUPPORT_BITS(D3D11_FORMAT_SUPPORT_RENDER_TARGET, 0, FormatSupportBits::COLOR_ATTACHMENT);
-        UPDATE_SUPPORT_BITS(D3D11_FORMAT_SUPPORT_DEPTH_STENCIL, 0, FormatSupportBits::DEPTH_STENCIL_ATTACHMENT);
-        UPDATE_SUPPORT_BITS(D3D11_FORMAT_SUPPORT_BLENDABLE, 0, FormatSupportBits::BLEND);
-
-        const FormatProps& formatProps = GetFormatProps(format);
-        if (!formatProps.isDepth && !formatProps.isStencil) {
-            constexpr uint32_t textureSupport = D3D11_FORMAT_SUPPORT_TEXTURE1D | D3D11_FORMAT_SUPPORT_TEXTURE2D | D3D11_FORMAT_SUPPORT_TEXTURE3D | D3D11_FORMAT_SUPPORT_TEXTURECUBE;
-            UPDATE_SUPPORT_BITS(D3D11_FORMAT_SUPPORT_CPU_LOCKABLE, textureSupport, FormatSupportBits::HOST_COPY);
-        }
-
-        UPDATE_SUPPORT_BITS(D3D11_FORMAT_SUPPORT_BUFFER, D3D11_FORMAT_SUPPORT_SHADER_SAMPLE | D3D11_FORMAT_SUPPORT_SHADER_LOAD, FormatSupportBits::BUFFER);
-        UPDATE_SUPPORT_BITS(D3D11_FORMAT_SUPPORT_BUFFER | D3D11_FORMAT_SUPPORT_TYPED_UNORDERED_ACCESS_VIEW, 0, FormatSupportBits::STORAGE_BUFFER);
-        UPDATE_SUPPORT_BITS(D3D11_FORMAT_SUPPORT_IA_VERTEX_BUFFER, 0, FormatSupportBits::VERTEX_BUFFER);
-        UPDATE_SUPPORT_BITS(D3D11_FORMAT_SUPPORT_MULTISAMPLE_RESOLVE, 0, FormatSupportBits::MULTISAMPLE_RESOLVE);
-    }
-
-    D3D11_FEATURE_DATA_FORMAT_SUPPORT2 formatSupport2 = {dxgiFormat};
-    hr = m_Device->CheckFeatureSupport(D3D11_FEATURE_FORMAT_SUPPORT2, &formatSupport2, sizeof(formatSupport2));
-
-    constexpr uint32_t anyAtomics = D3D11_FORMAT_SUPPORT2_UAV_ATOMIC_ADD
-        | D3D11_FORMAT_SUPPORT2_UAV_ATOMIC_BITWISE_OPS
-        | D3D11_FORMAT_SUPPORT2_UAV_ATOMIC_COMPARE_STORE_OR_COMPARE_EXCHANGE
-        | D3D11_FORMAT_SUPPORT2_UAV_ATOMIC_EXCHANGE
-        | D3D11_FORMAT_SUPPORT2_UAV_ATOMIC_SIGNED_MIN_OR_MAX
-        | D3D11_FORMAT_SUPPORT2_UAV_ATOMIC_UNSIGNED_MIN_OR_MAX;
-
-    if (SUCCEEDED(hr)) {
-        if (supportBits & FormatSupportBits::STORAGE_TEXTURE)
-            UPDATE_SUPPORT2_BITS(anyAtomics, FormatSupportBits::STORAGE_TEXTURE_ATOMICS);
-
-        if (supportBits & FormatSupportBits::STORAGE_BUFFER)
-            UPDATE_SUPPORT2_BITS(anyAtomics, FormatSupportBits::STORAGE_BUFFER_ATOMICS);
-
-        const FormatProps& formatProps = GetFormatProps(format);
-        bool isSparse = m_Desc.tiers.sparseResources && !formatProps.isDepth && !formatProps.isStencil && (formatSupport2.OutFormatSupport2 & D3D11_FORMAT_SUPPORT2_TILED);
-
-        if (isSparse && (formatSupport.OutFormatSupport & D3D11_FORMAT_SUPPORT_TEXTURE2D))
-            supportBits |= FormatSupportBits::SPARSE;
-
-        if (isSparse && m_Desc.tiers.sparseResources >= 3 && (formatSupport.OutFormatSupport & D3D11_FORMAT_SUPPORT_TEXTURE3D))
-            supportBits |= FormatSupportBits::SPARSE_3D;
-    }
-
-    for (uint32_t i = 0; i < 3; i++) {
-        uint32_t numQualityLevels = 0;
-        if (SUCCEEDED(m_Device->CheckMultisampleQualityLevels(dxgiFormat, 2 << i, &numQualityLevels)) && numQualityLevels > 0)
-            supportBits |= (FormatSupportBits)((uint32_t)FormatSupportBits::MULTISAMPLE_2X << i);
-    }
-
-    // D3D requires only "unorm / snorm" specification, not a fully qualified format like in VK
-    if (supportBits & (FormatSupportBits::STORAGE_TEXTURE | FormatSupportBits::STORAGE_BUFFER))
-        supportBits |= FormatSupportBits::STORAGE_READ_WITHOUT_FORMAT | FormatSupportBits::STORAGE_WRITE_WITHOUT_FORMAT;
-
-    return supportBits;
-}
-
-#undef UPDATE_SUPPORT_BITS
-#undef UPDATE_SUPPORT2_BITS

@@ -9,14 +9,14 @@ Result CommandAllocatorD3D12::Create(const Queue& queue) {
     return Result::SUCCESS;
 }
 
-NRI_INLINE Result CommandAllocatorD3D12::CreateCommandBuffer(CommandBuffer*& commandBuffer) {
-    ExclusiveScope lock(m_Lock);
-
-    return m_Device.CreateImplementation<CommandBufferD3D12>(commandBuffer, m_CommandListType, m_CommandAllocator);
-}
-
 NRI_INLINE void CommandAllocatorD3D12::Reset() {
     ExclusiveScope lock(m_Lock);
 
     m_CommandAllocator->Reset();
+}
+
+NRI_INLINE Result CommandAllocatorD3D12::CreateCommandBuffer(CommandBuffer*& commandBuffer) {
+    ExclusiveScope lock(m_Lock);
+
+    return m_Device.CreateImplementation<CommandBufferD3D12>(commandBuffer, m_CommandListType, m_CommandAllocator);
 }

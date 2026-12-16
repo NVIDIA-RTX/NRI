@@ -5,10 +5,6 @@
 namespace nri {
 
 struct CommandAllocatorVK final : public DebugNameBase {
-    inline CommandAllocatorVK(DeviceVK& device)
-        : m_Device(device) {
-    }
-
     inline operator VkCommandPool() const {
         return m_Handle;
     }
@@ -17,23 +13,23 @@ struct CommandAllocatorVK final : public DebugNameBase {
         return m_Device;
     }
 
+    inline CommandAllocatorVK(DeviceVK& device)
+        : m_Device(device) {
+    }
+
     ~CommandAllocatorVK();
 
     Result Create(const Queue& queue);
     Result Create(const CommandAllocatorVKDesc& commandAllocatorVKDesc);
 
-    //================================================================================================================
     // DebugNameBase
-    //================================================================================================================
 
     void SetDebugName(const char* name) NRI_DEBUG_NAME_OVERRIDE;
 
-    //================================================================================================================
     // NRI
-    //================================================================================================================
 
-    Result CreateCommandBuffer(CommandBuffer*& commandBuffer);
     void Reset();
+    Result CreateCommandBuffer(CommandBuffer*& commandBuffer);
 
 private:
     DeviceVK& m_Device;

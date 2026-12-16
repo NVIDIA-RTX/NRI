@@ -131,6 +131,27 @@ PipelineCacheMetal::~PipelineCacheMetal() {
         unlink(file.path);
 }
 
+bool PipelineCacheMetal::FindConvertedShader(uint64_t key, const uint8_t*& data, size_t& size) const {
+    ExclusiveScope lock(m_ConvertedShaderLock);
+
+    auto it = m_ConvertedShaders.find(key);
+
+    if (it == m_ConvertedShaders.end())
+        return false;
+
+    data = it->second.data();
+    size = it->second.size();
+
+    return true;
+}
+
+void PipelineCacheMetal::AddConvertedShader(uint64_t key, const uint8_t* data, size_t size) {
+    Vector<uint8_t> container(data, data + size, m_Device.GetStdAllocator());
+
+    ExclusiveScope lock(m_ConvertedShaderLock);
+    m_ConvertedShaders.emplace(key, std::move(container));
+}
+
 Result PipelineCacheMetal::Create(const PipelineCacheDesc& desc) {
     AutoreleasePoolMetal autoreleasePool; // "NS::Error" is autoreleased
 
@@ -241,74 +262,24 @@ Result PipelineCacheMetal::Create(const PipelineCacheDesc& desc) {
     return Result::SUCCESS;
 }
 
-template <typename T, typename Lookup>
-T* PipelineCacheMetal::FindPipeline(Lookup lookup) const {
-    for (MTL4::Archive* archive : m_Archives) {
-        NS::Error* lookupError = nullptr;
-        T* pipeline = lookup(archive, &lookupError);
-        if (pipeline)
-            return pipeline;
-    }
-
-    return nullptr;
+DeviceMetal& PipelineCacheMetal::GetDevice() const {
+    return m_Device;
 }
 
-void PipelineCacheMetal::AddPendingPipeline(const PendingPipelineMetal& pendingPipeline) {
-    ExclusiveScope lock(m_PendingLock);
-    m_PendingPipelines.push_back(pendingPipeline);
-}
+MTL::RenderPipelineState* PipelineCacheMetal::NewRenderPipeline(const MTL4::PipelineDescriptor* desc, bool failOnMiss, NS::Error** error) {
+    MTL::RenderPipelineState* pipeline = FindPipeline<MTL::RenderPipelineState>([&](MTL4::Archive* archive, NS::Error** lookupError) {
+        return archive->newRenderPipelineState(desc, lookupError);
+    });
 
-// A capturing compiler doesn't populate the system shader cache, but uses it. Thus misses are compiled once by the device compiler, and captures in "GetData"
-// are usually system shader cache hits. "CaptureDescriptors" is not enough, since "serializeAsArchiveAndFlushToURL" requires "CaptureBinaries"
-bool PipelineCacheMetal::CapturePendingPipelines() const {
-    Vector<PendingPipelineMetal> pendingPipelines(m_Device.GetStdAllocator());
-    {
-        ExclusiveScope lock(m_PendingLock);
-        pendingPipelines.swap(m_PendingPipelines);
-    }
+    if (pipeline || failOnMiss)
+        return pipeline;
 
-    for (const PendingPipelineMetal& pendingPipeline : pendingPipelines) {
-        NS::Error* error = nullptr;
-        NS::Object* pipeline = nullptr;
+    pipeline = m_Device.GetCompiler()->newRenderPipelineState(desc, nullptr, error);
 
-        if (pendingPipeline.render)
-            pipeline = m_Compiler->newRenderPipelineState(pendingPipeline.render, nullptr, &error);
-        else if (pendingPipeline.linking)
-            pipeline = m_Compiler->newComputePipelineState(pendingPipeline.compute, pendingPipeline.linking, nullptr, &error);
-        else
-            pipeline = m_Compiler->newComputePipelineState(pendingPipeline.compute, nullptr, &error);
+    if (pipeline)
+        AddPendingPipeline({desc->copy(), nullptr, nullptr});
 
-        if (pipeline) {
-            pipeline->release();
-            m_IsCaptured = true;
-        } else // the pipeline is not cached
-            NRI_REPORT_WARNING(&m_Device, "Pipeline cache update failed: %s", error ? error->localizedDescription()->utf8String() : "unknown error");
-
-        ReleasePendingPipeline(pendingPipeline);
-    }
-
-    return m_IsCaptured;
-}
-
-bool PipelineCacheMetal::FindConvertedShader(uint64_t key, const uint8_t*& data, size_t& size) const {
-    ExclusiveScope lock(m_ConvertedShaderLock);
-
-    auto it = m_ConvertedShaders.find(key);
-
-    if (it == m_ConvertedShaders.end())
-        return false;
-
-    data = it->second.data();
-    size = it->second.size();
-
-    return true;
-}
-
-void PipelineCacheMetal::AddConvertedShader(uint64_t key, const uint8_t* data, size_t size) {
-    Vector<uint8_t> container(data, data + size, m_Device.GetStdAllocator());
-
-    ExclusiveScope lock(m_ConvertedShaderLock);
-    m_ConvertedShaders.emplace(key, std::move(container));
+    return pipeline;
 }
 
 MTL::ComputePipelineState* PipelineCacheMetal::NewComputePipeline(const MTL4::ComputePipelineDescriptor* desc, const MTL4::PipelineStageDynamicLinkingDescriptor* linking, bool failOnMiss, NS::Error** error) {
@@ -328,23 +299,17 @@ MTL::ComputePipelineState* PipelineCacheMetal::NewComputePipeline(const MTL4::Co
     return pipeline;
 }
 
-MTL::RenderPipelineState* PipelineCacheMetal::NewRenderPipeline(const MTL4::PipelineDescriptor* desc, bool failOnMiss, NS::Error** error) {
-    MTL::RenderPipelineState* pipeline = FindPipeline<MTL::RenderPipelineState>([&](MTL4::Archive* archive, NS::Error** lookupError) {
-        return archive->newRenderPipelineState(desc, lookupError);
-    });
+NRI_INLINE void PipelineCacheMetal::SetDebugName(const char* name) {
+    // The compiler label is immutable, archive ones aren't
+    NS::String* label = NS::String::alloc()->init(name, NS::UTF8StringEncoding);
 
-    if (pipeline || failOnMiss)
-        return pipeline;
+    for (MTL4::Archive* archive : m_Archives)
+        archive->setLabel(label);
 
-    pipeline = m_Device.GetCompiler()->newRenderPipelineState(desc, nullptr, error);
-
-    if (pipeline)
-        AddPendingPipeline({desc->copy(), nullptr, nullptr});
-
-    return pipeline;
+    label->release();
 }
 
-NRI_INLINE Result PipelineCacheMetal::GetData(void* dst, uint64_t& size) const {
+NRI_INLINE Result PipelineCacheMetal::GetData(void* dst, uint64_t& size) {
     ExclusiveScope lock(m_Lock);
 
     // "Flush" clears captured pipelines, thus each serialization is a new archive. The serializer refuses to serialize if nothing has been captured
@@ -448,16 +413,51 @@ NRI_INLINE Result PipelineCacheMetal::GetData(void* dst, uint64_t& size) const {
     return result;
 }
 
-DeviceMetal& PipelineCacheMetal::GetDevice() const {
-    return m_Device;
+template <typename T, typename Lookup>
+T* PipelineCacheMetal::FindPipeline(Lookup lookup) const {
+    for (MTL4::Archive* archive : m_Archives) {
+        NS::Error* lookupError = nullptr;
+        T* pipeline = lookup(archive, &lookupError);
+        if (pipeline)
+            return pipeline;
+    }
+
+    return nullptr;
 }
 
-NRI_INLINE void PipelineCacheMetal::SetDebugName(const char* name) {
-    // The compiler label is immutable, archive ones aren't
-    NS::String* label = NS::String::alloc()->init(name, NS::UTF8StringEncoding);
+void PipelineCacheMetal::AddPendingPipeline(const PendingPipelineMetal& pendingPipeline) {
+    ExclusiveScope lock(m_PendingLock);
+    m_PendingPipelines.push_back(pendingPipeline);
+}
 
-    for (MTL4::Archive* archive : m_Archives)
-        archive->setLabel(label);
+// A capturing compiler doesn't populate the system shader cache, but uses it. Thus misses are compiled once by the device compiler, and captures in "GetData"
+// are usually system shader cache hits. "CaptureDescriptors" is not enough, since "serializeAsArchiveAndFlushToURL" requires "CaptureBinaries"
+bool PipelineCacheMetal::CapturePendingPipelines() {
+    Vector<PendingPipelineMetal> pendingPipelines(m_Device.GetStdAllocator());
+    {
+        ExclusiveScope lock(m_PendingLock);
+        pendingPipelines.swap(m_PendingPipelines);
+    }
 
-    label->release();
+    for (const PendingPipelineMetal& pendingPipeline : pendingPipelines) {
+        NS::Error* error = nullptr;
+        NS::Object* pipeline = nullptr;
+
+        if (pendingPipeline.render)
+            pipeline = m_Compiler->newRenderPipelineState(pendingPipeline.render, nullptr, &error);
+        else if (pendingPipeline.linking)
+            pipeline = m_Compiler->newComputePipelineState(pendingPipeline.compute, pendingPipeline.linking, nullptr, &error);
+        else
+            pipeline = m_Compiler->newComputePipelineState(pendingPipeline.compute, nullptr, &error);
+
+        if (pipeline) {
+            pipeline->release();
+            m_IsCaptured = true;
+        } else // the pipeline is not cached
+            NRI_REPORT_WARNING(&m_Device, "Pipeline cache update failed: %s", error ? error->localizedDescription()->utf8String() : "unknown error");
+
+        ReleasePendingPipeline(pendingPipeline);
+    }
+
+    return m_IsCaptured;
 }

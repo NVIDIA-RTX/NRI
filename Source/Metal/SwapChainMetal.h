@@ -7,6 +7,14 @@
 namespace nri {
 
 struct SwapChainMetal final : public DebugNameBase {
+    inline DeviceMetal& GetDevice() const {
+        return m_Device;
+    }
+
+    inline CA::MetalLayer* GetNativeObject() const {
+        return m_Layer;
+    }
+
     inline SwapChainMetal(DeviceMetal& device)
         : m_Device(device)
         , m_Textures(device.GetStdAllocator())
@@ -17,21 +25,15 @@ struct SwapChainMetal final : public DebugNameBase {
 
     Result Create(const SwapChainDesc& desc);
 
-    inline DeviceMetal& GetDevice() const {
-        return m_Device;
-    }
+    // NRI
 
-    inline CA::MetalLayer* GetNativeObject() const {
-        return m_Layer;
-    }
-
-    Texture* const* GetTextures(uint32_t& textureNum) const;
     Result AcquireNextTexture(FenceMetal& fence, uint32_t& textureIndex);
     Result Present(FenceMetal& fence, uint64_t presentId);
     Result WaitForPresent(uint64_t presentId);
     Result GetDisplayDesc(DisplayDesc& desc);
     Result GetDisplayRefreshInfo(DisplayRefreshInfo& info);
     Result GetPresentTimings(PresentTiming* presentTimings, uint32_t& presentTimingNum);
+    Texture* const* GetTextures(uint32_t& textureNum) const;
 
 private:
     struct PresentTimingState {
@@ -48,6 +50,7 @@ private:
 
     void ReleaseDrawable();
 
+private:
     DeviceMetal& m_Device;
     QueueMetal* m_Queue = nullptr;
     CA::MetalLayer* m_Layer = nullptr;
@@ -56,6 +59,7 @@ private:
     MTL::SharedEvent* m_PresentEvent = nullptr; // the latest presented "presentId" (retained by presented handlers)
     Vector<TextureMetal*> m_Textures;
     Vector<const MTL::Texture*> m_DrawableTextures; // identity of the drawable texture last seen in each slot (not retained)
+
     // Handlers can outlive the swap chain, device and allocation callbacks; the state uses the standard allocator
     std::shared_ptr<PresentTimingState> m_PresentTimingState;
     TextureDesc m_TextureDesc = {};

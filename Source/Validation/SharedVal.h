@@ -59,18 +59,6 @@ void ConvertBottomLevelGeometries(const BottomLevelGeometryDesc* geometries, uin
 namespace nri {
 
 struct ObjectVal : public DebugNameBaseVal {
-    inline ObjectVal(DeviceVal& device, Object* object = nullptr)
-        : m_Impl(object)
-        , m_Device(device) {
-    }
-
-    inline ~ObjectVal() {
-        if (m_Name) {
-            const auto& allocationCallbacks = m_Device.GetAllocationCallbacks();
-            allocationCallbacks.Free(allocationCallbacks.userArg, m_Name);
-        }
-    }
-
     inline const char* GetDebugName() const {
         return m_Name ? m_Name : "unnamed";
     }
@@ -123,11 +111,21 @@ struct ObjectVal : public DebugNameBaseVal {
         return m_Device.GetWrapperVKInterfaceImpl();
     }
 
-    //================================================================================================================
-    // DebugNameBase
-    //================================================================================================================
+    inline ObjectVal(DeviceVal& device, Object* object = nullptr)
+        : m_Impl(object)
+        , m_Device(device) {
+    }
 
-    void SetDebugName(const char* name) override {
+    inline ~ObjectVal() {
+        if (m_Name) {
+            const auto& allocationCallbacks = m_Device.GetAllocationCallbacks();
+            allocationCallbacks.Free(allocationCallbacks.userArg, m_Name);
+        }
+    }
+
+    // DebugNameBase
+
+    inline void SetDebugName(const char* name) override {
         if (!UpdateDebugName(m_Device.GetAllocationCallbacks(), m_Name, name))
             return;
 
@@ -138,6 +136,7 @@ protected:
 #ifndef NDEBUG
     uint64_t m_Signature = NRI_OBJECT_SIGNATURE; // .natvis
 #endif
+
     char* m_Name = nullptr; // .natvis
     Object* m_Impl = nullptr;
     DeviceVal& m_Device;

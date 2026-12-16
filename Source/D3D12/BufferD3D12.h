@@ -5,15 +5,6 @@
 namespace nri {
 
 struct BufferD3D12 final : public DebugNameBase {
-    inline BufferD3D12(DeviceD3D12& device)
-        : m_Device(device) {
-    }
-
-    inline ~BufferD3D12() {
-        if (m_MappedMemory)
-            m_Buffer->Unmap(0, nullptr);
-    }
-
     inline operator ID3D12ResourceBest*() const {
         return m_Buffer.GetInterface();
     }
@@ -34,23 +25,28 @@ struct BufferD3D12 final : public DebugNameBase {
         return m_MappedMemory != nullptr;
     }
 
+    inline BufferD3D12(DeviceD3D12& device)
+        : m_Device(device) {
+    }
+
+    inline ~BufferD3D12() {
+        if (m_MappedMemory)
+            m_Buffer->Unmap(0, nullptr);
+    }
+
     Result Create(const BufferDesc& bufferDesc);
     Result Create(const BufferD3D12Desc& bufferD3D12Desc);
     Result Allocate(MemoryLocation memoryLocation, float priority, bool committed);
     Result BindMemory(const MemoryD3D12& memory, uint64_t offset);
     Result GetSharedHandle(SharedHandle& sharedHandle) const;
 
-    //================================================================================================================
     // DebugNameBase
-    //================================================================================================================
 
-    void SetDebugName(const char* name) NRI_DEBUG_NAME_OVERRIDE {
+    inline void SetDebugName(const char* name) NRI_DEBUG_NAME_OVERRIDE {
         NRI_SET_D3D_DEBUG_OBJECT_NAME(m_Buffer, name);
     }
 
-    //================================================================================================================
     // NRI
-    //================================================================================================================
 
     void* Map(uint64_t offset);
 
@@ -58,11 +54,11 @@ private:
     Result SetPriorityAndPersistentlyMap(float priority, bool committed, const D3D12_HEAP_PROPERTIES& heapProps);
 
 private:
+    BufferDesc m_Desc = {};
     DeviceD3D12& m_Device;
     ComPtr<ID3D12ResourceBest> m_Buffer;
     ComPtr<D3D12MA::Allocation> m_VmaAllocation = nullptr;
     uint8_t* m_MappedMemory = nullptr;
-    BufferDesc m_Desc = {};
 };
 
 inline D3D12_GPU_VIRTUAL_ADDRESS GetBufferAddress(const Buffer* buffer, uint64_t offset) {

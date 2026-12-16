@@ -5,13 +5,6 @@
 namespace nri {
 
 struct CommandAllocatorD3D12 final : public DebugNameBase {
-    inline CommandAllocatorD3D12(DeviceD3D12& device)
-        : m_Device(device) {
-    }
-
-    inline ~CommandAllocatorD3D12() {
-    }
-
     inline operator ID3D12CommandAllocator*() const {
         return m_CommandAllocator.GetInterface();
     }
@@ -20,22 +13,22 @@ struct CommandAllocatorD3D12 final : public DebugNameBase {
         return m_Device;
     }
 
+    inline CommandAllocatorD3D12(DeviceD3D12& device)
+        : m_Device(device) {
+    }
+
     Result Create(const Queue& queue);
 
-    //================================================================================================================
     // DebugNameBase
-    //================================================================================================================
 
-    void SetDebugName(const char* name) NRI_DEBUG_NAME_OVERRIDE {
+    inline void SetDebugName(const char* name) NRI_DEBUG_NAME_OVERRIDE {
         NRI_SET_D3D_DEBUG_OBJECT_NAME(m_CommandAllocator, name);
     }
 
-    //================================================================================================================
     // NRI
-    //================================================================================================================
 
-    Result CreateCommandBuffer(CommandBuffer*& commandBuffer);
     void Reset();
+    Result CreateCommandBuffer(CommandBuffer*& commandBuffer);
 
 private:
     DeviceD3D12& m_Device;

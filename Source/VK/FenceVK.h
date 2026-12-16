@@ -5,10 +5,6 @@
 namespace nri {
 
 struct FenceVK final : public DebugNameBase {
-    inline FenceVK(DeviceVK& device)
-        : m_Device(device) {
-    }
-
     inline operator VkSemaphore() const {
         return m_Handle;
     }
@@ -17,24 +13,24 @@ struct FenceVK final : public DebugNameBase {
         return m_Device;
     }
 
+    inline FenceVK(DeviceVK& device)
+        : m_Device(device) {
+    }
+
     ~FenceVK();
 
     Result Create(const FenceDesc& fenceDesc);
     Result Create(const FenceVKDesc& fenceVKDesc);
     Result GetSharedHandle(SharedHandle& sharedHandle) const;
 
-    //================================================================================================================
     // DebugNameBase
-    //================================================================================================================
 
     void SetDebugName(const char* name) NRI_DEBUG_NAME_OVERRIDE;
 
-    //================================================================================================================
     // NRI
-    //================================================================================================================
 
-    uint64_t GetFenceValue() const;
     Result Wait(uint64_t value);
+    uint64_t GetFenceValue() const;
 
 private:
     DeviceVK& m_Device;

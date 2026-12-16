@@ -5,10 +5,6 @@
 namespace nri {
 
 struct AccelerationStructureVK final : public DebugNameBase {
-    inline AccelerationStructureVK(DeviceVK& device)
-        : m_Device(device) {
-    }
-
     inline DeviceVK& GetDevice() const {
         return m_Device;
     }
@@ -16,23 +12,6 @@ struct AccelerationStructureVK final : public DebugNameBase {
     inline AccelerationStructureBits GetFlags() const {
         return m_Flags;
     }
-
-    ~AccelerationStructureVK();
-
-    Result Create(const AccelerationStructureDesc& accelerationStructureDesc);
-    Result Create(const AccelerationStructureVKDesc& accelerationStructureVKDesc);
-    Result AllocateAndBindMemory(MemoryLocation memoryLocation, float priority, bool committed);
-    Result BindMemory(const MemoryVK* memory, uint64_t offset);
-
-    //================================================================================================================
-    // DebugNameBase
-    //================================================================================================================
-
-    void SetDebugName(const char* name) NRI_DEBUG_NAME_OVERRIDE;
-
-    //================================================================================================================
-    // NRI
-    //================================================================================================================
 
     inline uint64_t GetUpdateScratchBufferSize() const {
         return m_UpdateScratchSize;
@@ -53,6 +32,23 @@ struct AccelerationStructureVK final : public DebugNameBase {
     inline VkAccelerationStructureKHR GetHandle() const {
         return m_Handle;
     }
+
+    inline AccelerationStructureVK(DeviceVK& device)
+        : m_Device(device) {
+    }
+
+    ~AccelerationStructureVK();
+
+    Result Create(const AccelerationStructureDesc& accelerationStructureDesc);
+    Result Create(const AccelerationStructureVKDesc& accelerationStructureVKDesc);
+    Result AllocateAndBindMemory(MemoryLocation memoryLocation, float priority, bool committed);
+    Result BindMemory(const MemoryVK* memory, uint64_t offset);
+
+    // DebugNameBase
+
+    void SetDebugName(const char* name) NRI_DEBUG_NAME_OVERRIDE;
+
+    // NRI
 
     Result CreateDescriptor(Descriptor*& descriptor) const;
 

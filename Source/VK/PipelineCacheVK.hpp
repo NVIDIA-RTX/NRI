@@ -7,6 +7,10 @@ PipelineCacheVK::~PipelineCacheVK() {
     }
 }
 
+NRI_INLINE void PipelineCacheVK::SetDebugName(const char* name) {
+    m_Device.SetDebugNameToTrivialObject(VK_OBJECT_TYPE_PIPELINE_CACHE, (uint64_t)m_Handle, name);
+}
+
 Result PipelineCacheVK::Create(const PipelineCacheDesc& pipelineCacheDesc) {
     if (!m_Device.GetDesc().features.pipelineCache)
         return Result::SUCCESS;
@@ -44,8 +48,4 @@ Result PipelineCacheVK::GetData(void* dst, uint64_t& size) const {
     size = vkSize;
 
     return Result::SUCCESS;
-}
-
-NRI_INLINE void PipelineCacheVK::SetDebugName(const char* name) {
-    m_Device.SetDebugNameToTrivialObject(VK_OBJECT_TYPE_PIPELINE_CACHE, (uint64_t)m_Handle, name);
 }

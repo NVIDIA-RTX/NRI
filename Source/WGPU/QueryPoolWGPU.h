@@ -5,18 +5,9 @@
 namespace nri {
 
 struct QueryPoolWGPU final : public DebugNameBase {
-    inline QueryPoolWGPU(DeviceWGPU& device)
-        : m_Device(device) {
-    }
-
-    ~QueryPoolWGPU();
-
     inline operator WGPUQuerySet() const {
         return m_QuerySet;
     }
-
-    Result Create(const QueryPoolDesc& queryPoolDesc);
-    void Reset(uint32_t offset, uint32_t num);
 
     inline DeviceWGPU& GetDevice() const {
         return m_Device;
@@ -26,22 +17,28 @@ struct QueryPoolWGPU final : public DebugNameBase {
         return m_Desc.queryType;
     }
 
-    //================================================================================================================
-    // DebugNameBase
-    //================================================================================================================
+    inline uint32_t GetQuerySize() const {
+        return m_QuerySize;
+    }
 
-    void SetDebugName(const char* name) NRI_DEBUG_NAME_OVERRIDE {
+    inline QueryPoolWGPU(DeviceWGPU& device)
+        : m_Device(device) {
+    }
+
+    ~QueryPoolWGPU();
+
+    Result Create(const QueryPoolDesc& queryPoolDesc);
+
+    // DebugNameBase
+
+    inline void SetDebugName(const char* name) NRI_DEBUG_NAME_OVERRIDE {
         if (m_QuerySet)
             wgpuQuerySetSetLabel(m_QuerySet, WGPUString(name));
     }
 
-    //================================================================================================================
     // NRI
-    //================================================================================================================
 
-    inline uint32_t GetQuerySize() const {
-        return m_QuerySize;
-    }
+    void Reset(uint32_t offset, uint32_t num);
 
 private:
     DeviceWGPU& m_Device;

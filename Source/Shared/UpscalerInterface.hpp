@@ -14,9 +14,7 @@
 #    include <vulkan/vulkan.h>
 #endif
 
-//=====================================================================================================================================
 // NIS
-//=====================================================================================================================================
 #if NRI_ENABLE_NIS_SDK
 #    include "NIS.h"
 #    include "ShaderMake/ShaderBlob.h"
@@ -74,9 +72,7 @@ static inline const char* GetNisOutputFormatShaderConstant(const DeviceDesc& dev
 
 #endif
 
-//=====================================================================================================================================
 // FFX
-//=====================================================================================================================================
 #if NRI_ENABLE_FFX_SDK
 #    include "ffx_upscale.h"
 
@@ -347,9 +343,7 @@ static void FfxDebugMessage(uint32_t messageType, const wchar_t* message) {
 
 #endif
 
-//=====================================================================================================================================
 // XESS
-//=====================================================================================================================================
 #if NRI_ENABLE_XESS_SDK
 #    include "xess.h"
 #    include "xess_debug.h"
@@ -399,9 +393,7 @@ static inline Result XessReportResult(DeviceBase& device, xess_result_t code, co
 
 #endif
 
-//=====================================================================================================================================
 // NGX
-//=====================================================================================================================================
 #if NRI_ENABLE_NGX_SDK
 #    if defined(__GNUC__)
 #        pragma GCC diagnostic push
@@ -532,9 +524,7 @@ static inline NVSDK_NGX_Resource_VK NgxGetResource(const CoreInterface& NRI, con
 #    endif
 #endif
 
-//=====================================================================================================================================
 // MetalFX
-//=====================================================================================================================================
 #if NRI_ENABLE_METAL_SUPPORT
 
 // MetalFX encodes its own passes. "Dispatch" is ordered by app barriers with "COMPUTE_SHADER" stage, other stages are bridged
@@ -663,9 +653,7 @@ static bool MetalFxCreateScaler(MetalFx& metalFx, MTL::Device* device, const Cor
 
 #endif
 
-//=====================================================================================================================================
 // Upscaler
-//=====================================================================================================================================
 #if NRI_ENABLE_METAL_SUPPORT
 bool nri::IsMetalFxSupportedMetal(NS::Object* device, UpscalerType type) {
     MTL::Device* deviceNative = (MTL::Device*)device;

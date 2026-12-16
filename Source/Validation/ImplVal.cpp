@@ -1468,12 +1468,12 @@ static inline bool ValidateDrawImguiDesc(DeviceVal& deviceVal, const DrawImguiDe
 }
 
 struct ImguiVal final : public ObjectVal {
-    inline ImguiVal(DeviceVal& device, ImguiImpl* impl)
-        : ObjectVal(device, impl) {
-    }
-
     inline ImguiImpl* GetImpl() const {
         return (ImguiImpl*)m_Impl;
+    }
+
+    inline ImguiVal(DeviceVal& device, ImguiImpl* impl)
+        : ObjectVal(device, impl) {
     }
 };
 
@@ -2113,17 +2113,17 @@ Result DeviceVal::FillFunctionTable(VideoInterface& table) const {
 #pragma region[  Streamer  ]
 
 struct StreamerVal final : public ObjectVal {
+    inline StreamerImpl* GetImpl() const {
+        return (StreamerImpl*)m_Impl;
+    }
+
     inline StreamerVal(DeviceVal& device, StreamerImpl* impl, const StreamerDesc& desc)
         : ObjectVal(device, impl)
         , m_Desc(desc)
         , m_CopyBatches(device.GetStdAllocator()) {
     }
 
-    inline StreamerImpl* GetImpl() const {
-        return (StreamerImpl*)m_Impl;
-    }
-
-    StreamerDesc m_Desc = {}; // only for .natvis
+    StreamerDesc m_Desc = {}; // .natvis
     Vector<StreamerCopyBatch> m_CopyBatches;
     Lock m_Lock;
 };
@@ -2373,11 +2373,6 @@ Result DeviceVal::FillFunctionTable(SwapChainInterface& table) const {
 #pragma region[  Upscaler  ]
 
 struct UpscalerVal final : public ObjectVal {
-    inline UpscalerVal(DeviceVal& device, UpscalerImpl* impl, const UpscalerDesc& desc)
-        : ObjectVal(device, impl)
-        , m_Desc(desc) {
-    }
-
     inline UpscalerImpl* GetImpl() const {
         return (UpscalerImpl*)m_Impl;
     }
@@ -2390,7 +2385,12 @@ struct UpscalerVal final : public ObjectVal {
         m_MetalFxInputSize = size;
     }
 
-    UpscalerDesc m_Desc = {}; // only for .natvis
+    inline UpscalerVal(DeviceVal& device, UpscalerImpl* impl, const UpscalerDesc& desc)
+        : ObjectVal(device, impl)
+        , m_Desc(desc) {
+    }
+
+    UpscalerDesc m_Desc = {}; // .natvis
 
 private:
     Dim2_t m_MetalFxInputSize = {}; // MetalFX scalers are created for the "input" size of the first dispatch

@@ -10,6 +10,15 @@ Result DescriptorPoolWGPU::Create(const DescriptorPoolDesc& descriptorPoolDesc) 
     return Result::SUCCESS;
 }
 
+void DescriptorPoolWGPU::Reset() {
+    ExclusiveScope lock(m_Lock);
+
+    for (DescriptorSetWGPU* descriptorSet : m_DescriptorSets)
+        Destroy(m_Device.GetAllocationCallbacks(), descriptorSet);
+
+    m_DescriptorSets.clear();
+}
+
 Result DescriptorPoolWGPU::AllocateDescriptorSets(const PipelineLayout& pipelineLayout, uint32_t setIndex, DescriptorSet** descriptorSets, uint32_t instanceNum, uint32_t variableDescriptorNum) {
     ExclusiveScope lock(m_Lock);
 
@@ -38,13 +47,4 @@ Result DescriptorPoolWGPU::AllocateDescriptorSets(const PipelineLayout& pipeline
     }
 
     return Result::SUCCESS;
-}
-
-void DescriptorPoolWGPU::Reset() {
-    ExclusiveScope lock(m_Lock);
-
-    for (DescriptorSetWGPU* descriptorSet : m_DescriptorSets)
-        Destroy(m_Device.GetAllocationCallbacks(), descriptorSet);
-
-    m_DescriptorSets.clear();
 }

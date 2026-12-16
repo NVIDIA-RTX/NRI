@@ -5,10 +5,6 @@
 namespace nri {
 
 struct QueryPoolVK final : public DebugNameBase {
-    inline QueryPoolVK(DeviceVK& device)
-        : m_Device(device) {
-    }
-
     inline VkQueryPool GetHandle() const {
         return m_Handle;
     }
@@ -21,26 +17,26 @@ struct QueryPoolVK final : public DebugNameBase {
         return m_Type;
     }
 
+    inline uint32_t GetQuerySize() const {
+        return m_QuerySize;
+    }
+
+    inline QueryPoolVK(DeviceVK& device)
+        : m_Device(device) {
+    }
+
     ~QueryPoolVK();
 
     Result Create(const QueryPoolDesc& queryPoolDesc);
     Result Create(const QueryPoolVKDesc& queryPoolVKDesc);
 
-    //================================================================================================================
     // DebugNameBase
-    //================================================================================================================
 
     void SetDebugName(const char* name) NRI_DEBUG_NAME_OVERRIDE;
 
-    //================================================================================================================
     // NRI
-    //================================================================================================================
 
     void Reset(uint32_t offset, uint32_t num);
-
-    inline uint32_t GetQuerySize() const {
-        return m_QuerySize;
-    }
 
 private:
     DeviceVK& m_Device;

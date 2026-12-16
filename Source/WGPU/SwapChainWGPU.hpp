@@ -1,9 +1,5 @@
 // © 2026 NVIDIA Corporation
 
-NRI_INLINE Result SwapChainWGPU::GetDisplayRefreshInfo(DisplayRefreshInfo& info) const {
-    return QueryDisplayRefreshInfo(m_Device, m_Window, info);
-}
-
 static inline WGPUTextureFormat GetSurfaceFormat(const WGPUSurfaceCapabilities& capabilities, SwapChainFormat format) {
     WGPUTextureFormat requested = GetSwapChainTextureFormat(format);
 
@@ -151,10 +147,8 @@ Result SwapChainWGPU::Create(const SwapChainDesc& swapChainDesc) {
     return Result::SUCCESS;
 }
 
-Texture* const* SwapChainWGPU::GetTextures(uint32_t& textureNum) const {
-    textureNum = (uint32_t)m_Textures.size();
-
-    return (Texture**)m_Textures.data();
+NRI_INLINE Result SwapChainWGPU::GetDisplayRefreshInfo(DisplayRefreshInfo& info) const {
+    return QueryDisplayRefreshInfo(m_Device, m_Window, info);
 }
 
 Result SwapChainWGPU::GetDisplayDesc(DisplayDesc& displayDesc) {
@@ -192,4 +186,10 @@ Result SwapChainWGPU::Present() {
     }
 
     return status == WGPUStatus_Success ? Result::SUCCESS : Result::FAILURE;
+}
+
+Texture* const* SwapChainWGPU::GetTextures(uint32_t& textureNum) const {
+    textureNum = (uint32_t)m_Textures.size();
+
+    return (Texture**)m_Textures.data();
 }

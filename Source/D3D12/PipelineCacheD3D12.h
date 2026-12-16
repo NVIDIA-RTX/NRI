@@ -5,14 +5,6 @@
 namespace nri {
 
 struct PipelineCacheD3D12 final : public DebugNameBase {
-    inline PipelineCacheD3D12(DeviceD3D12& device)
-        : m_Device(device)
-        , m_Blob(device.GetStdAllocator()) {
-    }
-
-    inline ~PipelineCacheD3D12() {
-    }
-
     inline DeviceD3D12& GetDevice() const {
         return m_Device;
     }
@@ -31,27 +23,28 @@ struct PipelineCacheD3D12 final : public DebugNameBase {
         return m_LoadLocks[nameHash % LOAD_LOCK_NUM];
     }
 
-    //================================================================================================================
-    // DebugNameBase
-    //================================================================================================================
+    inline PipelineCacheD3D12(DeviceD3D12& device)
+        : m_Device(device)
+        , m_Blob(device.GetStdAllocator()) {
+    }
 
-    void SetDebugName(const char* name) NRI_DEBUG_NAME_OVERRIDE {
+    // DebugNameBase
+
+    inline void SetDebugName(const char* name) NRI_DEBUG_NAME_OVERRIDE {
         NRI_SET_D3D_DEBUG_OBJECT_NAME(m_Library, name);
     }
 
-    //================================================================================================================
     // NRI
-    //================================================================================================================
 
     Result Create(const PipelineCacheDesc& pipelineCacheDesc);
     Result GetData(void* dst, uint64_t& size) const;
 
 private:
     DeviceD3D12& m_Device;
-    Vector<uint8_t> m_Blob; // do not sort, becaquse "m_Library" must be released before "m_Blob"
+    Vector<uint8_t> m_Blob; // must be last of the blob/library pair to be destroyed
     ComPtr<ID3D12PipelineLibrary1> m_Library;
-    Lock m_StoreLock;
     Lock m_LoadLocks[LOAD_LOCK_NUM];
+    Lock m_StoreLock;
 };
 
 } // namespace nri

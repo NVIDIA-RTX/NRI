@@ -310,6 +310,10 @@ uint32_t PipelineLayoutVK::SetupDescriptorHeapMappings(VkShaderStageFlagBits sta
     return mappingNum;
 }
 
+NRI_INLINE void PipelineLayoutVK::SetDebugName(const char* name) {
+    m_Device.SetDebugNameToTrivialObject(VK_OBJECT_TYPE_PIPELINE_LAYOUT, (uint64_t)m_Handle, name);
+}
+
 Result PipelineLayoutVK::CreateSetLayout(VkDescriptorSetLayout* setLayout, const DescriptorSetDesc& descriptorSetDesc, const RootSamplerDesc* rootSamplers, uint32_t rootSamplerNum, bool ignoreGlobalSPIRVOffsets, bool isPush) {
     const DeviceDesc& deviceDesc = m_Device.GetDesc();
 
@@ -445,8 +449,4 @@ Result PipelineLayoutVK::CreateSetLayout(VkDescriptorSetLayout* setLayout, const
     NRI_RETURN_ON_BAD_VKRESULT(&m_Device, vkResult, "vkCreateDescriptorSetLayout");
 
     return Result::SUCCESS;
-}
-
-NRI_INLINE void PipelineLayoutVK::SetDebugName(const char* name) {
-    m_Device.SetDebugNameToTrivialObject(VK_OBJECT_TYPE_PIPELINE_LAYOUT, (uint64_t)m_Handle, name);
 }

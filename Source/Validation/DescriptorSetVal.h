@@ -5,10 +5,6 @@
 namespace nri {
 
 struct DescriptorSetVal final : public ObjectVal {
-    DescriptorSetVal(DeviceVal& device)
-        : ObjectVal(device) {
-    }
-
     inline DescriptorSet* GetImpl() const {
         return (DescriptorSet*)m_Impl;
     }
@@ -27,11 +23,13 @@ struct DescriptorSetVal final : public ObjectVal {
         return (rangeDesc.flags & DescriptorRangeBits::VARIABLE_SIZED_ARRAY) ? m_VariableDescriptorNum : rangeDesc.descriptorNum;
     }
 
+    inline DescriptorSetVal(DeviceVal& device)
+        : ObjectVal(device) {
+    }
+
     void SetImpl(DescriptorSet* impl, const DescriptorSetDesc* desc, uint32_t variableDescriptorNum, bool isCopySource);
 
-    //================================================================================================================
     // NRI
-    //================================================================================================================
 
     void GetOffsets(uint32_t& resourceHeapOffset, uint32_t& samplerHeapOffset) const;
 

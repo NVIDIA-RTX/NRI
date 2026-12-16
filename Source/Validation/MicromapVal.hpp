@@ -7,16 +7,6 @@ MicromapVal::~MicromapVal() {
     Destroy(m_Buffer);
 }
 
-NRI_INLINE uint64_t MicromapVal::GetBuildScratchBufferSize() const {
-    return GetRayTracingInterfaceImpl().GetMicromapBuildScratchBufferSize(*GetImpl());
-}
-
-NRI_INLINE uint64_t MicromapVal::GetNativeObject() const {
-    NRI_RETURN_ON_FAILURE(&m_Device, IsBoundToMemory(), 0, "Micromap is not bound to memory");
-
-    return GetRayTracingInterfaceImpl().GetMicromapNativeObject(GetImpl());
-}
-
 NRI_INLINE Buffer* MicromapVal::GetBuffer() {
     NRI_RETURN_ON_FAILURE(&m_Device, IsBoundToMemory(), 0, "Micromap is not bound to memory");
 
@@ -26,4 +16,14 @@ NRI_INLINE Buffer* MicromapVal::GetBuffer() {
     }
 
     return (Buffer*)m_Buffer;
+}
+
+NRI_INLINE uint64_t MicromapVal::GetBuildScratchBufferSize() const {
+    return GetRayTracingInterfaceImpl().GetMicromapBuildScratchBufferSize(*GetImpl());
+}
+
+NRI_INLINE uint64_t MicromapVal::GetNativeObject() const {
+    NRI_RETURN_ON_FAILURE(&m_Device, IsBoundToMemory(), 0, "Micromap is not bound to memory");
+
+    return GetRayTracingInterfaceImpl().GetMicromapNativeObject(GetImpl());
 }

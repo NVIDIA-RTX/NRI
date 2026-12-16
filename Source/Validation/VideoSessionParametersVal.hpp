@@ -24,19 +24,18 @@ NRI_INLINE VideoSessionParametersVal::VideoSessionParametersVal(DeviceVal& devic
     }
 }
 
-NRI_INLINE VideoSessionParameters* VideoSessionParametersVal::GetImpl() const {
-    return (VideoSessionParameters*)m_Impl;
-}
-
-NRI_INLINE VideoSessionVal& VideoSessionParametersVal::GetSession() const {
-    return m_Session;
-}
-
 NRI_INLINE bool VideoSessionParametersVal::IsH264ParameterSetValid(uint8_t sequenceParameterSetId, uint8_t pictureParameterSetId) const {
     if (sequenceParameterSetId >= 32)
         return false;
 
     return m_H264PpsToSpsPlusOne[pictureParameterSetId] == sequenceParameterSetId + 1;
+}
+
+NRI_INLINE bool VideoSessionParametersVal::IsH265ParameterSetValid(uint8_t videoParameterSetId, uint8_t sequenceParameterSetId, uint8_t pictureParameterSetId) const {
+    if (videoParameterSetId >= 16 || sequenceParameterSetId >= 16 || pictureParameterSetId >= 64)
+        return false;
+
+    return m_H265PpsToSpsPlusOne[pictureParameterSetId] == sequenceParameterSetId + 1 && m_H265PpsToVpsPlusOne[pictureParameterSetId] == videoParameterSetId + 1;
 }
 
 NRI_INLINE bool VideoSessionParametersVal::HasH265Parameters() const {
@@ -47,14 +46,15 @@ NRI_INLINE bool VideoSessionParametersVal::IsH265ListsModificationPresent(uint8_
     return pictureParameterSetId < 64 && m_H265PpsListsModification[pictureParameterSetId];
 }
 
-NRI_INLINE bool VideoSessionParametersVal::IsH265ParameterSetValid(uint8_t videoParameterSetId, uint8_t sequenceParameterSetId, uint8_t pictureParameterSetId) const {
-    if (videoParameterSetId >= 16 || sequenceParameterSetId >= 16 || pictureParameterSetId >= 64)
-        return false;
-
-    return m_H265PpsToSpsPlusOne[pictureParameterSetId] == sequenceParameterSetId + 1 && m_H265PpsToVpsPlusOne[pictureParameterSetId] == videoParameterSetId + 1;
-}
-
 NRI_INLINE bool VideoSessionParametersVal::AreEncodeReferenceCountsValid(uint8_t pictureParameterSetId, uint32_t list0ReferenceNum, uint32_t list1ReferenceNum, bool isBFrame) const {
     const std::array<uint8_t, 2>& defaults = m_ReferenceIndexDefaults[pictureParameterSetId];
     return list0ReferenceNum == defaults[0] + 1u && (!isBFrame || list1ReferenceNum == defaults[1] + 1u);
+}
+
+NRI_INLINE VideoSessionVal& VideoSessionParametersVal::GetSession() const {
+    return m_Session;
+}
+
+NRI_INLINE VideoSessionParameters* VideoSessionParametersVal::GetImpl() const {
+    return (VideoSessionParameters*)m_Impl;
 }

@@ -66,6 +66,14 @@ DescriptorHeapVK::~DescriptorHeapVK() {
     Destroy(m_Device.GetAllocationCallbacks(), m_SamplerHeap);
 }
 
+NRI_INLINE void DescriptorHeapVK::Bind(VkCommandBuffer commandBuffer) const {
+    const auto& vk = m_Device.GetDispatchTable();
+    if (m_ResourceHeap)
+        vk.CmdBindResourceHeapEXT(commandBuffer, &m_ResourceBindInfo);
+    if (m_SamplerHeap)
+        vk.CmdBindSamplerHeapEXT(commandBuffer, &m_SamplerBindInfo);
+}
+
 Result DescriptorHeapVK::Create(const DescriptorHeapDesc& descriptorHeapDesc) {
     const VkPhysicalDeviceDescriptorHeapPropertiesEXT& props = m_Device.GetDescriptorHeapProperties();
     m_ResourceDescriptorSize = std::max(props.imageDescriptorSize, props.bufferDescriptorSize);
@@ -83,6 +91,39 @@ Result DescriptorHeapVK::Create(const DescriptorHeapDesc& descriptorHeapDesc) {
     m_CustomBorderColorIndices.resize(descriptorHeapDesc.samplerDescriptorNum, UINT32_MAX);
 
     return Result::SUCCESS;
+}
+
+NRI_INLINE void DescriptorHeapVK::SetDebugName(const char* name) {
+    if (m_ResourceHeap)
+        m_ResourceHeap->SetDebugName(name);
+    if (m_SamplerHeap)
+        m_SamplerHeap->SetDebugName(name);
+}
+
+Result DescriptorHeapVK::WriteResourceDescriptors(const WriteResourceDescriptorsDesc* writeDescs, uint32_t writeDescNum) {
+    if (!writeDescNum)
+        return Result::SUCCESS;
+
+    if (m_ResourceHeap->RequiresMappedMemoryFlush()) {
+        ExclusiveScope lock(m_ResourceLock);
+
+        return WriteResourceDescriptorsInternal(writeDescs, writeDescNum);
+    }
+
+    return WriteResourceDescriptorsInternal(writeDescs, writeDescNum);
+}
+
+Result DescriptorHeapVK::WriteSamplerDescriptors(const WriteSamplerDescriptorsDesc* writeDescs, uint32_t writeDescNum) {
+    if (!writeDescNum)
+        return Result::SUCCESS;
+
+    if (m_SamplerHeap->RequiresMappedMemoryFlush()) {
+        ExclusiveScope lock(m_SamplerLock);
+
+        return WriteSamplerDescriptorsInternal(writeDescs, writeDescNum);
+    }
+
+    return WriteSamplerDescriptorsInternal(writeDescs, writeDescNum);
 }
 
 Result DescriptorHeapVK::CreateHeap(BufferVK*& heap, VkBindHeapInfoEXT& bindInfo, uint64_t descriptorNum, uint64_t descriptorSize, uint64_t reservedSize, uint64_t alignment) {
@@ -107,19 +148,6 @@ Result DescriptorHeapVK::CreateHeap(BufferVK*& heap, VkBindHeapInfoEXT& bindInfo
     bindInfo.reservedRangeSize = reservedSize;
 
     return Result::SUCCESS;
-}
-
-Result DescriptorHeapVK::WriteResourceDescriptors(const WriteResourceDescriptorsDesc* writeDescs, uint32_t writeDescNum) {
-    if (!writeDescNum)
-        return Result::SUCCESS;
-
-    if (m_ResourceHeap->RequiresMappedMemoryFlush()) {
-        ExclusiveScope lock(m_ResourceLock);
-
-        return WriteResourceDescriptorsInternal(writeDescs, writeDescNum);
-    }
-
-    return WriteResourceDescriptorsInternal(writeDescs, writeDescNum);
 }
 
 Result DescriptorHeapVK::WriteResourceDescriptorsInternal(const WriteResourceDescriptorsDesc* writeDescs, uint32_t writeDescNum) {
@@ -171,19 +199,6 @@ Result DescriptorHeapVK::WriteResourceDescriptorsInternal(const WriteResourceDes
         return FlushDescriptorWrites(*m_ResourceHeap, outputs, writeDescNum);
 
     return Result::SUCCESS;
-}
-
-Result DescriptorHeapVK::WriteSamplerDescriptors(const WriteSamplerDescriptorsDesc* writeDescs, uint32_t writeDescNum) {
-    if (!writeDescNum)
-        return Result::SUCCESS;
-
-    if (m_SamplerHeap->RequiresMappedMemoryFlush()) {
-        ExclusiveScope lock(m_SamplerLock);
-
-        return WriteSamplerDescriptorsInternal(writeDescs, writeDescNum);
-    }
-
-    return WriteSamplerDescriptorsInternal(writeDescs, writeDescNum);
 }
 
 Result DescriptorHeapVK::WriteSamplerDescriptorsInternal(const WriteSamplerDescriptorsDesc* writeDescs, uint32_t writeDescNum) {
@@ -263,19 +278,4 @@ Result DescriptorHeapVK::WriteSamplerDescriptorsInternal(const WriteSamplerDescr
         return FlushDescriptorWrites(*m_SamplerHeap, outputs, writeDescNum);
 
     return Result::SUCCESS;
-}
-
-NRI_INLINE void DescriptorHeapVK::Bind(VkCommandBuffer commandBuffer) const {
-    const auto& vk = m_Device.GetDispatchTable();
-    if (m_ResourceHeap)
-        vk.CmdBindResourceHeapEXT(commandBuffer, &m_ResourceBindInfo);
-    if (m_SamplerHeap)
-        vk.CmdBindSamplerHeapEXT(commandBuffer, &m_SamplerBindInfo);
-}
-
-NRI_INLINE void DescriptorHeapVK::SetDebugName(const char* name) {
-    if (m_ResourceHeap)
-        m_ResourceHeap->SetDebugName(name);
-    if (m_SamplerHeap)
-        m_SamplerHeap->SetDebugName(name);
 }

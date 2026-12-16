@@ -5,12 +5,6 @@
 namespace nri {
 
 struct TransferContextD3D12 {
-    inline TransferContextD3D12(DeviceD3D12& device)
-        : m_Device(device) {
-    }
-
-    ~TransferContextD3D12();
-
     inline DeviceD3D12& GetDevice() const {
         return m_Device;
     }
@@ -39,16 +33,22 @@ struct TransferContextD3D12 {
         return *m_ReadbackBuffer;
     }
 
+    inline TransferContextD3D12(DeviceD3D12& device)
+        : m_Device(device) {
+    }
+
+    ~TransferContextD3D12();
+
+    bool TryRecover();
+    void Trim();
     Result Create(QueueD3D12& queue);
     Result EnsureUploadBuffer(uint64_t size);
     Result EnsureReadbackBuffer(uint64_t size);
     Result SubmitAndWait(QueueD3D12& queue);
-    bool TryRecover();
-    void Trim();
 
 private:
-    Result EnsureBuffer(MemoryLocation memoryLocation, uint64_t size, BufferD3D12*& buffer);
     void Reset();
+    Result EnsureBuffer(MemoryLocation memoryLocation, uint64_t size, BufferD3D12*& buffer);
 
 private:
     DeviceD3D12& m_Device;

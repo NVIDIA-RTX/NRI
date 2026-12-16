@@ -8,22 +8,24 @@ namespace nri {
 struct DescriptorPoolMetal final : public DebugNameBase {
     DescriptorPoolMetal(DeviceMetal& device);
     ~DescriptorPoolMetal();
+
     Result Create(const DescriptorPoolDesc& desc);
     Result Create(const DescriptorHeapDesc& desc);
-    Result WriteResourceDescriptors(const WriteResourceDescriptorsDesc* descs, uint32_t num);
-    Result WriteSamplerDescriptors(const WriteSamplerDescriptorsDesc* descs, uint32_t num);
-    DeviceMetal& GetDevice() const;
     uint64_t GetResourceHeapAddress() const;
     uint64_t GetSamplerHeapAddress() const;
     uint8_t* GetEntry(bool sampler, uint32_t index) const;
+    DeviceMetal& GetDevice() const;
+
+    // DebugNameBase
+
     void SetDebugName(const char* name) NRI_DEBUG_NAME_OVERRIDE;
 
-    //================================================================================================================
     // NRI
-    //================================================================================================================
 
-    Result AllocateDescriptorSets(const PipelineLayout& layout, uint32_t setIndex, DescriptorSet** sets, uint32_t instanceNum, uint32_t variableNum);
+    Result WriteResourceDescriptors(const WriteResourceDescriptorsDesc* descs, uint32_t num);
+    Result WriteSamplerDescriptors(const WriteSamplerDescriptorsDesc* descs, uint32_t num);
     void Reset();
+    Result AllocateDescriptorSets(const PipelineLayout& layout, uint32_t setIndex, DescriptorSet** sets, uint32_t instanceNum, uint32_t variableNum);
 
 private:
     DeviceMetal& m_Device;

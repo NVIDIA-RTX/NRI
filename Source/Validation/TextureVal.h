@@ -5,14 +5,6 @@
 namespace nri {
 
 struct TextureVal final : public ObjectVal {
-    TextureVal(DeviceVal& device, Texture* texture, bool isBoundToMemory)
-        : ObjectVal(device, texture)
-        , m_IsBoundToMemory(isBoundToMemory) {
-        m_Desc = GetCoreInterfaceImpl().GetTextureDesc(*texture);
-    }
-
-    ~TextureVal();
-
     inline Texture* GetImpl() const {
         return (Texture*)m_Impl;
     }
@@ -33,6 +25,14 @@ struct TextureVal final : public ObjectVal {
         m_Memory = memory;
         m_IsBoundToMemory = true;
     }
+
+    inline TextureVal(DeviceVal& device, Texture* texture, bool isBoundToMemory)
+        : ObjectVal(device, texture)
+        , m_IsBoundToMemory(isBoundToMemory) {
+        m_Desc = GetCoreInterfaceImpl().GetTextureDesc(*texture);
+    }
+
+    ~TextureVal();
 
 private:
     TextureDesc m_Desc = {}; // .natvis

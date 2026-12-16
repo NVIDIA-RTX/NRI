@@ -15,7 +15,7 @@ struct DescriptorHeapMappingSamplerVK {
 };
 
 struct BindingInfo {
-    BindingInfo(StdAllocator<uint8_t>& allocator)
+    inline BindingInfo(StdAllocator<uint8_t>& allocator)
         : ranges(allocator)
         , sets(allocator)
         , pushConstants(allocator)
@@ -38,13 +38,6 @@ struct BindingInfo {
 };
 
 struct PipelineLayoutVK final : public DebugNameBase {
-    inline PipelineLayoutVK(DeviceVK& device)
-        : m_Device(device)
-        , m_BindingInfo(device.GetStdAllocator())
-        , m_DescriptorSetLayouts(device.GetStdAllocator())
-        , m_ImmutableSamplers(device.GetStdAllocator()) {
-    }
-
     inline operator VkPipelineLayout() const {
         return m_Handle;
     }
@@ -73,14 +66,19 @@ struct PipelineLayoutVK final : public DebugNameBase {
         return m_IsDescriptorHeap ? (uint32_t)m_BindingInfo.rootSamplers.size() : 0;
     }
 
+    inline PipelineLayoutVK(DeviceVK& device)
+        : m_BindingInfo(device.GetStdAllocator())
+        , m_DescriptorSetLayouts(device.GetStdAllocator())
+        , m_ImmutableSamplers(device.GetStdAllocator())
+        , m_Device(device) {
+    }
+
     ~PipelineLayoutVK();
 
     Result Create(const PipelineLayoutDesc& pipelineLayoutDesc);
     uint32_t SetupDescriptorHeapMappings(VkShaderStageFlagBits stage, VkDescriptorSetAndBindingMappingEXT* mappings, DescriptorHeapMappingSamplerVK* samplers) const;
 
-    //================================================================================================================
     // DebugNameBase
-    //================================================================================================================
 
     void SetDebugName(const char* name) NRI_DEBUG_NAME_OVERRIDE;
 
@@ -88,11 +86,11 @@ private:
     Result CreateSetLayout(VkDescriptorSetLayout* setLayout, const DescriptorSetDesc& descriptorSetDesc, const RootSamplerDesc* rootSamplers, uint32_t rootSamplerNum, bool ignoreGlobalSPIRVOffsets, bool isPush);
 
 private:
-    DeviceVK& m_Device;
-    VkPipelineLayout m_Handle = VK_NULL_HANDLE;
     BindingInfo m_BindingInfo;
     Vector<VkDescriptorSetLayout> m_DescriptorSetLayouts;
     Vector<VkSampler> m_ImmutableSamplers;
+    DeviceVK& m_Device;
+    VkPipelineLayout m_Handle = VK_NULL_HANDLE;
     StageBits m_ShaderStages = StageBits::NONE;
     bool m_IsDescriptorHeap = false;
 };

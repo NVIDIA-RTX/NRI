@@ -1,5 +1,9 @@
 // © 2026 NVIDIA Corporation
 
+NRI_INLINE void DescriptorHeapD3D12::Bind(ID3D12GraphicsCommandList* commandList) const {
+    commandList->SetDescriptorHeaps(m_HeapNum, m_HeapHandles.data());
+}
+
 Result DescriptorHeapD3D12::Create(const DescriptorHeapDesc& descriptorHeapDesc) {
     Result result = CreateHeap(DescriptorHeapType::RESOURCE, descriptorHeapDesc.resourceDescriptorNum);
     if (result != Result::SUCCESS)
@@ -8,24 +12,9 @@ Result DescriptorHeapD3D12::Create(const DescriptorHeapDesc& descriptorHeapDesc)
     return CreateHeap(DescriptorHeapType::SAMPLER, descriptorHeapDesc.samplerDescriptorNum);
 }
 
-Result DescriptorHeapD3D12::CreateHeap(DescriptorHeapType type, uint32_t descriptorNum) {
-    if (!descriptorNum)
-        return Result::SUCCESS;
-
-    D3D12_DESCRIPTOR_HEAP_DESC desc = {};
-    desc.Type = (D3D12_DESCRIPTOR_HEAP_TYPE)type;
-    desc.NumDescriptors = descriptorNum;
-    desc.Flags = D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE;
-    desc.NodeMask = NODE_MASK;
-
-    HRESULT hr = m_Device->CreateDescriptorHeap(&desc, IID_PPV_ARGS(&m_Heaps[type]));
-    NRI_RETURN_ON_BAD_HRESULT(&m_Device, hr, "ID3D12Device::CreateDescriptorHeap");
-
-    m_HeapHandles[m_HeapNum++] = m_Heaps[type];
-    m_BaseHandles[type] = m_Heaps[type]->GetCPUDescriptorHandleForHeapStart().ptr;
-    m_DescriptorSizes[type] = m_Device->GetDescriptorHandleIncrementSize(desc.Type);
-
-    return Result::SUCCESS;
+NRI_INLINE void DescriptorHeapD3D12::SetDebugName(const char* name) {
+    for (ID3D12DescriptorHeap* heap : m_HeapHandles)
+        NRI_SET_D3D_DEBUG_OBJECT_NAME(heap, name);
 }
 
 Result DescriptorHeapD3D12::WriteResourceDescriptors(const WriteResourceDescriptorsDesc* writeDescs, uint32_t writeDescNum) {
@@ -66,11 +55,22 @@ Result DescriptorHeapD3D12::WriteSamplerDescriptors(const WriteSamplerDescriptor
     return Result::SUCCESS;
 }
 
-NRI_INLINE void DescriptorHeapD3D12::Bind(ID3D12GraphicsCommandList* commandList) const {
-    commandList->SetDescriptorHeaps(m_HeapNum, m_HeapHandles.data());
-}
+Result DescriptorHeapD3D12::CreateHeap(DescriptorHeapType type, uint32_t descriptorNum) {
+    if (!descriptorNum)
+        return Result::SUCCESS;
 
-NRI_INLINE void DescriptorHeapD3D12::SetDebugName(const char* name) {
-    for (ID3D12DescriptorHeap* heap : m_HeapHandles)
-        NRI_SET_D3D_DEBUG_OBJECT_NAME(heap, name);
+    D3D12_DESCRIPTOR_HEAP_DESC desc = {};
+    desc.Type = (D3D12_DESCRIPTOR_HEAP_TYPE)type;
+    desc.NumDescriptors = descriptorNum;
+    desc.Flags = D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE;
+    desc.NodeMask = NODE_MASK;
+
+    HRESULT hr = m_Device->CreateDescriptorHeap(&desc, IID_PPV_ARGS(&m_Heaps[type]));
+    NRI_RETURN_ON_BAD_HRESULT(&m_Device, hr, "ID3D12Device::CreateDescriptorHeap");
+
+    m_HeapHandles[m_HeapNum++] = m_Heaps[type];
+    m_BaseHandles[type] = m_Heaps[type]->GetCPUDescriptorHandleForHeapStart().ptr;
+    m_DescriptorSizes[type] = m_Device->GetDescriptorHandleIncrementSize(desc.Type);
+
+    return Result::SUCCESS;
 }

@@ -396,20 +396,6 @@ void VideoSessionParametersVK::GetH265ReferenceIndexDefaults(uint8_t sequencePar
     }
 }
 
-NRI_INLINE Result VideoSessionParametersVK::CreateNative(VideoSessionVK& session, const void* pNext) {
-    m_Session = &session;
-
-    VkVideoSessionParametersCreateInfoKHR createInfo = {VK_STRUCTURE_TYPE_VIDEO_SESSION_PARAMETERS_CREATE_INFO_KHR};
-    createInfo.pNext = pNext;
-    createInfo.videoSession = session.GetHandle();
-
-    const auto& vk = m_Device.GetDispatchTable();
-    VkResult vkResult = vk.CreateVideoSessionParametersKHR(m_Device, &createInfo, m_Device.GetVkAllocationCallbacks(), &m_Handle);
-    NRI_RETURN_ON_BAD_VKRESULT(&m_Device, vkResult, "vkCreateVideoSessionParametersKHR");
-
-    return Result::SUCCESS;
-}
-
 NRI_INLINE Result VideoSessionParametersVK::Create(const VideoSessionParametersDesc& videoSessionParametersDesc) {
     VideoSessionVK& session = *(VideoSessionVK*)videoSessionParametersDesc.session;
     m_Session = &session;
@@ -472,6 +458,20 @@ NRI_INLINE Result VideoSessionParametersVK::Create(const VideoSessionParametersD
     encodeInfo.pParametersAddInfo = (h264Parameters.sequenceParameterSetNum || h264Parameters.pictureParameterSetNum) ? &encodeAddInfo : nullptr;
 
     return CreateNative(session, session.GetDesc().type == VideoSessionType::DECODE ? (const void*)&decodeInfo : (const void*)&encodeInfo);
+}
+
+NRI_INLINE Result VideoSessionParametersVK::CreateNative(VideoSessionVK& session, const void* pNext) {
+    m_Session = &session;
+
+    VkVideoSessionParametersCreateInfoKHR createInfo = {VK_STRUCTURE_TYPE_VIDEO_SESSION_PARAMETERS_CREATE_INFO_KHR};
+    createInfo.pNext = pNext;
+    createInfo.videoSession = session.GetHandle();
+
+    const auto& vk = m_Device.GetDispatchTable();
+    VkResult vkResult = vk.CreateVideoSessionParametersKHR(m_Device, &createInfo, m_Device.GetVkAllocationCallbacks(), &m_Handle);
+    NRI_RETURN_ON_BAD_VKRESULT(&m_Device, vkResult, "vkCreateVideoSessionParametersKHR");
+
+    return Result::SUCCESS;
 }
 
 NRI_INLINE Result VideoSessionParametersVK::CreateH265(VideoSessionVK& session, const VideoH265SessionParametersDesc* parameters) {

@@ -5,16 +5,6 @@
 namespace nri {
 
 struct MemoryVal final : public ObjectVal {
-    inline MemoryVal(DeviceVal& device, Memory* memory, uint64_t size, MemoryLocation memoryLocation)
-        : ObjectVal(device, memory)
-        , m_Buffers(device.GetStdAllocator())
-        , m_Textures(device.GetStdAllocator())
-        , m_AccelerationStructures(device.GetStdAllocator())
-        , m_Micromaps(device.GetStdAllocator())
-        , m_Size(size)
-        , m_MemoryLocation(memoryLocation) {
-    }
-
     inline Memory* GetImpl() const {
         return (Memory*)m_Impl;
     }
@@ -50,6 +40,16 @@ struct MemoryVal final : public ObjectVal {
 
     inline void SetBaseOffset(uint64_t offset) {
         m_BaseOffset = offset;
+    }
+
+    inline MemoryVal(DeviceVal& device, Memory* memory, uint64_t size, MemoryLocation memoryLocation)
+        : ObjectVal(device, memory)
+        , m_Buffers(device.GetStdAllocator())
+        , m_Textures(device.GetStdAllocator())
+        , m_AccelerationStructures(device.GetStdAllocator())
+        , m_Micromaps(device.GetStdAllocator())
+        , m_Size(size)
+        , m_MemoryLocation(memoryLocation) {
     }
 
     bool HasBoundResources();

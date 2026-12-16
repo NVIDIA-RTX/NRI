@@ -31,14 +31,6 @@ struct RootSampler {
 };
 
 struct PipelineLayoutD3D11 final : public DebugNameBase {
-    inline PipelineLayoutD3D11(DeviceD3D11& device)
-        : m_Device(device)
-        , m_BindingSets(device.GetStdAllocator())
-        , m_BindingRanges(device.GetStdAllocator())
-        , m_ConstantBuffers(device.GetStdAllocator())
-        , m_RootSamplers(device.GetStdAllocator()) {
-    }
-
     inline DeviceD3D11& GetDevice() const {
         return m_Device;
     }
@@ -55,17 +47,25 @@ struct PipelineLayoutD3D11 final : public DebugNameBase {
         return m_RootBindingOffset + rootDescriptorIndex;
     }
 
-    Result Create(const PipelineLayoutDesc& pipelineDesc);
+    inline PipelineLayoutD3D11(DeviceD3D11& device)
+        : m_BindingSets(device.GetStdAllocator())
+        , m_BindingRanges(device.GetStdAllocator())
+        , m_ConstantBuffers(device.GetStdAllocator())
+        , m_RootSamplers(device.GetStdAllocator())
+        , m_Device(device) {
+    }
+
     void Bind(ID3D11DeviceContextBest* deferredContext);
     void SetRootConstants(ID3D11DeviceContextBest* deferredContext, const SetRootConstantsDesc& setRootConstantsDesc) const;
     void SetDescriptorSet(BindPoint bindPoint, BindingState& currentBindingState, ID3D11DeviceContextBest* deferredContext, uint32_t setIndex, const DescriptorSetD3D11* descriptorSet, const DescriptorD3D11* descriptor, uint64_t bufferOffset) const;
+    Result Create(const PipelineLayoutDesc& pipelineDesc);
 
 private:
-    DeviceD3D11& m_Device;
     Vector<BindingSet> m_BindingSets;
     Vector<BindingRange> m_BindingRanges;
     Vector<ConstantBuffer> m_ConstantBuffers;
     Vector<RootSampler> m_RootSamplers;
+    DeviceD3D11& m_Device;
     uint32_t m_RootBindingOffset = 0;
 };
 

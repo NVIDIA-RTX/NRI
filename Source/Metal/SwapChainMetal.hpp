@@ -108,20 +108,6 @@ Result SwapChainMetal::Create(const SwapChainDesc& desc) {
     return Result::SUCCESS;
 }
 
-NRI_INLINE Texture* const* SwapChainMetal::GetTextures(uint32_t& textureNum) const {
-    textureNum = (uint32_t)m_Textures.size();
-
-    return (Texture* const*)m_Textures.data();
-}
-
-void SwapChainMetal::ReleaseDrawable() {
-    // The swap chain texture is valid only between "acquire" and "present", a not presented drawable returns to the layer
-    m_Textures[m_TextureIndex]->SetDrawableTexture(nullptr, m_TextureDesc);
-
-    m_Drawable->release();
-    m_Drawable = nullptr;
-}
-
 NRI_INLINE Result SwapChainMetal::AcquireNextTexture(FenceMetal& fence, uint32_t& textureIndex) {
     // "resizableSwapChain": drawables keep the swap chain size, the content gets scaled to the layer bounds. Restore the size if someone else has changed it
     CGSize size = m_Layer->drawableSize();
@@ -263,4 +249,18 @@ NRI_INLINE Result SwapChainMetal::GetPresentTimings(PresentTiming* presentTiming
     }
 
     return Result::SUCCESS;
+}
+
+NRI_INLINE Texture* const* SwapChainMetal::GetTextures(uint32_t& textureNum) const {
+    textureNum = (uint32_t)m_Textures.size();
+
+    return (Texture* const*)m_Textures.data();
+}
+
+void SwapChainMetal::ReleaseDrawable() {
+    // The swap chain texture is valid only between "acquire" and "present", a not presented drawable returns to the layer
+    m_Textures[m_TextureIndex]->SetDrawableTexture(nullptr, m_TextureDesc);
+
+    m_Drawable->release();
+    m_Drawable = nullptr;
 }

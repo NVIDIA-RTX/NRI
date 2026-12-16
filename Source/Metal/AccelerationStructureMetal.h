@@ -11,11 +11,6 @@ namespace nri {
 constexpr uint64_t TOP_LEVEL_HEADER_SIZE = 64;
 
 struct AccelerationStructureMetal final : public DebugNameBase {
-    inline AccelerationStructureMetal(DeviceMetal& device) : m_Device(device), m_BarrierBuffer(device) {
-    }
-
-    ~AccelerationStructureMetal();
-
     inline DeviceMetal& GetDevice() const {
         return m_Device;
     }
@@ -61,20 +56,31 @@ struct AccelerationStructureMetal final : public DebugNameBase {
         return GetShaderBindingHeaderAddress() + TOP_LEVEL_HEADER_SIZE;
     }
 
+    inline AccelerationStructureMetal(DeviceMetal& device) : m_Device(device), m_BarrierBuffer(device) {
+    }
+
+    ~AccelerationStructureMetal();
 
     Result Create(const AccelerationStructureDesc& desc);
     Result Create(const AccelerationStructureDesc& desc, MemoryLocation location); // committed
     Result Bind(MemoryMetal& memory, uint64_t offset);
-    void GetMemoryDesc(MemoryLocation memoryLocation, MemoryDesc& memoryDesc) const;
-    void SetDebugName(const char* name) NRI_DEBUG_NAME_OVERRIDE;
 
     // The returned descriptor is owned by the caller and must be released after command encoding
     MTL4::AccelerationStructureDescriptor* CreateBuildDescriptor(const BottomLevelGeometryDesc* geometries, uint32_t geometryNum, MTL::GPUAddress convertedInstanceAddress = 0, uint32_t instanceNum = 0) const;
 
-private:
-    Result Allocate();
-    void Release();
+    // DebugNameBase
 
+    void SetDebugName(const char* name) NRI_DEBUG_NAME_OVERRIDE;
+
+    // NRI
+
+    void GetMemoryDesc(MemoryLocation memoryLocation, MemoryDesc& memoryDesc) const;
+
+private:
+    void Release();
+    Result Allocate();
+
+private:
     DeviceMetal& m_Device;
     BufferMetal m_BarrierBuffer; // NRI exposes this only as a barrier identity, Metal AS storage is not an "MTLBuffer"
     MTL::AccelerationStructure* m_AccelerationStructure = nullptr;

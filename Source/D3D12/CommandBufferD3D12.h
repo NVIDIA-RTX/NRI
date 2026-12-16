@@ -11,13 +11,6 @@ struct AttachmentDescD3D12 {
 };
 
 struct CommandBufferD3D12 final : public DebugNameBase {
-    inline CommandBufferD3D12(DeviceD3D12& device)
-        : m_Device(device) {
-    }
-
-    inline ~CommandBufferD3D12() {
-    }
-
     inline operator ID3D12CommandList*() const {
         return m_CommandList.GetInterface();
     }
@@ -59,21 +52,19 @@ struct CommandBufferD3D12 final : public DebugNameBase {
         return static_cast<ID3D12VideoEncodeCommandListBest*>(m_CommandList.GetInterface());
     }
 
+    inline CommandBufferD3D12(DeviceD3D12& device)
+        : m_Device(device) {
+    }
+
     Result Create(D3D12_COMMAND_LIST_TYPE commandListType, ID3D12CommandAllocator* commandAllocator);
     Result Create(const CommandBufferD3D12Desc& commandBufferD3D12Desc);
 
-    //================================================================================================================
     // DebugNameBase
-    //================================================================================================================
 
     void SetDebugName(const char* name) NRI_DEBUG_NAME_OVERRIDE;
 
-    //================================================================================================================
     // NRI
-    //================================================================================================================
 
-    Result Begin(const DescriptorPool* descriptorPool);
-    Result End();
     void SetViewports(const Viewport* viewports, uint32_t viewportNum);
     void SetScissors(const Rect* rects, uint32_t rectNum);
     void SetDepthBounds(float boundsMin, float boundsMax);
@@ -127,17 +118,19 @@ struct CommandBufferD3D12 final : public DebugNameBase {
     void DrawMeshTasksIndirect(const Buffer& buffer, uint64_t offset, uint32_t drawNum, uint32_t stride, const Buffer* countBuffer, uint64_t countBufferOffset);
     void DecodeVideo(const VideoDecodeDesc& videoDecodeDesc);
     void EncodeVideo(const VideoEncodeDesc& videoEncodeDesc);
+    Result Begin(const DescriptorPool* descriptorPool);
+    Result End();
 
 private:
-    DeviceD3D12& m_Device;
-    ComPtr<ID3D12CommandAllocator> m_CommandAllocator;
-    ComPtr<ID3D12CommandList> m_CommandList;
-    D3D12_COMMAND_LIST_TYPE m_CommandListType = D3D12_COMMAND_LIST_TYPE_DIRECT;
     std::array<DescriptorSetD3D12*, ROOT_SIGNATURE_DWORD_NUM> m_DescriptorSets = {}; // TODO: needed only for "ClearStorage"
     std::array<AttachmentDescD3D12, D3D12_SIMULTANEOUS_RENDER_TARGET_COUNT> m_RenderTargets = {};
     AttachmentDescD3D12 m_Depth = {};
     AttachmentDescD3D12 m_Stencil = {};
+    DeviceD3D12& m_Device;
+    ComPtr<ID3D12CommandAllocator> m_CommandAllocator;
+    ComPtr<ID3D12CommandList> m_CommandList;
     const PipelineLayoutD3D12* m_PipelineLayout = nullptr;
+    D3D12_COMMAND_LIST_TYPE m_CommandListType = D3D12_COMMAND_LIST_TYPE_DIRECT;
     uint32_t m_RenderTargetNum = 0;
     BindPoint m_PipelineBindPoint = BindPoint::INHERIT;
     uint8_t m_Version = 0;

@@ -437,60 +437,6 @@ void VideoSessionVK::Reset() {
     m_EncodeFeedbackPayloadReadbacks = {};
 }
 
-NRI_INLINE Result VideoSessionVK::GetEncodeFeedback(BufferVK& resolvedMetadataReadback, uint64_t resolvedMetadataOffset, VideoEncodeFeedback& feedback) {
-    if (m_EncodeFeedbackQueryPool == VK_NULL_HANDLE)
-        return Result::UNSUPPORTED;
-
-    constexpr uint64_t queryPayloadSize = sizeof(uint32_t);
-    uint64_t queryPayloadOffset = resolvedMetadataOffset + sizeof(VideoEncodeFeedback);
-    NRI_CHECK(resolvedMetadataReadback.GetMappedMemory(), "'resolvedMetadataReadback' must be CPU-visible");
-
-    const uint8_t* queryPayload = (const uint8_t*)resolvedMetadataReadback.Map(queryPayloadOffset, queryPayloadSize);
-    if (!queryPayload)
-        return Result::FAILURE;
-
-    uint32_t queryIndex = *(const uint32_t*)queryPayload;
-    if (queryIndex >= VIDEO_ENCODE_FEEDBACK_QUERY_NUM)
-        return Result::FAILURE;
-
-    const EncodeFeedbackPayloadReadback& payloadReadback = m_EncodeFeedbackPayloadReadbacks[queryIndex];
-    if (!payloadReadback.active || !payloadReadback.resolvedByCommand)
-        return Result::FAILURE;
-
-    // WORKAROUND: host readback (see "CommandBufferVK::ResolveVideoEncodeFeedback")
-    uint64_t queryResult[3] = {};
-    const auto& vk = m_Device.GetDispatchTable();
-    VkResult vkResult = VK_SUCCESS;
-    if (m_Device.GetDesc().adapterDesc.vendor == Vendor::NVIDIA) {
-        // WORKAROUND: NVIDIA (610.57) packs the offset and the size as 32-bit values with "64_BIT", read them as 32-bit ("bitstreamSizeMax" keeps them in range)
-        uint32_t queryResult32[3] = {};
-        vkResult = vk.GetQueryPoolResults(m_Device, m_EncodeFeedbackQueryPool, queryIndex, 1, sizeof(queryResult32), queryResult32, sizeof(queryResult32), VK_QUERY_RESULT_WITH_STATUS_BIT_KHR);
-        queryResult[0] = queryResult32[0];
-        queryResult[1] = queryResult32[1];
-        queryResult[2] = (uint64_t)(int64_t)(int32_t)queryResult32[2]; // the status is signed
-    } else
-        vkResult = vk.GetQueryPoolResults(m_Device, m_EncodeFeedbackQueryPool, queryIndex, 1, sizeof(queryResult), queryResult, sizeof(queryResult), VK_QUERY_RESULT_64_BIT | VK_QUERY_RESULT_WITH_STATUS_BIT_KHR);
-
-    NRI_RETURN_ON_BAD_VKRESULT(&m_Device, vkResult, "vkGetQueryPoolResults");
-
-    FillVideoEncodeFeedback(feedback, queryResult);
-    ClearEncodeFeedbackQuery(queryIndex);
-
-    return Result::SUCCESS;
-}
-
-NRI_INLINE Result VideoSessionVK::GetEncodeAV1DecodeInfo(BufferVK& resolvedMetadataReadback, uint64_t resolvedMetadataOffset, const VideoAV1EncodeDecodeInfoDesc& desc, VideoAV1EncodeDecodeInfo& info) {
-    MaybeUnused(resolvedMetadataReadback, resolvedMetadataOffset);
-
-    if (!desc.feedback || desc.feedback->errorFlags || !desc.feedback->encodedBitstreamWrittenBytes)
-        return Result::FAILURE;
-
-    if (desc.encodedPayloadHeader && desc.encodedPayloadHeaderSize)
-        return video::av1::GetEncodeDecodeInfoFromHeader(desc, info);
-
-    return Result::UNSUPPORTED;
-}
-
 Result VideoSessionVK::Create(const VideoSessionDesc& videoSessionDesc) {
     VkVideoCodecOperationFlagBitsKHR operation = GetVideoCodecOperation(videoSessionDesc);
     if (!operation || !IsVideoCodecOperationSupported(m_Device, videoSessionDesc, operation)) {
@@ -697,4 +643,58 @@ Result VideoSessionVK::Create(const VideoSessionDesc& videoSessionDesc) {
     m_Desc = videoSessionDesc;
     m_Desc.maxReferenceNum = maxDpbSlots ? maxDpbSlots - 1 : 0;
     return Result::SUCCESS;
+}
+
+NRI_INLINE Result VideoSessionVK::GetEncodeFeedback(BufferVK& resolvedMetadataReadback, uint64_t resolvedMetadataOffset, VideoEncodeFeedback& feedback) {
+    if (m_EncodeFeedbackQueryPool == VK_NULL_HANDLE)
+        return Result::UNSUPPORTED;
+
+    constexpr uint64_t queryPayloadSize = sizeof(uint32_t);
+    uint64_t queryPayloadOffset = resolvedMetadataOffset + sizeof(VideoEncodeFeedback);
+    NRI_CHECK(resolvedMetadataReadback.GetMappedMemory(), "'resolvedMetadataReadback' must be CPU-visible");
+
+    const uint8_t* queryPayload = (const uint8_t*)resolvedMetadataReadback.Map(queryPayloadOffset, queryPayloadSize);
+    if (!queryPayload)
+        return Result::FAILURE;
+
+    uint32_t queryIndex = *(const uint32_t*)queryPayload;
+    if (queryIndex >= VIDEO_ENCODE_FEEDBACK_QUERY_NUM)
+        return Result::FAILURE;
+
+    const EncodeFeedbackPayloadReadback& payloadReadback = m_EncodeFeedbackPayloadReadbacks[queryIndex];
+    if (!payloadReadback.active || !payloadReadback.resolvedByCommand)
+        return Result::FAILURE;
+
+    // WORKAROUND: host readback (see "CommandBufferVK::ResolveVideoEncodeFeedback")
+    uint64_t queryResult[3] = {};
+    const auto& vk = m_Device.GetDispatchTable();
+    VkResult vkResult = VK_SUCCESS;
+    if (m_Device.GetDesc().adapterDesc.vendor == Vendor::NVIDIA) {
+        // WORKAROUND: NVIDIA (610.57) packs the offset and the size as 32-bit values with "64_BIT", read them as 32-bit ("bitstreamSizeMax" keeps them in range)
+        uint32_t queryResult32[3] = {};
+        vkResult = vk.GetQueryPoolResults(m_Device, m_EncodeFeedbackQueryPool, queryIndex, 1, sizeof(queryResult32), queryResult32, sizeof(queryResult32), VK_QUERY_RESULT_WITH_STATUS_BIT_KHR);
+        queryResult[0] = queryResult32[0];
+        queryResult[1] = queryResult32[1];
+        queryResult[2] = (uint64_t)(int64_t)(int32_t)queryResult32[2]; // the status is signed
+    } else
+        vkResult = vk.GetQueryPoolResults(m_Device, m_EncodeFeedbackQueryPool, queryIndex, 1, sizeof(queryResult), queryResult, sizeof(queryResult), VK_QUERY_RESULT_64_BIT | VK_QUERY_RESULT_WITH_STATUS_BIT_KHR);
+
+    NRI_RETURN_ON_BAD_VKRESULT(&m_Device, vkResult, "vkGetQueryPoolResults");
+
+    FillVideoEncodeFeedback(feedback, queryResult);
+    ClearEncodeFeedbackQuery(queryIndex);
+
+    return Result::SUCCESS;
+}
+
+NRI_INLINE Result VideoSessionVK::GetEncodeAV1DecodeInfo(BufferVK& resolvedMetadataReadback, uint64_t resolvedMetadataOffset, const VideoAV1EncodeDecodeInfoDesc& desc, VideoAV1EncodeDecodeInfo& info) {
+    MaybeUnused(resolvedMetadataReadback, resolvedMetadataOffset);
+
+    if (!desc.feedback || desc.feedback->errorFlags || !desc.feedback->encodedBitstreamWrittenBytes)
+        return Result::FAILURE;
+
+    if (desc.encodedPayloadHeader && desc.encodedPayloadHeaderSize)
+        return video::av1::GetEncodeDecodeInfoFromHeader(desc, info);
+
+    return Result::UNSUPPORTED;
 }

@@ -5,11 +5,6 @@
 namespace nri {
 
 struct MemoryMetal final : public DebugNameBase {
-    inline MemoryMetal(DeviceMetal& device) : m_Device(device) {
-    }
-
-    ~MemoryMetal();
-
     inline DeviceMetal& GetDevice() const {
         return m_Device;
     }
@@ -22,7 +17,15 @@ struct MemoryMetal final : public DebugNameBase {
         return m_Location;
     }
 
+    inline MemoryMetal(DeviceMetal& device) : m_Device(device) {
+    }
+
+    ~MemoryMetal();
+
     Result Create(const AllocateMemoryDesc& desc);
+
+    // DebugNameBase
+
     void SetDebugName(const char* name) NRI_DEBUG_NAME_OVERRIDE;
 
 private:

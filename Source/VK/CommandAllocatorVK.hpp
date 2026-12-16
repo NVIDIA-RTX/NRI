@@ -32,16 +32,16 @@ NRI_INLINE void CommandAllocatorVK::SetDebugName(const char* name) {
     m_Device.SetDebugNameToTrivialObject(VK_OBJECT_TYPE_COMMAND_POOL, (uint64_t)m_Handle, name);
 }
 
-NRI_INLINE Result CommandAllocatorVK::CreateCommandBuffer(CommandBuffer*& commandBuffer) {
-    ExclusiveScope lock(m_Lock);
-
-    return m_Device.CreateImplementation<CommandBufferVK>(commandBuffer, m_Handle, m_Type);
-}
-
 NRI_INLINE void CommandAllocatorVK::Reset() {
     ExclusiveScope lock(m_Lock);
 
     const auto& vk = m_Device.GetDispatchTable();
     VkResult vkResult = vk.ResetCommandPool(m_Device, m_Handle, (VkCommandPoolResetFlags)0);
     NRI_RETURN_VOID_ON_BAD_VKRESULT(&m_Device, vkResult, "vkResetCommandPool");
+}
+
+NRI_INLINE Result CommandAllocatorVK::CreateCommandBuffer(CommandBuffer*& commandBuffer) {
+    ExclusiveScope lock(m_Lock);
+
+    return m_Device.CreateImplementation<CommandBufferVK>(commandBuffer, m_Handle, m_Type);
 }

@@ -52,103 +52,6 @@ static inline StageBits GetShaderVisibility(StageBits shaderStages, StageBits pi
     return (StageBits)(GetEffectiveShaderStages(shaderStages, pipelineLayoutShaderStages) & pipelineLayoutShaderStages);
 }
 
-Result PipelineLayoutD3D11::Create(const PipelineLayoutDesc& pipelineLayoutDescInput) {
-    PipelineLayoutDesc pipelineLayoutDesc = pipelineLayoutDescInput;
-    pipelineLayoutDesc.shaderStages = GetEffectiveShaderStages(pipelineLayoutDesc.shaderStages);
-
-    // Descriptor sets
-    for (uint32_t i = 0; i < pipelineLayoutDesc.descriptorSetNum; i++) {
-        const DescriptorSetDesc& set = pipelineLayoutDesc.descriptorSets[i];
-
-        BindingSet bindingSet = {};
-        bindingSet.startRange = (uint32_t)m_BindingRanges.size();
-
-        // Descriptor ranges
-        for (uint32_t j = 0; j < set.rangeNum; j++) {
-            const DescriptorRangeDesc& range = set.ranges[j];
-
-            // Add binding range
-            BindingRange bindingRange = {};
-            bindingRange.baseSlot = range.baseRegisterIndex;
-            bindingRange.descriptorOffset = bindingSet.descriptorNum;
-            bindingRange.descriptorNum = range.descriptorNum;
-            bindingRange.descriptorType = GetDescriptorTypeIndex(range.descriptorType);
-            bindingRange.shaderStages = GetShaderVisibility(range.shaderStages, pipelineLayoutDesc.shaderStages);
-
-            m_BindingRanges.push_back(bindingRange);
-
-            bindingSet.descriptorNum += bindingRange.descriptorNum;
-        }
-
-        bindingSet.endRange = (uint32_t)m_BindingRanges.size();
-
-        // Add binding set
-        m_BindingSets.push_back(bindingSet);
-    }
-
-    // Root constants
-    for (uint32_t i = 0; i < pipelineLayoutDesc.rootConstantNum; i++) {
-        const RootConstantDesc& rootConstantDesc = pipelineLayoutDesc.rootConstants[i];
-
-        ConstantBuffer cb = {};
-        cb.shaderStages = GetShaderVisibility(rootConstantDesc.shaderStages, pipelineLayoutDesc.shaderStages);
-        cb.slot = rootConstantDesc.registerIndex;
-
-        D3D11_BUFFER_DESC desc = {};
-        desc.Usage = D3D11_USAGE_DEFAULT;
-        desc.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
-        desc.ByteWidth = Align(rootConstantDesc.size, 16);
-
-        HRESULT hr = m_Device->CreateBuffer(&desc, nullptr, &cb.buffer);
-        NRI_RETURN_ON_BAD_HRESULT(&m_Device, hr, "ID3D11Device::CreateBuffer");
-
-        m_ConstantBuffers.push_back(cb);
-    }
-
-    // Root descriptors
-    m_RootBindingOffset = (uint32_t)m_BindingSets.size();
-
-    for (uint32_t i = 0; i < pipelineLayoutDesc.rootDescriptorNum; i++) {
-        const RootDescriptorDesc& rootDescriptorSetDesc = pipelineLayoutDesc.rootDescriptors[i];
-
-        BindingSet bindingSet = {};
-        bindingSet.startRange = (uint32_t)m_BindingRanges.size();
-
-        BindingRange bindingRange = {};
-        bindingRange.baseSlot = rootDescriptorSetDesc.registerIndex;
-        bindingRange.descriptorOffset = 0;
-        bindingRange.descriptorNum = 1;
-        bindingRange.descriptorType = GetDescriptorTypeIndex(rootDescriptorSetDesc.descriptorType);
-        bindingRange.shaderStages = GetShaderVisibility(rootDescriptorSetDesc.shaderStages, pipelineLayoutDesc.shaderStages);
-        m_BindingRanges.push_back(bindingRange);
-
-        bindingSet.descriptorNum = 1;
-        bindingSet.endRange = (uint32_t)m_BindingRanges.size();
-
-        // Add binding set
-        m_BindingSets.push_back(bindingSet);
-    }
-
-    // Root samplers
-    for (uint32_t i = 0; i < pipelineLayoutDesc.rootSamplerNum; i++) {
-        const RootSamplerDesc& rootSamplerDesc = pipelineLayoutDesc.rootSamplers[i];
-
-        RootSampler ss = {};
-        ss.slot = rootSamplerDesc.registerIndex;
-        ss.shaderStages = GetShaderVisibility(rootSamplerDesc.shaderStages, pipelineLayoutDesc.shaderStages);
-
-        D3D11_SAMPLER_DESC desc = {};
-        FillSamplerDesc(rootSamplerDesc.desc, desc);
-
-        HRESULT hr = m_Device->CreateSamplerState(&desc, &ss.sampler);
-        NRI_RETURN_ON_BAD_HRESULT(&m_Device, hr, "ID3D11Device::CreateSamplerState");
-
-        m_RootSamplers.push_back(ss);
-    }
-
-    return Result::SUCCESS;
-}
-
 void PipelineLayoutD3D11::Bind(ID3D11DeviceContextBest* deferredContext) {
     for (size_t i = 0; i < m_ConstantBuffers.size(); i++) {
         const ConstantBuffer& cb = m_ConstantBuffers[i];
@@ -288,4 +191,101 @@ void PipelineLayoutD3D11::SetDescriptorSet(BindPoint bindPoint, BindingState& cu
         ID3D11UnorderedAccessView** storages = num ? currentBindingState.graphicsStorageDescriptors.data() : nullptr;
         deferredContext->OMSetRenderTargetsAndUnorderedAccessViews(D3D11_KEEP_RENDER_TARGETS_AND_DEPTH_STENCIL, nullptr, nullptr, 0, (uint32_t)num, storages, nullptr);
     }
+}
+
+Result PipelineLayoutD3D11::Create(const PipelineLayoutDesc& pipelineLayoutDescInput) {
+    PipelineLayoutDesc pipelineLayoutDesc = pipelineLayoutDescInput;
+    pipelineLayoutDesc.shaderStages = GetEffectiveShaderStages(pipelineLayoutDesc.shaderStages);
+
+    // Descriptor sets
+    for (uint32_t i = 0; i < pipelineLayoutDesc.descriptorSetNum; i++) {
+        const DescriptorSetDesc& set = pipelineLayoutDesc.descriptorSets[i];
+
+        BindingSet bindingSet = {};
+        bindingSet.startRange = (uint32_t)m_BindingRanges.size();
+
+        // Descriptor ranges
+        for (uint32_t j = 0; j < set.rangeNum; j++) {
+            const DescriptorRangeDesc& range = set.ranges[j];
+
+            // Add binding range
+            BindingRange bindingRange = {};
+            bindingRange.baseSlot = range.baseRegisterIndex;
+            bindingRange.descriptorOffset = bindingSet.descriptorNum;
+            bindingRange.descriptorNum = range.descriptorNum;
+            bindingRange.descriptorType = GetDescriptorTypeIndex(range.descriptorType);
+            bindingRange.shaderStages = GetShaderVisibility(range.shaderStages, pipelineLayoutDesc.shaderStages);
+
+            m_BindingRanges.push_back(bindingRange);
+
+            bindingSet.descriptorNum += bindingRange.descriptorNum;
+        }
+
+        bindingSet.endRange = (uint32_t)m_BindingRanges.size();
+
+        // Add binding set
+        m_BindingSets.push_back(bindingSet);
+    }
+
+    // Root constants
+    for (uint32_t i = 0; i < pipelineLayoutDesc.rootConstantNum; i++) {
+        const RootConstantDesc& rootConstantDesc = pipelineLayoutDesc.rootConstants[i];
+
+        ConstantBuffer cb = {};
+        cb.shaderStages = GetShaderVisibility(rootConstantDesc.shaderStages, pipelineLayoutDesc.shaderStages);
+        cb.slot = rootConstantDesc.registerIndex;
+
+        D3D11_BUFFER_DESC desc = {};
+        desc.Usage = D3D11_USAGE_DEFAULT;
+        desc.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
+        desc.ByteWidth = Align(rootConstantDesc.size, 16);
+
+        HRESULT hr = m_Device->CreateBuffer(&desc, nullptr, &cb.buffer);
+        NRI_RETURN_ON_BAD_HRESULT(&m_Device, hr, "ID3D11Device::CreateBuffer");
+
+        m_ConstantBuffers.push_back(cb);
+    }
+
+    // Root descriptors
+    m_RootBindingOffset = (uint32_t)m_BindingSets.size();
+
+    for (uint32_t i = 0; i < pipelineLayoutDesc.rootDescriptorNum; i++) {
+        const RootDescriptorDesc& rootDescriptorSetDesc = pipelineLayoutDesc.rootDescriptors[i];
+
+        BindingSet bindingSet = {};
+        bindingSet.startRange = (uint32_t)m_BindingRanges.size();
+
+        BindingRange bindingRange = {};
+        bindingRange.baseSlot = rootDescriptorSetDesc.registerIndex;
+        bindingRange.descriptorOffset = 0;
+        bindingRange.descriptorNum = 1;
+        bindingRange.descriptorType = GetDescriptorTypeIndex(rootDescriptorSetDesc.descriptorType);
+        bindingRange.shaderStages = GetShaderVisibility(rootDescriptorSetDesc.shaderStages, pipelineLayoutDesc.shaderStages);
+        m_BindingRanges.push_back(bindingRange);
+
+        bindingSet.descriptorNum = 1;
+        bindingSet.endRange = (uint32_t)m_BindingRanges.size();
+
+        // Add binding set
+        m_BindingSets.push_back(bindingSet);
+    }
+
+    // Root samplers
+    for (uint32_t i = 0; i < pipelineLayoutDesc.rootSamplerNum; i++) {
+        const RootSamplerDesc& rootSamplerDesc = pipelineLayoutDesc.rootSamplers[i];
+
+        RootSampler ss = {};
+        ss.slot = rootSamplerDesc.registerIndex;
+        ss.shaderStages = GetShaderVisibility(rootSamplerDesc.shaderStages, pipelineLayoutDesc.shaderStages);
+
+        D3D11_SAMPLER_DESC desc = {};
+        FillSamplerDesc(rootSamplerDesc.desc, desc);
+
+        HRESULT hr = m_Device->CreateSamplerState(&desc, &ss.sampler);
+        NRI_RETURN_ON_BAD_HRESULT(&m_Device, hr, "ID3D11Device::CreateSamplerState");
+
+        m_RootSamplers.push_back(ss);
+    }
+
+    return Result::SUCCESS;
 }

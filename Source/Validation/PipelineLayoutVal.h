@@ -5,8 +5,6 @@
 namespace nri {
 
 struct PipelineLayoutVal final : public ObjectVal {
-    PipelineLayoutVal(DeviceVal& device, PipelineLayout* pipelineLayout, const PipelineLayoutDesc& pipelineLayoutDesc);
-
     inline PipelineLayout* GetImpl() const {
         return (PipelineLayout*)m_Impl;
     }
@@ -14,6 +12,8 @@ struct PipelineLayoutVal final : public ObjectVal {
     inline const PipelineLayoutDesc& GetPipelineLayoutDesc() const {
         return m_PipelineLayoutDesc;
     }
+
+    PipelineLayoutVal(DeviceVal& device, PipelineLayout* pipelineLayout, const PipelineLayoutDesc& pipelineLayoutDesc);
 
 private:
     PipelineLayoutDesc m_PipelineLayoutDesc = {}; // .natvis

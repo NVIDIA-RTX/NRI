@@ -14,13 +14,14 @@ struct HelperDataUpload {
     Result UploadData(const TextureUploadDesc* textureDataDescs, uint32_t textureDataDescNum, const BufferUploadDesc* bufferDataDescs, uint32_t bufferDataDescNum);
 
 private:
+    bool CopyBufferContent(const BufferUploadDesc& bufferDataDesc, uint64_t& bufferContentOffset);
     Result Create(const TextureUploadDesc* textureUploadDescs, uint32_t textureUploadDescNum, const BufferUploadDesc* bufferUploadDescs, uint32_t bufferUploadDescNum);
     Result UploadTextures(const TextureUploadDesc* textureDataDescs, uint32_t textureDataDescNum);
     Result UploadBuffers(const BufferUploadDesc* bufferDataDescs, uint32_t bufferDataDescNum);
     Result EndCommandBuffersAndSubmit();
     Result CopyTextureContent(const TextureUploadDesc& textureDataDesc, Dim_t& layerOffset, Dim_t& mipOffset, bool& isComplete);
-    bool CopyBufferContent(const BufferUploadDesc& bufferDataDesc, uint64_t& bufferContentOffset);
 
+private:
     const CoreInterface& m_iCore;
     Device& m_Device;
     Queue& m_Queue;
@@ -36,9 +37,8 @@ private:
 
 struct HelperDeviceMemoryAllocator {
     HelperDeviceMemoryAllocator(const CoreInterface& NRI, Device& device);
-
-    uint32_t CalculateAllocationNumber(const ResourceGroupDesc& resourceGroupDesc);
     Result AllocateAndBindMemory(const ResourceGroupDesc& resourceGroupDesc, Memory** allocations);
+    uint32_t CalculateAllocationNumber(const ResourceGroupDesc& resourceGroupDesc);
 
 private:
     struct MemoryHeap {
@@ -53,21 +53,21 @@ private:
         MemoryType type = 0;
     };
 
-    Result TryToAllocateAndBindMemory(const ResourceGroupDesc& resourceGroupDesc, Memory** allocations, size_t& allocationNum);
-    Result ProcessDedicatedResources(const ResourceGroupDesc& resourceGroupDesc, Memory** allocations, size_t& allocationNum);
-    MemoryHeap& FindOrCreateHeap(const MemoryDesc& memoryDesc, uint64_t preferredMemorySize);
     void GroupByMemoryType(MemoryLocation memoryLocation, const ResourceGroupDesc& resourceGroupDesc);
     void FillMemoryBindingDescs(Buffer* const* buffers, const uint64_t* bufferOffsets, uint32_t bufferNum, Memory& memory);
     void FillMemoryBindingDescs(Texture* const* texture, const uint64_t* textureOffsets, uint32_t textureNum, Memory& memory);
+    Result TryToAllocateAndBindMemory(const ResourceGroupDesc& resourceGroupDesc, Memory** allocations, size_t& allocationNum);
+    Result ProcessDedicatedResources(const ResourceGroupDesc& resourceGroupDesc, Memory** allocations, size_t& allocationNum);
+    MemoryHeap& FindOrCreateHeap(const MemoryDesc& memoryDesc, uint64_t preferredMemorySize);
 
-    const CoreInterface& m_iCore;
-    Device& m_Device;
-
+private:
     Vector<MemoryHeap> m_Heaps;
     Vector<Buffer*> m_DedicatedBuffers;
     Vector<Texture*> m_DedicatedTextures;
     Vector<BindBufferMemoryDesc> m_BufferBindingDescs;
     Vector<BindTextureMemoryDesc> m_TextureBindingDescs;
+    const CoreInterface& m_iCore;
+    Device& m_Device;
 };
 
 } // namespace nri

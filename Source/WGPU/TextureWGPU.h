@@ -5,12 +5,6 @@
 namespace nri {
 
 struct TextureWGPU final : public DebugNameBase {
-    inline TextureWGPU(DeviceWGPU& device)
-        : m_Device(device) {
-    }
-
-    ~TextureWGPU();
-
     inline operator WGPUTexture() const {
         return m_Texture;
     }
@@ -31,15 +25,19 @@ struct TextureWGPU final : public DebugNameBase {
         return m_IsSurfaceTexture;
     }
 
-    Result Create(const TextureDesc& textureDesc);
+    inline TextureWGPU(DeviceWGPU& device)
+        : m_Device(device) {
+    }
+
+    ~TextureWGPU();
+
     void SetSurfaceTexture(WGPUTexture texture, Format format, Dim_t width, Dim_t height);
     void DetachSurfaceTexture();
+    Result Create(const TextureDesc& textureDesc);
 
-    //================================================================================================================
     // DebugNameBase
-    //================================================================================================================
 
-    void SetDebugName(const char* name) NRI_DEBUG_NAME_OVERRIDE {
+    inline void SetDebugName(const char* name) NRI_DEBUG_NAME_OVERRIDE {
         MaybeUnused(name);
     }
 
@@ -47,10 +45,10 @@ private:
     void Release();
 
 private:
+    TextureDesc m_Desc = {};
     DeviceWGPU& m_Device;
     WGPUTexture m_Texture = nullptr;
     uint64_t m_Version = 1;
-    TextureDesc m_Desc = {};
     bool m_OwnsTexture = true;
     bool m_IsSurfaceTexture = false;
 };

@@ -5,10 +5,6 @@
 namespace nri {
 
 struct BufferVK final : public DebugNameBase {
-    inline BufferVK(DeviceVK& device)
-        : m_Device(device) {
-    }
-
     inline VkBuffer GetHandle() const {
         return m_Handle;
     }
@@ -37,8 +33,17 @@ struct BufferVK final : public DebugNameBase {
         return m_NonCoherentDeviceMemory != VK_NULL_HANDLE;
     }
 
+    inline bool IsConcurrent() const {
+        return m_IsConcurrent;
+    }
+
+    inline BufferVK(DeviceVK& device)
+        : m_Device(device) {
+    }
+
     ~BufferVK();
 
+    void GetMemoryDesc(MemoryLocation memoryLocation, MemoryDesc& memoryDesc) const;
     Result Create(const BufferDesc& bufferDesc);
     Result Create(const BufferVKDesc& bufferVKDesc);
     Result CreateDescriptorHeap(uint64_t size, uint64_t alignment);
@@ -47,23 +52,14 @@ struct BufferVK final : public DebugNameBase {
     Result BindMemory(MemoryVK& memory, uint64_t offset, bool bindMemory);
     Result GetSharedHandle(SharedHandle& sharedHandle) const;
 
-    inline bool IsConcurrent() const {
-        return m_IsConcurrent;
-    }
-    void GetMemoryDesc(MemoryLocation memoryLocation, MemoryDesc& memoryDesc) const;
-
-    //================================================================================================================
     // DebugNameBase
-    //================================================================================================================
 
     void SetDebugName(const char* name) NRI_DEBUG_NAME_OVERRIDE;
 
-    //================================================================================================================
     // NRI
-    //================================================================================================================
 
-    void* Map(uint64_t offset, uint64_t size);
     void Unmap();
+    void* Map(uint64_t offset, uint64_t size);
 
 private:
     void UpdateDeviceAddress();
@@ -71,21 +67,22 @@ private:
     void FillCreateInfo(VkBufferCreateInfo& info) const;
     VkMappedMemoryRange GetNonCoherentMappedMemoryRange(uint64_t offset, uint64_t size) const;
 
+private:
+    BufferDesc m_Desc = {};
     DeviceVK& m_Device;
     VkBuffer m_Handle = VK_NULL_HANDLE;
     VkDeviceAddress m_DeviceAddress = 0;
-    uint32_t m_SparseAlignment = 0; // sparse buffers
     uint8_t* m_MappedMemory = nullptr;
     VkDeviceMemory m_NonCoherentDeviceMemory = VK_NULL_HANDLE;
     uint64_t m_NonCoherentDeviceMemoryOffset = 0;
     uint64_t m_MappedMemoryRangeSize = 0;
     uint64_t m_MappedMemoryRangeOffset = 0;
-    BufferDesc m_Desc = {};
     VmaAllocation m_VmaAllocation = nullptr;
     VkDeviceMemory m_SharedMemory = VK_NULL_HANDLE;
     uint64_t m_SharedSize = 0;
     mutable void* m_SharedHandle = nullptr; // Win32: the one export of "m_SharedMemory", duplicated for each "GetSharedHandle"
     uint64_t m_MemoryAlignment = 1;
+    uint32_t m_SparseAlignment = 0; // sparse buffers
     bool m_OwnsNativeObjects = true;
     bool m_IsDescriptorHeap = false;
     bool m_IsConcurrent = false; // TODO: sharing mode is unknown for wrapped buffers

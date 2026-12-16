@@ -85,15 +85,7 @@ NRI_INLINE void Read(PushBuffer& pushBuffer, size_t& i, T*& data, uint32_t& num)
     i += GetElementNum(sizeof(T) * num);
 }
 
-//================================================================================================================
 // CommandBufferBase
-//================================================================================================================
-
-Result CommandBufferEmuD3D11::Create(ID3D11DeviceContext*) {
-    m_PushBuffer.reserve(256);
-
-    return Result::SUCCESS;
-}
 
 void CommandBufferEmuD3D11::Submit() {
     CommandBufferD3D11 commandBuffer(m_Device);
@@ -479,16 +471,8 @@ void CommandBufferEmuD3D11::Submit() {
     }
 }
 
-NRI_INLINE Result CommandBufferEmuD3D11::Begin(const DescriptorPool* descriptorPool) {
-    m_PushBuffer.clear();
-    Push(m_PushBuffer, BEGIN);
-    Push(m_PushBuffer, descriptorPool);
-
-    return Result::SUCCESS;
-}
-
-NRI_INLINE Result CommandBufferEmuD3D11::End() {
-    Push(m_PushBuffer, END);
+Result CommandBufferEmuD3D11::Create(ID3D11DeviceContext*) {
+    m_PushBuffer.reserve(256);
 
     return Result::SUCCESS;
 }
@@ -738,4 +722,18 @@ NRI_INLINE void CommandBufferEmuD3D11::Annotation(const char* name, uint32_t bgr
     Push(m_PushBuffer, ANNOTATION);
     Push(m_PushBuffer, name, len);
     Push(m_PushBuffer, bgra);
+}
+
+NRI_INLINE Result CommandBufferEmuD3D11::Begin(const DescriptorPool* descriptorPool) {
+    m_PushBuffer.clear();
+    Push(m_PushBuffer, BEGIN);
+    Push(m_PushBuffer, descriptorPool);
+
+    return Result::SUCCESS;
+}
+
+NRI_INLINE Result CommandBufferEmuD3D11::End() {
+    Push(m_PushBuffer, END);
+
+    return Result::SUCCESS;
 }

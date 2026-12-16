@@ -15,9 +15,6 @@ struct PendingTextureReadbackD3D11 {
 };
 
 struct CommandBufferD3D11 final : public CommandBufferBase {
-    CommandBufferD3D11(DeviceD3D11& device);
-    ~CommandBufferD3D11();
-
     inline DeviceD3D11& GetDevice() const {
         return m_Device;
     }
@@ -29,18 +26,17 @@ struct CommandBufferD3D11 final : public CommandBufferBase {
         m_RenderTargetNum = 0;
     }
 
-    //================================================================================================================
-    // DebugNameBase
-    //================================================================================================================
+    CommandBufferD3D11(DeviceD3D11& device);
+    ~CommandBufferD3D11();
 
-    void SetDebugName(const char* name) NRI_DEBUG_NAME_OVERRIDE {
+    // DebugNameBase
+
+    inline void SetDebugName(const char* name) NRI_DEBUG_NAME_OVERRIDE {
         NRI_SET_D3D_DEBUG_OBJECT_NAME(m_DeferredContext, name);
         NRI_SET_D3D_DEBUG_OBJECT_NAME(m_CommandList, name);
     }
 
-    //================================================================================================================
     // CommandBufferBase
-    //================================================================================================================
 
     inline ID3D11DeviceContextBest* GetNativeObject() const override {
         return m_DeferredContext;
@@ -50,15 +46,11 @@ struct CommandBufferD3D11 final : public CommandBufferBase {
         return m_Device.GetAllocationCallbacks();
     }
 
-    Result Create(ID3D11DeviceContext* precreatedContext) override;
     void Submit() override;
+    Result Create(ID3D11DeviceContext* precreatedContext) override;
 
-    //================================================================================================================
     // NRI
-    //================================================================================================================
 
-    Result Begin(const DescriptorPool* descriptorPool);
-    Result End();
     void SetViewports(const Viewport* viewports, uint32_t viewportNum);
     void SetScissors(const Rect* rects, uint32_t rectNum);
     void SetDepthBounds(float boundsMin, float boundsMax);
@@ -96,22 +88,25 @@ struct CommandBufferD3D11 final : public CommandBufferBase {
     void BeginAnnotation(const char* name, uint32_t bgra);
     void EndAnnotation();
     void Annotation(const char* name, uint32_t bgra);
+    Result Begin(const DescriptorPool* descriptorPool);
+    Result End();
 
 private:
     void DiscardTextureReadbacks();
 
+private:
+    BindingState m_BindingState;
+    std::array<AttachmentDescD3D11, D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT> m_RenderTargets = {};
+    SamplePositionsState m_SamplePositionsState = {};
+    Vector<PendingTextureReadbackD3D11> m_PendingTextureReadbacks;
+    Color32f m_BlendFactor = {};
     DeviceD3D11& m_Device;
     ComPtr<ID3D11DeviceContextBest> m_DeferredContext; // can be immediate to redirect data from emulation
     ComPtr<ID3D11CommandList> m_CommandList;
     ComPtr<ID3DUserDefinedAnnotation> m_Annotation;
-    Vector<PendingTextureReadbackD3D11> m_PendingTextureReadbacks;
-    std::array<AttachmentDescD3D11, D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT> m_RenderTargets = {};
     ID3D11DepthStencilView* m_DepthStencil = nullptr;
     PipelineLayoutD3D11* m_PipelineLayout = nullptr;
     PipelineD3D11* m_Pipeline = nullptr;
-    BindingState m_BindingState;
-    SamplePositionsState m_SamplePositionsState = {};
-    Color32f m_BlendFactor = {};
     float m_DepthBounds[2] = {0.0f, 1.0f};
     uint32_t m_RenderTargetNum = 0;
     BindPoint m_PipelineBindPoint = BindPoint::INHERIT;

@@ -5,14 +5,6 @@
 namespace nri {
 
 struct CommandBufferVal final : public ObjectVal {
-    CommandBufferVal(DeviceVal& device, CommandBuffer* commandBuffer, QueueType queueType, bool isWrapped)
-        : ObjectVal(device, commandBuffer)
-        , m_DescriptorSets(device.GetStdAllocator())
-        , m_QueueType(queueType)
-        , m_IsRecordingStarted(isWrapped)
-        , m_IsWrapped(isWrapped) {
-    }
-
     inline CommandBuffer* GetImpl() const {
         return (CommandBuffer*)m_Impl;
     }
@@ -38,12 +30,16 @@ struct CommandBufferVal final : public ObjectVal {
             descriptorSet = nullptr;
     }
 
-    //================================================================================================================
-    // NRI
-    //================================================================================================================
+    inline CommandBufferVal(DeviceVal& device, CommandBuffer* commandBuffer, QueueType queueType, bool isWrapped)
+        : ObjectVal(device, commandBuffer)
+        , m_DescriptorSets(device.GetStdAllocator())
+        , m_QueueType(queueType)
+        , m_IsRecordingStarted(isWrapped)
+        , m_IsWrapped(isWrapped) {
+    }
 
-    Result Begin(const DescriptorPool* descriptorPool);
-    Result End();
+    // NRI
+
     void SetViewports(const Viewport* viewports, uint32_t viewportNum);
     void SetScissors(const Rect* rects, uint32_t rectNum);
     void SetDepthBounds(float boundsMin, float boundsMax);
@@ -99,6 +95,8 @@ struct CommandBufferVal final : public ObjectVal {
     void DecodeVideo(const VideoDecodeDesc& videoDecodeDesc);
     void EncodeVideo(const VideoEncodeDesc& videoEncodeDesc);
     void ResolveVideoEncodeFeedback(VideoSession& videoSession, Buffer& resolvedMetadata, uint64_t resolvedMetadataOffset);
+    Result Begin(const DescriptorPool* descriptorPool);
+    Result End();
 
 private:
     std::array<DescriptorVal*, 16> m_RenderTargets = {};

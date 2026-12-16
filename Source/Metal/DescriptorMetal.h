@@ -8,20 +8,21 @@ struct DescriptorMetal final : public DebugNameBase {
     DescriptorMetal(DeviceMetal& device);
     ~DescriptorMetal();
 
+    void WriteEntry(void* dst) const;
     Result Create(const BufferViewDesc& desc);
     Result Create(const TextureViewDesc& desc);
     Result Create(const SamplerDesc& desc);
     Result Create(const AccelerationStructureMetal& accelerationStructure);
-
+    Format GetFormat() const; // texture or typed buffer view format
+    uint64_t GetBufferOffset() const;
+    uint64_t GetBufferSize() const;
+    uint64_t GetNativeObject() const;
     DeviceMetal& GetDevice() const;
     MTL::Buffer* GetBuffer() const;
     MTL::Texture* GetTexture() const;
-    uint64_t GetBufferOffset() const;
-    uint64_t GetBufferSize() const;
     const TextureViewDesc& GetTextureViewDesc() const;
-    uint64_t GetNativeObject() const;
-    Format GetFormat() const; // texture or typed buffer view format
-    void WriteEntry(void* dst) const;
+
+    // DebugNameBase
 
     void SetDebugName(const char* name) NRI_DEBUG_NAME_OVERRIDE;
 

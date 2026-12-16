@@ -5,11 +5,6 @@
 namespace nri {
 
 struct QueueVal final : public ObjectVal {
-    inline QueueVal(DeviceVal& device, Queue* queue, QueueType queueType)
-        : ObjectVal(device, queue)
-        , m_QueueType(queueType) {
-    }
-
     inline Queue* GetImpl() const {
         return (Queue*)m_Impl;
     }
@@ -22,9 +17,12 @@ struct QueueVal final : public ObjectVal {
         return m_Device.GetCoreInterfaceImpl().GetQueueNativeObject(GetImpl());
     }
 
-    //================================================================================================================
+    inline QueueVal(DeviceVal& device, Queue* queue, QueueType queueType)
+        : ObjectVal(device, queue)
+        , m_QueueType(queueType) {
+    }
+
     // NRI
-    //================================================================================================================
 
     void BeginAnnotation(const char* name, uint32_t bgra);
     void EndAnnotation();
@@ -37,6 +35,7 @@ struct QueueVal final : public ObjectVal {
 private:
     Result ValidateTileMemory(const MemoryVal& memoryVal, MemoryType resourceMemoryType, uint64_t memoryOffset, uint64_t tileNum);
 
+private:
     QueueType m_QueueType = QueueType::MAX_NUM;
 };
 

@@ -5,10 +5,6 @@
 namespace nri {
 
 struct PipelineVK final : public DebugNameBase {
-    inline PipelineVK(DeviceVK& device)
-        : m_Device(device) {
-    }
-
     inline operator VkPipeline() const {
         return m_Handle;
     }
@@ -25,6 +21,10 @@ struct PipelineVK final : public DebugNameBase {
         return m_DepthBias;
     }
 
+    inline PipelineVK(DeviceVK& device)
+        : m_Device(device) {
+    }
+
     ~PipelineVK();
 
     Result Create(const GraphicsPipelineDesc& graphicsPipelineDesc);
@@ -32,15 +32,11 @@ struct PipelineVK final : public DebugNameBase {
     Result Create(const RayTracingPipelineDesc& rayTracingPipelineDesc);
     Result Create(const PipelineVKDesc& pipelineVKDesc);
 
-    //================================================================================================================
     // DebugNameBase
-    //================================================================================================================
 
     void SetDebugName(const char* name) NRI_DEBUG_NAME_OVERRIDE;
 
-    //================================================================================================================
     // NRI
-    //================================================================================================================
 
     Result WriteShaderGroupIdentifiers(uint32_t baseShaderGroupIndex, uint32_t shaderGroupNum, uint32_t dstStride, void* dst) const;
 
@@ -50,8 +46,8 @@ private:
 private:
     DeviceVK& m_Device;
     VkPipeline m_Handle = VK_NULL_HANDLE;
-    VkPipelineBindPoint m_BindPoint = VK_PIPELINE_BIND_POINT_MAX_ENUM;
     DepthBiasDesc m_DepthBias = {};
+    VkPipelineBindPoint m_BindPoint = VK_PIPELINE_BIND_POINT_MAX_ENUM;
     bool m_OwnsNativeObjects = true;
 };
 

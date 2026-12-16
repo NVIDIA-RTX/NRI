@@ -5,6 +5,39 @@ BufferD3D11::~BufferD3D11() {
         Destroy(textureReadback.texture);
 }
 
+void BufferD3D11::AddTextureReadback(TextureReadbackD3D11& textureReadback) {
+    MultiThreadProtection mutiThreadProtection(m_Device);
+
+    m_TextureReadbacks.push_back(textureReadback);
+    textureReadback.texture = nullptr;
+}
+
+Result BufferD3D11::Create(const BufferDesc& bufferDesc) {
+    m_Desc = bufferDesc;
+
+    if (m_Desc.usage & BufferUsageBits::SPARSE)
+        return Allocate(MemoryLocation::DEVICE, 0.0f);
+
+    return Result::SUCCESS;
+}
+
+Result BufferD3D11::Create(const BufferD3D11Desc& bufferD3D11Desc) {
+    if (bufferD3D11Desc.desc)
+        m_Desc = *bufferD3D11Desc.desc;
+    else if (!GetBufferDesc(bufferD3D11Desc, m_Desc))
+        return Result::INVALID_ARGUMENT;
+
+    m_Buffer = (ID3D11Buffer*)bufferD3D11Desc.d3d11Resource;
+
+    D3D11_BUFFER_DESC desc = {};
+    m_Buffer->GetDesc(&desc);
+
+    if (desc.MiscFlags & D3D11_RESOURCE_MISC_TILED)
+        m_Desc.usage |= BufferUsageBits::SPARSE;
+
+    return Result::SUCCESS;
+}
+
 Result BufferD3D11::Allocate(MemoryLocation memoryLocation, float priority) {
     NRI_CHECK(!m_Buffer, "Unexpected");
 
@@ -66,37 +99,10 @@ Result BufferD3D11::Allocate(MemoryLocation memoryLocation, float priority) {
     return Result::SUCCESS;
 }
 
-Result BufferD3D11::Create(const BufferDesc& bufferDesc) {
-    m_Desc = bufferDesc;
-
-    if (m_Desc.usage & BufferUsageBits::SPARSE)
-        return Allocate(MemoryLocation::DEVICE, 0.0f);
-
-    return Result::SUCCESS;
-}
-
-Result BufferD3D11::Create(const BufferD3D11Desc& bufferD3D11Desc) {
-    if (bufferD3D11Desc.desc)
-        m_Desc = *bufferD3D11Desc.desc;
-    else if (!GetBufferDesc(bufferD3D11Desc, m_Desc))
-        return Result::INVALID_ARGUMENT;
-
-    m_Buffer = (ID3D11Buffer*)bufferD3D11Desc.d3d11Resource;
-
-    D3D11_BUFFER_DESC desc = {};
-    m_Buffer->GetDesc(&desc);
-
-    if (desc.MiscFlags & D3D11_RESOURCE_MISC_TILED)
-        m_Desc.usage |= BufferUsageBits::SPARSE;
-
-    return Result::SUCCESS;
-}
-
-void BufferD3D11::AddTextureReadback(TextureReadbackD3D11& textureReadback) {
+NRI_INLINE void BufferD3D11::Unmap() {
     MultiThreadProtection mutiThreadProtection(m_Device);
 
-    m_TextureReadbacks.push_back(textureReadback);
-    textureReadback.texture = nullptr;
+    m_Device.GetImmediateContext()->Unmap(m_Buffer, 0);
 }
 
 NRI_INLINE void* BufferD3D11::Map(uint64_t offset) {
@@ -162,10 +168,4 @@ NRI_INLINE void* BufferD3D11::Map(uint64_t offset) {
     m_TextureReadbacks.clear();
 
     return ptr + offset;
-}
-
-NRI_INLINE void BufferD3D11::Unmap() {
-    MultiThreadProtection mutiThreadProtection(m_Device);
-
-    m_Device.GetImmediateContext()->Unmap(m_Buffer, 0);
 }

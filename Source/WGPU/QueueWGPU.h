@@ -5,15 +5,17 @@
 namespace nri {
 
 struct QueueWGPU final : public DebugNameBase {
-    inline QueueWGPU(DeviceWGPU& device)
-        : m_Device(device) {
-    }
-
     inline DeviceWGPU& GetDevice() const {
         return m_Device;
     }
 
+    inline QueueWGPU(DeviceWGPU& device)
+        : m_Device(device) {
+    }
+
     Result Create(QueueType queueType, uint32_t queueIndex);
+
+    // NRI
 
     void BeginAnnotation(const char* name, uint32_t bgra);
     void EndAnnotation();

@@ -710,112 +710,6 @@ uint32_t nri::NRIFormatToDXGIFormat(Format format) {
     return g_dxgiFormats[(size_t)format].typed;
 }
 
-Result DisplayDescHelper::GetDisplayDesc(void* hwnd, DisplayDesc& displayDesc) {
-    // To detect HDR support, we will need to check the color space in the primary DXGI output associated with the app at
-    // this point in time (using window/display intersection)
-
-    // If the display's advanced color state has changed (e.g. HDR display plug/unplug, or OS HDR setting on/off),
-    // then this app's DXGI factory is invalidated and must be created anew in order to retrieve up-to-date display information
-
-    if (!m_DxgiFactory2 || !m_DxgiFactory2->IsCurrent()) {
-        m_HasDisplayDesc = false;
-        ComPtr<IDXGIFactory2> newDxgiFactory2;
-        HRESULT hr = CreateDXGIFactory2(0, IID_PPV_ARGS(&newDxgiFactory2));
-        if (FAILED(hr))
-            return GetResultFromHRESULT(hr);
-        m_DxgiFactory2 = newDxgiFactory2;
-    } else if (m_HasDisplayDesc) {
-        displayDesc = m_DisplayDesc;
-        return Result::SUCCESS;
-    }
-
-    // Get the retangle bounds of the app window
-
-    RECT windowRect = {};
-    GetWindowRect((HWND)hwnd, &windowRect);
-
-    // First, the method must determine the app's current display.
-    // We don't recommend using IDXGISwapChain::GetContainingOutput method to do that because of two reasons:
-    //    1. Swap chains created with CreateSwapChainForComposition do not support this method.
-    //    2. Swap chains will return a stale dxgi output once DXGIFactory::IsCurrent() is false. In addition,
-    //       we don't recommend re-creating swapchain to resolve the stale dxgi output because it will cause a short
-    //       period of black screen.
-    // Instead, we suggest enumerating through the bounds of all dxgi outputs and determine which one has the greatest
-    // intersection with the app window bounds. Then, use the DXGI output found in previous step to determine if the
-    // app is on a HDR capable display
-
-    // Retrieve the current default adapter
-
-    ComPtr<IDXGIAdapter1> dxgiAdapter;
-    HRESULT hr = m_DxgiFactory2->EnumAdapters1(0, &dxgiAdapter);
-    if (FAILED(hr))
-        return GetResultFromHRESULT(hr);
-
-    // Iterate through the DXGI outputs associated with the DXGI adapter, and find the output whose bounds have the greatest
-    // overlap with the app window (i.e. the output for which the intersection area is the greatest)
-
-    ComPtr<IDXGIOutput> bestOutput;
-    int32_t bestIntersectArea = 0;
-    uint32_t i = 0;
-    while (true) {
-        ComPtr<IDXGIOutput> currentOutput;
-        hr = dxgiAdapter->EnumOutputs(i, &currentOutput);
-        if (hr == DXGI_ERROR_NOT_FOUND)
-            break;
-
-        // Get the rectangle bounds of current output
-
-        DXGI_OUTPUT_DESC desc;
-        hr = currentOutput->GetDesc(&desc);
-        if (FAILED(hr))
-            return GetResultFromHRESULT(hr);
-
-        const RECT& outputRect = desc.DesktopCoordinates;
-
-        // Compute the intersection
-
-        int32_t intersectArea = ComputeIntersectionArea(windowRect.left, windowRect.top, windowRect.right, windowRect.bottom, outputRect.left, outputRect.top, outputRect.right, outputRect.bottom);
-        if (intersectArea > bestIntersectArea) {
-            bestOutput = currentOutput;
-            bestIntersectArea = intersectArea;
-        }
-
-        i++;
-    }
-
-    if (!bestOutput)
-        return Result::FAILURE;
-
-    // Having determined the output (display) upon which the app is primarily being
-    // rendered, retrieve the HDR capabilities of that display by checking the color space
-
-    ComPtr<IDXGIOutput6> output6;
-    hr = bestOutput->QueryInterface(IID_PPV_ARGS(&output6));
-    if (FAILED(hr))
-        return GetResultFromHRESULT(hr);
-
-    DXGI_OUTPUT_DESC1 desc = {};
-    hr = output6->GetDesc1(&desc);
-    if (FAILED(hr))
-        return GetResultFromHRESULT(hr);
-
-    displayDesc = {};
-    displayDesc.redPrimary = {desc.RedPrimary[0], desc.RedPrimary[1]};
-    displayDesc.greenPrimary = {desc.GreenPrimary[0], desc.GreenPrimary[1]};
-    displayDesc.bluePrimary = {desc.BluePrimary[0], desc.BluePrimary[1]};
-    displayDesc.whitePoint = {desc.WhitePoint[0], desc.WhitePoint[1]};
-    displayDesc.minLuminance = desc.MinLuminance;
-    displayDesc.maxLuminance = desc.MaxLuminance;
-    displayDesc.maxFullFrameLuminance = desc.MaxFullFrameLuminance;
-    displayDesc.sdrLuminance = GetSdrLuminance(desc.Monitor);
-    displayDesc.isHDR = desc.ColorSpace == DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020;
-
-    m_DisplayDesc = displayDesc;
-    m_HasDisplayDesc = true;
-
-    return Result::SUCCESS;
-}
-
 bool nri::HasOutput() {
     ComPtr<IDXGIFactory> factory;
     HRESULT hr = CreateDXGIFactory(IID_PPV_ARGS(&factory));
@@ -1415,3 +1309,111 @@ void nri::ConvertWcharToChar(const wchar_t* in, char* out, size_t outLength) {
 
     *out = 0;
 }
+
+#if (NRI_ENABLE_D3D11_SUPPORT || NRI_ENABLE_D3D12_SUPPORT)
+Result DisplayDescHelper::GetDisplayDesc(void* hwnd, DisplayDesc& displayDesc) {
+    // To detect HDR support, we will need to check the color space in the primary DXGI output associated with the app at
+    // this point in time (using window/display intersection)
+
+    // If the display's advanced color state has changed (e.g. HDR display plug/unplug, or OS HDR setting on/off),
+    // then this app's DXGI factory is invalidated and must be created anew in order to retrieve up-to-date display information
+
+    if (!m_DxgiFactory2 || !m_DxgiFactory2->IsCurrent()) {
+        m_HasDisplayDesc = false;
+        ComPtr<IDXGIFactory2> newDxgiFactory2;
+        HRESULT hr = CreateDXGIFactory2(0, IID_PPV_ARGS(&newDxgiFactory2));
+        if (FAILED(hr))
+            return GetResultFromHRESULT(hr);
+        m_DxgiFactory2 = newDxgiFactory2;
+    } else if (m_HasDisplayDesc) {
+        displayDesc = m_DisplayDesc;
+        return Result::SUCCESS;
+    }
+
+    // Get the retangle bounds of the app window
+
+    RECT windowRect = {};
+    GetWindowRect((HWND)hwnd, &windowRect);
+
+    // First, the method must determine the app's current display.
+    // We don't recommend using IDXGISwapChain::GetContainingOutput method to do that because of two reasons:
+    //    1. Swap chains created with CreateSwapChainForComposition do not support this method.
+    //    2. Swap chains will return a stale dxgi output once DXGIFactory::IsCurrent() is false. In addition,
+    //       we don't recommend re-creating swapchain to resolve the stale dxgi output because it will cause a short
+    //       period of black screen.
+    // Instead, we suggest enumerating through the bounds of all dxgi outputs and determine which one has the greatest
+    // intersection with the app window bounds. Then, use the DXGI output found in previous step to determine if the
+    // app is on a HDR capable display
+
+    // Retrieve the current default adapter
+
+    ComPtr<IDXGIAdapter1> dxgiAdapter;
+    HRESULT hr = m_DxgiFactory2->EnumAdapters1(0, &dxgiAdapter);
+    if (FAILED(hr))
+        return GetResultFromHRESULT(hr);
+
+    // Iterate through the DXGI outputs associated with the DXGI adapter, and find the output whose bounds have the greatest
+    // overlap with the app window (i.e. the output for which the intersection area is the greatest)
+
+    ComPtr<IDXGIOutput> bestOutput;
+    int32_t bestIntersectArea = 0;
+    uint32_t i = 0;
+    while (true) {
+        ComPtr<IDXGIOutput> currentOutput;
+        hr = dxgiAdapter->EnumOutputs(i, &currentOutput);
+        if (hr == DXGI_ERROR_NOT_FOUND)
+            break;
+
+        // Get the rectangle bounds of current output
+
+        DXGI_OUTPUT_DESC desc;
+        hr = currentOutput->GetDesc(&desc);
+        if (FAILED(hr))
+            return GetResultFromHRESULT(hr);
+
+        const RECT& outputRect = desc.DesktopCoordinates;
+
+        // Compute the intersection
+
+        int32_t intersectArea = ComputeIntersectionArea(windowRect.left, windowRect.top, windowRect.right, windowRect.bottom, outputRect.left, outputRect.top, outputRect.right, outputRect.bottom);
+        if (intersectArea > bestIntersectArea) {
+            bestOutput = currentOutput;
+            bestIntersectArea = intersectArea;
+        }
+
+        i++;
+    }
+
+    if (!bestOutput)
+        return Result::FAILURE;
+
+    // Having determined the output (display) upon which the app is primarily being
+    // rendered, retrieve the HDR capabilities of that display by checking the color space
+
+    ComPtr<IDXGIOutput6> output6;
+    hr = bestOutput->QueryInterface(IID_PPV_ARGS(&output6));
+    if (FAILED(hr))
+        return GetResultFromHRESULT(hr);
+
+    DXGI_OUTPUT_DESC1 desc = {};
+    hr = output6->GetDesc1(&desc);
+    if (FAILED(hr))
+        return GetResultFromHRESULT(hr);
+
+    displayDesc = {};
+    displayDesc.redPrimary = {desc.RedPrimary[0], desc.RedPrimary[1]};
+    displayDesc.greenPrimary = {desc.GreenPrimary[0], desc.GreenPrimary[1]};
+    displayDesc.bluePrimary = {desc.BluePrimary[0], desc.BluePrimary[1]};
+    displayDesc.whitePoint = {desc.WhitePoint[0], desc.WhitePoint[1]};
+    displayDesc.minLuminance = desc.MinLuminance;
+    displayDesc.maxLuminance = desc.MaxLuminance;
+    displayDesc.maxFullFrameLuminance = desc.MaxFullFrameLuminance;
+    displayDesc.sdrLuminance = GetSdrLuminance(desc.Monitor);
+    displayDesc.isHDR = desc.ColorSpace == DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020;
+
+    m_DisplayDesc = displayDesc;
+    m_HasDisplayDesc = true;
+
+    return Result::SUCCESS;
+}
+#endif

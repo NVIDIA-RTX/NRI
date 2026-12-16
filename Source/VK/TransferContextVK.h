@@ -5,12 +5,6 @@
 namespace nri {
 
 struct TransferContextVK {
-    inline TransferContextVK(DeviceVK& device)
-        : m_Device(device) {
-    }
-
-    ~TransferContextVK();
-
     inline DeviceVK& GetDevice() const {
         return m_Device;
     }
@@ -39,16 +33,22 @@ struct TransferContextVK {
         return *m_ReadbackBuffer;
     }
 
+    inline TransferContextVK(DeviceVK& device)
+        : m_Device(device) {
+    }
+
+    ~TransferContextVK();
+
+    bool TryRecover();
+    void Trim();
     Result Create(QueueVK& queue);
     Result EnsureUploadBuffer(uint64_t size);
     Result EnsureReadbackBuffer(uint64_t size);
     Result SubmitAndWait(QueueVK& queue);
-    bool TryRecover();
-    void Trim();
 
 private:
-    Result EnsureBuffer(MemoryLocation memoryLocation, uint64_t size, BufferVK*& buffer);
     void Reset();
+    Result EnsureBuffer(MemoryLocation memoryLocation, uint64_t size, BufferVK*& buffer);
 
 private:
     DeviceVK& m_Device;

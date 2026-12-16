@@ -31,10 +31,6 @@ enum class DescriptorTypeExt : uint8_t {
 };
 
 struct DescriptorVal final : public ObjectVal {
-    DescriptorVal(DeviceVal& device, Descriptor* descriptor, DescriptorType type);
-    DescriptorVal(DeviceVal& device, Descriptor* descriptor, const BufferViewDesc& bufferViewDesc);
-    DescriptorVal(DeviceVal& device, Descriptor* descriptor, const TextureViewDesc& textureViewDesc);
-
     inline Descriptor* GetImpl() const {
         return (Descriptor*)m_Impl;
     }
@@ -97,6 +93,10 @@ struct DescriptorVal final : public ObjectVal {
     inline uint64_t GetRootDescriptorOffsetMax() const {
         return m_RootDescriptorOffsetMax;
     }
+
+    DescriptorVal(DeviceVal& device, Descriptor* descriptor, DescriptorType type);
+    DescriptorVal(DeviceVal& device, Descriptor* descriptor, const BufferViewDesc& bufferViewDesc);
+    DescriptorVal(DeviceVal& device, Descriptor* descriptor, const TextureViewDesc& textureViewDesc);
 
 private:
     uint64_t m_RootDescriptorOffsetMax = 0;

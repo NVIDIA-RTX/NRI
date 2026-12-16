@@ -10,68 +10,64 @@ struct PresentCountD3D12 {
 };
 
 struct SwapChainD3D12 final : public DisplayDescHelper, DebugNameBase {
-    inline SwapChainD3D12(DeviceD3D12& device)
-        : m_Device(device)
-        , m_Textures(device.GetStdAllocator()) {
-    }
-
     inline DeviceD3D12& GetDevice() const {
         return m_Device;
     }
-
-    ~SwapChainD3D12();
-
-    Result Create(const SwapChainDesc& swapChainDesc);
-    Result GetDisplayRefreshInfo(DisplayRefreshInfo& info) const;
-    Result Create(const SwapChainD3D12Desc& swapChainDesc);
 
     inline IDXGISwapChain* GetNativeObject() const {
         return m_SwapChain;
     }
 
-    //================================================================================================================
-    // DebugNameBase
-    //================================================================================================================
-
-    void SetDebugName(const char* name) NRI_DEBUG_NAME_OVERRIDE {
-        NRI_SET_D3D_DEBUG_OBJECT_NAME(m_SwapChain, name);
-    }
-
-    //================================================================================================================
-    // NRI
-    //================================================================================================================
-
     inline Result GetDisplayDesc(DisplayDesc& displayDesc) {
         return DisplayDescHelper::GetDisplayDesc(m_Hwnd, displayDesc);
     }
 
-    Texture* const* GetTextures(uint32_t& textureNum) const;
+    inline SwapChainD3D12(DeviceD3D12& device)
+        : m_Textures(device.GetStdAllocator())
+        , m_Device(device) {
+    }
+
+    ~SwapChainD3D12();
+
+    Result Create(const SwapChainDesc& swapChainDesc);
+    Result Create(const SwapChainD3D12Desc& swapChainDesc);
+    Result GetDisplayRefreshInfo(DisplayRefreshInfo& info) const;
+
+    // DebugNameBase
+
+    inline void SetDebugName(const char* name) NRI_DEBUG_NAME_OVERRIDE {
+        NRI_SET_D3D_DEBUG_OBJECT_NAME(m_SwapChain, name);
+    }
+
+    // NRI
+
     Result AcquireNextTexture(uint32_t& textureIndex);
     Result WaitForPresent(uint64_t presentId);
     Result Present(uint64_t presentId);
     Result GetPresentTimings(PresentTiming* presentTimings, uint32_t& presentTimingNum);
-
     Result SetLatencySleepMode(const LatencySleepMode& latencySleepMode);
     Result SetLatencyMarker(uint64_t presentId, LatencyMarker latencyMarker);
     Result LatencySleep(uint64_t presentId);
     Result GetLatencyReport(LatencyReport& latencyReport);
+    Texture* const* GetTextures(uint32_t& textureNum) const;
 
 private:
     Result CreateTextures(uint32_t textureNum);
 
+private:
+    std::array<PresentCountD3D12, 64> m_PresentCounts = {};
+    Vector<TextureD3D12*> m_Textures;
     DeviceD3D12& m_Device;
     ComPtr<IDXGISwapChainBest> m_SwapChain;
-    Vector<TextureD3D12*> m_Textures;
-    HANDLE m_FrameLatencyWaitableObject = nullptr;
-    std::array<PresentCountD3D12, 64> m_PresentCounts = {};
-    uint32_t m_PresentCountNum = 0;
-    uint64_t m_ReportedPresentId = 0;
-    uint64_t m_SyncQPCTime = 0;
-    uint32_t m_SyncRefreshCount = 0;
-    uint64_t m_RefreshDuration = 0; // QPC ticks
     Lock m_Lock;                    // "Present" and "GetPresentTimings" may be called from different threads
     Lock m_PresentLock;             // keeps "Present" paired with its native present count
+    HANDLE m_FrameLatencyWaitableObject = nullptr;
+    uint64_t m_ReportedPresentId = 0;
+    uint64_t m_SyncQPCTime = 0;
+    uint64_t m_RefreshDuration = 0; // QPC ticks
     void* m_Hwnd = nullptr;
+    uint32_t m_PresentCountNum = 0;
+    uint32_t m_SyncRefreshCount = 0;
     uint8_t m_Version = 0;
     SwapChainBits m_Flags = SwapChainBits::NONE;
 };

@@ -33,10 +33,6 @@ Result FenceD3D12::GetSharedHandle(SharedHandle& sharedHandle) const {
     return Result::SUCCESS;
 }
 
-NRI_INLINE uint64_t FenceD3D12::GetFenceValue() const {
-    return m_Fence ? m_Fence->GetCompletedValue() : 0;
-}
-
 NRI_INLINE void FenceD3D12::QueueSignal(QueueD3D12& queue, uint64_t value) {
     if (m_Fence) {
         HRESULT hr = ((ID3D12CommandQueue*)queue)->Signal(m_Fence, value);
@@ -71,4 +67,8 @@ NRI_INLINE Result FenceD3D12::Wait(uint64_t value) {
     }
 
     return Result::SUCCESS;
+}
+
+NRI_INLINE uint64_t FenceD3D12::GetFenceValue() const {
+    return m_Fence ? m_Fence->GetCompletedValue() : 0;
 }

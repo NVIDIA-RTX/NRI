@@ -342,6 +342,24 @@ WGPUBuffer CreateTemporaryUploadBuffer(DeviceWGPU& device, uint64_t size, const 
     return buffer;
 }
 
+struct ClearStorageBufferConstantsWGPU {
+    std::array<uint32_t, 4> words;
+    uint32_t wordNum;
+    uint32_t period;
+    uint32_t pad0;
+    uint32_t pad1;
+};
+
+struct ClearStorageTextureConstantsWGPU {
+    Color32f f;
+    Color32ui u;
+    Color32i i;
+    uint32_t width;
+    uint32_t height;
+    uint32_t depth;
+    uint32_t sliceOffset;
+};
+
 CommandBufferWGPU::~CommandBufferWGPU() {
     ReleaseRootBindGroups();
     ReleaseTransientObjects();
@@ -381,526 +399,11 @@ CommandBufferWGPU::~CommandBufferWGPU() {
     }
 }
 
-void CommandBufferWGPU::ReleaseRootBindGroups() {
-    if (m_GraphicsRootBindGroup) {
-        wgpuBindGroupRelease(m_GraphicsRootBindGroup);
-        m_GraphicsRootBindGroup = nullptr;
-    }
-
-    if (m_ComputeRootBindGroup) {
-        wgpuBindGroupRelease(m_ComputeRootBindGroup);
-        m_ComputeRootBindGroup = nullptr;
-    }
-}
-
-void CommandBufferWGPU::ReleaseTransientObjects() {
-    for (WGPUBuffer buffer : m_TemporaryBuffers)
-        wgpuBufferRelease(buffer);
-    m_TemporaryBuffers.clear();
-}
-
-void CommandBufferWGPU::ReleaseRenderPassTransientObjects() {
-    if (m_RenderDepthStencilView) {
-        wgpuTextureViewRelease(m_RenderDepthStencilView);
-        m_RenderDepthStencilView = nullptr;
-    }
-}
-
-void CommandBufferWGPU::PopPassAnnotations(AnnotationScopeWGPU scope) {
-    if (scope == AnnotationScopeWGPU::RENDER_PASS) {
-        while (!m_AnnotationScopes.empty() && m_AnnotationScopes.back() == AnnotationScopeWGPU::RENDER_PASS) {
-            wgpuRenderPassEncoderPopDebugGroup(m_RenderPass);
-            m_AnnotationScopes.pop_back();
-        }
-
-        return;
-    }
-
-    while (!m_AnnotationScopes.empty() && m_AnnotationScopes.back() == AnnotationScopeWGPU::COMPUTE_PASS) {
-        wgpuComputePassEncoderPopDebugGroup(m_ComputePass);
-        m_AnnotationScopes.pop_back();
-    }
-}
-
-void CommandBufferWGPU::FlushDeferredEncoderAnnotationPops() {
-    if (!m_CommandEncoder || m_RenderPass || m_ComputePass)
-        return;
-
-    for (; m_DeferredEncoderAnnotationPopNum; m_DeferredEncoderAnnotationPopNum--)
-        wgpuCommandEncoderPopDebugGroup(m_CommandEncoder);
-}
-
-WGPURenderPipeline CommandBufferWGPU::GetClearPipeline(uint32_t colorAttachmentIndex, PlaneBits planes, WGPUPipelineLayout& pipelineLayout) {
-    for (ClearPipelineWGPU& clearPipeline : m_ClearPipelines) {
-        bool isSame = clearPipeline.depthStencilFormat == m_RenderDepthStencilFormat
-            && clearPipeline.colorNum == m_RenderColorNum
-            && clearPipeline.colorAttachmentIndex == colorAttachmentIndex
-            && clearPipeline.planes == planes
-            && clearPipeline.sampleNum == m_RenderSampleNum;
-        for (uint32_t i = 0; isSame && i < m_RenderColorNum; i++)
-            isSame = clearPipeline.colorFormats[i] == m_RenderColorFormats[i];
-
-        if (isSame) {
-            pipelineLayout = clearPipeline.layout;
-            return clearPipeline.pipeline;
-        }
-    }
-
-    Format immediateFormat = ((planes & PlaneBits::COLOR) && colorAttachmentIndex < m_RenderColorNum) ? m_RenderColorFormats[colorAttachmentIndex] : Format::RGBA32_SFLOAT;
-    std::string clearShaderSource = "struct ClearConstants { color: vec4<";
-    clearShaderSource += GetFormatScalarType(immediateFormat);
-    clearShaderSource += ">, }\n";
-    clearShaderSource +=
-        "var<immediate> c: ClearConstants;\n"
-        "@vertex\n"
-        "fn vs_main(@builtin(vertex_index) vertexIndex: u32) -> @builtin(position) vec4<f32> {\n"
-        "    var positions = array<vec2<f32>, 3>(vec2<f32>(-1.0, -1.0), vec2<f32>(3.0, -1.0), vec2<f32>(-1.0, 3.0));\n";
-    clearShaderSource += (planes & (PlaneBits::DEPTH | PlaneBits::STENCIL)) ? "    return vec4<f32>(positions[vertexIndex], c.color.x, 1.0);\n" : "    return vec4<f32>(positions[vertexIndex], 0.0, 1.0);\n";
-    clearShaderSource += "}\n";
-
-    if (m_RenderColorNum) {
-        clearShaderSource += "struct FragmentOutput {\n";
-        for (uint32_t i = 0; i < m_RenderColorNum; i++) {
-            char location[128] = {};
-            snprintf(location, sizeof(location), "    @location(%u) color%u: ", i, i);
-            clearShaderSource += location;
-            clearShaderSource += GetFormatShaderType(m_RenderColorFormats[i]);
-            clearShaderSource += ",\n";
-        }
-
-        clearShaderSource +=
-            "}\n"
-            "@fragment\n"
-            "fn fs_main() -> FragmentOutput {\n"
-            "    var output: FragmentOutput;\n";
-        for (uint32_t i = 0; i < m_RenderColorNum; i++) {
-            char output[64] = {};
-            snprintf(output, sizeof(output), "    output.color%u = ", i);
-            clearShaderSource += output;
-            if ((planes & PlaneBits::COLOR) && i == colorAttachmentIndex)
-                clearShaderSource += GetClearShaderValue(m_RenderColorFormats[i]);
-            else
-                clearShaderSource += GetZeroShaderValue(m_RenderColorFormats[i]);
-            clearShaderSource += ";\n";
-        }
-
-        clearShaderSource +=
-            "    return output;\n"
-            "}\n";
-    }
-
-    WGPUShaderSourceWGSL wgsl = WGPU_SHADER_SOURCE_WGSL_INIT;
-    wgsl.code = {clearShaderSource.data(), clearShaderSource.size()};
-
-    WGPUShaderModuleDescriptor shaderDesc = WGPU_SHADER_MODULE_DESCRIPTOR_INIT;
-    shaderDesc.nextInChain = &wgsl.chain;
-
-    WGPUShaderModule shader = wgpuDeviceCreateShaderModule(m_Device, &shaderDesc);
-    if (!shader)
-        return nullptr;
-
-    WGPUPipelineLayoutDescriptor layoutDesc = WGPU_PIPELINE_LAYOUT_DESCRIPTOR_INIT;
-    layoutDesc.immediateSize = sizeof(Color32f);
-
-    pipelineLayout = wgpuDeviceCreatePipelineLayout(m_Device, &layoutDesc);
-    if (!pipelineLayout) {
-        wgpuShaderModuleRelease(shader);
-
-        return nullptr;
-    }
-
-    WGPUFragmentState fragment = WGPU_FRAGMENT_STATE_INIT;
-    Scratch<WGPUColorTargetState> colorTargets = NRI_ALLOCATE_SCRATCH(m_Device, WGPUColorTargetState, m_RenderColorNum);
-    if (m_RenderColorNum) {
-        for (uint32_t i = 0; i < m_RenderColorNum; i++) {
-            WGPUColorTargetState& colorTarget = colorTargets[i];
-            colorTarget = WGPU_COLOR_TARGET_STATE_INIT;
-            colorTarget.format = GetTextureFormat(m_RenderColorFormats[i]);
-            colorTarget.writeMask = ((planes & PlaneBits::COLOR) && i == colorAttachmentIndex) ? WGPUColorWriteMask_All : WGPUColorWriteMask_None;
-        }
-
-        fragment.module = shader;
-        fragment.entryPoint = WGPUString("fs_main");
-        fragment.targetCount = m_RenderColorNum;
-        fragment.targets = colorTargets;
-    }
-
-    WGPUPrimitiveState primitive = WGPU_PRIMITIVE_STATE_INIT;
-    primitive.topology = WGPUPrimitiveTopology_TriangleList;
-    primitive.frontFace = WGPUFrontFace_CCW;
-    primitive.cullMode = WGPUCullMode_None;
-
-    WGPUMultisampleState multisample = WGPU_MULTISAMPLE_STATE_INIT;
-    multisample.count = GetCountOrOne((uint32_t)m_RenderSampleNum);
-    multisample.mask = 0xFFFFFFFF;
-
-    WGPUDepthStencilState depthStencil = WGPU_DEPTH_STENCIL_STATE_INIT;
-    if (m_RenderDepthStencilFormat != Format::UNKNOWN) {
-        depthStencil.format = GetTextureFormat(m_RenderDepthStencilFormat);
-        depthStencil.depthWriteEnabled = (planes & PlaneBits::DEPTH) ? WGPUOptionalBool_True : WGPUOptionalBool_False;
-        depthStencil.depthCompare = WGPUCompareFunction_Always;
-
-        if (planes & PlaneBits::STENCIL) {
-            depthStencil.stencilFront.compare = WGPUCompareFunction_Always;
-            depthStencil.stencilFront.failOp = WGPUStencilOperation_Keep;
-            depthStencil.stencilFront.depthFailOp = WGPUStencilOperation_Keep;
-            depthStencil.stencilFront.passOp = WGPUStencilOperation_Replace;
-            depthStencil.stencilBack = depthStencil.stencilFront;
-            depthStencil.stencilWriteMask = 0xFF;
-        } else
-            depthStencil.stencilWriteMask = 0;
-    }
-
-    WGPUVertexState vertex = WGPU_VERTEX_STATE_INIT;
-    vertex.module = shader;
-    vertex.entryPoint = WGPUString("vs_main");
-
-    WGPURenderPipelineDescriptor pipelineDesc = WGPU_RENDER_PIPELINE_DESCRIPTOR_INIT;
-    pipelineDesc.layout = pipelineLayout;
-    pipelineDesc.vertex = vertex;
-    pipelineDesc.primitive = primitive;
-    pipelineDesc.multisample = multisample;
-    pipelineDesc.fragment = m_RenderColorNum ? &fragment : nullptr;
-    pipelineDesc.depthStencil = m_RenderDepthStencilFormat == Format::UNKNOWN ? nullptr : &depthStencil;
-
-    WGPURenderPipeline pipeline = wgpuDeviceCreateRenderPipeline(m_Device, &pipelineDesc);
-    wgpuShaderModuleRelease(shader);
-
-    if (!pipeline) {
-        wgpuPipelineLayoutRelease(pipelineLayout);
-        pipelineLayout = nullptr;
-        return nullptr;
-    }
-
-    ClearPipelineWGPU clearPipeline = {};
-    clearPipeline.colorFormats = m_RenderColorFormats;
-    clearPipeline.depthStencilFormat = m_RenderDepthStencilFormat;
-    clearPipeline.colorNum = m_RenderColorNum;
-    clearPipeline.colorAttachmentIndex = colorAttachmentIndex;
-    clearPipeline.planes = planes;
-    clearPipeline.sampleNum = m_RenderSampleNum;
-    clearPipeline.layout = pipelineLayout;
-    clearPipeline.pipeline = pipeline;
-    m_ClearPipelines.push_back(clearPipeline);
-
-    return pipeline;
-}
-
-struct ClearStorageBufferConstantsWGPU {
-    std::array<uint32_t, 4> words;
-    uint32_t wordNum;
-    uint32_t period;
-    uint32_t pad0;
-    uint32_t pad1;
-};
-
-struct ClearStorageTextureConstantsWGPU {
-    Color32f f;
-    Color32ui u;
-    Color32i i;
-    uint32_t width;
-    uint32_t height;
-    uint32_t depth;
-    uint32_t sliceOffset;
-};
-
-WGPUComputePipeline CommandBufferWGPU::GetClearStorageBufferPipeline(WGPUBindGroupLayout& bindGroupLayout) {
-    bindGroupLayout = m_ClearStorageBufferPipeline.bindGroupLayout;
-    if (m_ClearStorageBufferPipeline.pipeline)
-        return m_ClearStorageBufferPipeline.pipeline;
-
-    static const std::string shaderSource =
-        "struct ClearConstants {\n"
-        "    words: vec4<u32>,\n"
-        "    wordNum: u32,\n"
-        "    period: u32,\n"
-        "    pad0: u32,\n"
-        "    pad1: u32,\n"
-        "}\n"
-        "var<immediate> c: ClearConstants;\n"
-        "@group(0) @binding(0) var<storage, read_write> dst: array<u32>;\n"
-        "@compute @workgroup_size(64)\n"
-        "fn main(@builtin(global_invocation_id) id: vec3<u32>) {\n"
-        "    let i = id.x;\n"
-        "    if (i >= c.wordNum) {\n"
-        "        return;\n"
-        "    }\n"
-        "    let p = i % c.period;\n"
-        "    var value = c.words.x;\n"
-        "    if (p == 1u) {\n"
-        "        value = c.words.y;\n"
-        "    } else if (p == 2u) {\n"
-        "        value = c.words.z;\n"
-        "    } else if (p == 3u) {\n"
-        "        value = c.words.w;\n"
-        "    }\n"
-        "    dst[i] = value;\n"
-        "}\n";
-
-    WGPUShaderModule shader = CreateShaderModule(m_Device, shaderSource);
-    if (!shader)
-        return nullptr;
-
-    WGPUBindGroupLayoutEntry entry = WGPU_BIND_GROUP_LAYOUT_ENTRY_INIT;
-    entry.binding = 0;
-    entry.visibility = WGPUShaderStage_Compute;
-    entry.buffer.type = WGPUBufferBindingType_Storage;
-
-    WGPUBindGroupLayoutDescriptor bindGroupLayoutDesc = WGPU_BIND_GROUP_LAYOUT_DESCRIPTOR_INIT;
-    bindGroupLayoutDesc.entryCount = 1;
-    bindGroupLayoutDesc.entries = &entry;
-
-    WGPUBindGroupLayout layout = wgpuDeviceCreateBindGroupLayout(m_Device, &bindGroupLayoutDesc);
-    if (!layout) {
-        wgpuShaderModuleRelease(shader);
-
-        return nullptr;
-    }
-
-    WGPUPipelineLayoutDescriptor pipelineLayoutDesc = WGPU_PIPELINE_LAYOUT_DESCRIPTOR_INIT;
-    pipelineLayoutDesc.bindGroupLayoutCount = 1;
-    pipelineLayoutDesc.bindGroupLayouts = &layout;
-    pipelineLayoutDesc.immediateSize = sizeof(ClearStorageBufferConstantsWGPU);
-
-    WGPUPipelineLayout pipelineLayout = wgpuDeviceCreatePipelineLayout(m_Device, &pipelineLayoutDesc);
-    if (!pipelineLayout) {
-        wgpuBindGroupLayoutRelease(layout);
-        wgpuShaderModuleRelease(shader);
-
-        return nullptr;
-    }
-
-    WGPUComputePipelineDescriptor pipelineDesc = WGPU_COMPUTE_PIPELINE_DESCRIPTOR_INIT;
-    pipelineDesc.layout = pipelineLayout;
-    pipelineDesc.compute.module = shader;
-    pipelineDesc.compute.entryPoint = WGPUString("main");
-
-    WGPUComputePipeline pipeline = wgpuDeviceCreateComputePipeline(m_Device, &pipelineDesc);
-    wgpuShaderModuleRelease(shader);
-
-    if (!pipeline) {
-        wgpuPipelineLayoutRelease(pipelineLayout);
-        wgpuBindGroupLayoutRelease(layout);
-
-        return nullptr;
-    }
-
-    m_ClearStorageBufferPipeline.bindGroupLayout = layout;
-    m_ClearStorageBufferPipeline.pipelineLayout = pipelineLayout;
-    m_ClearStorageBufferPipeline.pipeline = pipeline;
-    bindGroupLayout = layout;
-
-    return pipeline;
-}
-
-WGPUComputePipeline CommandBufferWGPU::GetClearStorageTexturePipeline(Format format, WGPUTextureViewDimension dimension, WGPUBindGroupLayout& bindGroupLayout) {
-    for (ClearStorageTexturePipelineWGPU& clearPipeline : m_ClearStorageTexturePipelines) {
-        if (clearPipeline.format == format && clearPipeline.dimension == dimension) {
-            bindGroupLayout = clearPipeline.bindGroupLayout;
-            return clearPipeline.pipeline;
-        }
-    }
-
-    const char* formatName = GetStorageTextureFormatName(format);
-    const char* dimensionName = GetStorageTextureDimensionName(dimension);
-    if (!formatName || !dimensionName)
-        return nullptr;
-
-    std::string shaderSource =
-        "struct ClearConstants {\n"
-        "    f: vec4<f32>,\n"
-        "    u: vec4<u32>,\n"
-        "    i: vec4<i32>,\n"
-        "    width: u32,\n"
-        "    height: u32,\n"
-        "    depth: u32,\n"
-        "    sliceOffset: u32,\n"
-        "}\n"
-        "var<immediate> c: ClearConstants;\n"
-        "@group(0) @binding(0) var dst: texture_storage_";
-    shaderSource += dimensionName;
-    shaderSource += "<";
-    shaderSource += formatName;
-    shaderSource +=
-        ", write>;\n"
-        "@compute @workgroup_size(8, 8, 1)\n"
-        "fn main(@builtin(global_invocation_id) id: vec3<u32>) {\n";
-    AppendStorageTextureStore(shaderSource, dimension, GetStorageTextureValue(format));
-    shaderSource += "}\n";
-
-    WGPUShaderModule shader = CreateShaderModule(m_Device, shaderSource);
-    if (!shader)
-        return nullptr;
-
-    WGPUBindGroupLayoutEntry entry = WGPU_BIND_GROUP_LAYOUT_ENTRY_INIT;
-    entry.binding = 0;
-    entry.visibility = WGPUShaderStage_Compute;
-    entry.storageTexture.access = WGPUStorageTextureAccess_WriteOnly;
-    entry.storageTexture.format = GetTextureFormat(format);
-    entry.storageTexture.viewDimension = dimension;
-
-    WGPUBindGroupLayoutDescriptor bindGroupLayoutDesc = WGPU_BIND_GROUP_LAYOUT_DESCRIPTOR_INIT;
-    bindGroupLayoutDesc.entryCount = 1;
-    bindGroupLayoutDesc.entries = &entry;
-
-    WGPUBindGroupLayout layout = wgpuDeviceCreateBindGroupLayout(m_Device, &bindGroupLayoutDesc);
-    if (!layout) {
-        wgpuShaderModuleRelease(shader);
-
-        return nullptr;
-    }
-
-    WGPUPipelineLayoutDescriptor pipelineLayoutDesc = WGPU_PIPELINE_LAYOUT_DESCRIPTOR_INIT;
-    pipelineLayoutDesc.bindGroupLayoutCount = 1;
-    pipelineLayoutDesc.bindGroupLayouts = &layout;
-    pipelineLayoutDesc.immediateSize = sizeof(ClearStorageTextureConstantsWGPU);
-
-    WGPUPipelineLayout pipelineLayout = wgpuDeviceCreatePipelineLayout(m_Device, &pipelineLayoutDesc);
-    if (!pipelineLayout) {
-        wgpuBindGroupLayoutRelease(layout);
-        wgpuShaderModuleRelease(shader);
-
-        return nullptr;
-    }
-
-    WGPUComputePipelineDescriptor pipelineDesc = WGPU_COMPUTE_PIPELINE_DESCRIPTOR_INIT;
-    pipelineDesc.layout = pipelineLayout;
-    pipelineDesc.compute.module = shader;
-    pipelineDesc.compute.entryPoint = WGPUString("main");
-
-    WGPUComputePipeline pipeline = wgpuDeviceCreateComputePipeline(m_Device, &pipelineDesc);
-    wgpuShaderModuleRelease(shader);
-
-    if (!pipeline) {
-        wgpuPipelineLayoutRelease(pipelineLayout);
-        wgpuBindGroupLayoutRelease(layout);
-
-        return nullptr;
-    }
-
-    ClearStorageTexturePipelineWGPU clearPipeline = {};
-    clearPipeline.format = format;
-    clearPipeline.dimension = dimension;
-    clearPipeline.bindGroupLayout = layout;
-    clearPipeline.pipelineLayout = pipelineLayout;
-    clearPipeline.pipeline = pipeline;
-    m_ClearStorageTexturePipelines.push_back(clearPipeline);
-    bindGroupLayout = layout;
-
-    return pipeline;
-}
-
 Result CommandBufferWGPU::Create(const CommandAllocator& commandAllocator) {
     MaybeUnused(commandAllocator);
     m_VertexBuffers.resize(m_Device.GetDesc().shaderStage.vertex.streamMaxNum);
 
     return Result::SUCCESS;
-}
-
-Result CommandBufferWGPU::Begin(const DescriptorPool* descriptorPool) {
-    MaybeUnused(descriptorPool);
-
-    ReleaseRootBindGroups();
-    ReleaseTransientObjects();
-
-    if (m_CommandBuffer) {
-        wgpuCommandBufferRelease(m_CommandBuffer);
-        m_CommandBuffer = nullptr;
-    }
-
-    if (m_CommandEncoder) {
-        wgpuCommandEncoderRelease(m_CommandEncoder);
-        m_CommandEncoder = nullptr;
-    }
-
-    WGPUCommandEncoderDescriptor desc = WGPU_COMMAND_ENCODER_DESCRIPTOR_INIT;
-    m_CommandEncoder = wgpuDeviceCreateCommandEncoder(m_Device, &desc);
-    m_Result = Result::SUCCESS;
-    m_PipelineLayout = nullptr;
-    m_GraphicsPipelineWGPU = nullptr;
-    m_RenderPipeline = nullptr;
-    m_ComputePipeline = nullptr;
-    m_BoundComputePipeline = nullptr;
-    m_BindPoint = BindPoint::GRAPHICS;
-    for (Format& format : m_RenderColorFormats)
-        format = Format::UNKNOWN;
-    m_RenderDepthStencilFormat = Format::UNKNOWN;
-    m_RenderColorNum = 0;
-    m_RenderSampleNum = 1;
-    m_RenderWidth = 0;
-    m_RenderHeight = 0;
-
-    for (VertexBufferBinding& binding : m_VertexBuffers)
-        binding = {};
-
-    m_VertexBuffersDirty = true;
-    m_GraphicsDescriptorSets.clear();
-    m_ComputeDescriptorSets.clear();
-    m_GraphicsDescriptorSetVersions.clear();
-    m_ComputeDescriptorSetVersions.clear();
-    m_GraphicsDescriptorSetDirty.clear();
-    m_ComputeDescriptorSetDirty.clear();
-    m_GraphicsRootDescriptors.bindings.clear();
-    m_GraphicsRootDescriptors.dynamicOffsets.clear();
-    m_ComputeRootDescriptors.bindings.clear();
-    m_ComputeRootDescriptors.dynamicOffsets.clear();
-    m_GraphicsRootConstants.data.clear();
-    m_GraphicsRootConstants.mask.clear();
-    m_ComputeRootConstants.data.clear();
-    m_ComputeRootConstants.mask.clear();
-    m_AnnotationScopes.clear();
-    m_DeferredEncoderAnnotationPopNum = 0;
-    m_GraphicsDirtyDescriptorSetMin = uint32_t(-1);
-    m_GraphicsDirtyDescriptorSetMax = 0;
-    m_ComputeDirtyDescriptorSetMin = uint32_t(-1);
-    m_ComputeDirtyDescriptorSetMax = 0;
-    m_GraphicsRootGroupDirty = true;
-    m_ComputeRootGroupDirty = true;
-    m_HasViewport = false;
-    m_HasScissor = false;
-    m_StencilReference = 0;
-
-    return m_CommandEncoder ? Result::SUCCESS : Result::FAILURE;
-}
-
-Result CommandBufferWGPU::End() {
-    EndPass();
-
-    if (m_Result == Result::SUCCESS) {
-        WGPUCommandBufferDescriptor desc = WGPU_COMMAND_BUFFER_DESCRIPTOR_INIT;
-        m_CommandBuffer = wgpuCommandEncoderFinish(m_CommandEncoder, &desc);
-    }
-
-    wgpuCommandEncoderRelease(m_CommandEncoder);
-    m_CommandEncoder = nullptr;
-
-    if (m_Result != Result::SUCCESS)
-        return m_Result;
-
-    return m_CommandBuffer ? Result::SUCCESS : Result::FAILURE;
-}
-
-void CommandBufferWGPU::EndPass() {
-    if (m_RenderPass) {
-        PopPassAnnotations(AnnotationScopeWGPU::RENDER_PASS);
-
-        wgpuRenderPassEncoderEnd(m_RenderPass);
-        wgpuRenderPassEncoderRelease(m_RenderPass);
-        m_RenderPass = nullptr;
-        m_RenderPipeline = nullptr;
-        ReleaseRenderPassTransientObjects();
-    }
-
-    if (m_ComputePass) {
-        PopPassAnnotations(AnnotationScopeWGPU::COMPUTE_PASS);
-
-        wgpuComputePassEncoderEnd(m_ComputePass);
-        wgpuComputePassEncoderRelease(m_ComputePass);
-        m_ComputePass = nullptr;
-        m_BoundComputePipeline = nullptr;
-    }
-
-    FlushDeferredEncoderAnnotationPops();
 }
 
 void CommandBufferWGPU::SetViewports(const Viewport* viewports, uint32_t viewportNum) {
@@ -914,23 +417,6 @@ void CommandBufferWGPU::SetViewports(const Viewport* viewports, uint32_t viewpor
         m_Viewport = viewport;
         m_HasViewport = true;
     }
-}
-
-bool CommandBufferWGPU::SetScissorRect(const Rect& rect) {
-    int32_t x0 = std::max<int32_t>(rect.x, 0);
-    int32_t y0 = std::max<int32_t>(rect.y, 0);
-    int32_t x1 = std::min<int32_t>((int32_t)m_RenderWidth, (int32_t)rect.x + (int32_t)rect.width);
-    int32_t y1 = std::min<int32_t>((int32_t)m_RenderHeight, (int32_t)rect.y + (int32_t)rect.height);
-
-    if (x1 <= x0 || y1 <= y0) {
-        wgpuRenderPassEncoderSetScissorRect(m_RenderPass, 0, 0, 0, 0);
-
-        return false;
-    }
-
-    wgpuRenderPassEncoderSetScissorRect(m_RenderPass, (uint32_t)x0, (uint32_t)y0, (uint32_t)(x1 - x0), (uint32_t)(y1 - y0));
-
-    return true;
 }
 
 void CommandBufferWGPU::SetScissors(const Rect* rects, uint32_t rectNum) {
@@ -1031,223 +517,6 @@ void CommandBufferWGPU::SetDescriptorSet(const SetDescriptorSetDesc& setDescript
     }
 }
 
-void CommandBufferWGPU::MarkDescriptorSetDirty(BindPoint bindPoint, uint32_t bindGroupIndex) {
-    Vector<uint8_t>& dirtySets = bindPoint == BindPoint::COMPUTE ? m_ComputeDescriptorSetDirty : m_GraphicsDescriptorSetDirty;
-    if (bindGroupIndex >= dirtySets.size())
-        dirtySets.resize(bindGroupIndex + 1, 0);
-
-    dirtySets[bindGroupIndex] = 1;
-
-    uint32_t& dirtyMin = bindPoint == BindPoint::COMPUTE ? m_ComputeDirtyDescriptorSetMin : m_GraphicsDirtyDescriptorSetMin;
-    uint32_t& dirtyMax = bindPoint == BindPoint::COMPUTE ? m_ComputeDirtyDescriptorSetMax : m_GraphicsDirtyDescriptorSetMax;
-    dirtyMin = std::min(dirtyMin, bindGroupIndex);
-    dirtyMax = std::max(dirtyMax, bindGroupIndex + 1);
-}
-
-void CommandBufferWGPU::MarkDescriptorSetsDirty(BindPoint bindPoint) {
-    Vector<DescriptorSetWGPU*>& descriptorSets = bindPoint == BindPoint::COMPUTE ? m_ComputeDescriptorSets : m_GraphicsDescriptorSets;
-    Vector<uint8_t>& dirtySets = bindPoint == BindPoint::COMPUTE ? m_ComputeDescriptorSetDirty : m_GraphicsDescriptorSetDirty;
-    for (uint8_t& dirty : dirtySets)
-        dirty = 1;
-
-    uint32_t& dirtyMin = bindPoint == BindPoint::COMPUTE ? m_ComputeDirtyDescriptorSetMin : m_GraphicsDirtyDescriptorSetMin;
-    uint32_t& dirtyMax = bindPoint == BindPoint::COMPUTE ? m_ComputeDirtyDescriptorSetMax : m_GraphicsDirtyDescriptorSetMax;
-    dirtyMin = descriptorSets.empty() ? uint32_t(-1) : 0;
-    dirtyMax = (uint32_t)descriptorSets.size();
-}
-
-bool CommandBufferWGPU::BindDescriptorSets(BindPoint bindPoint) {
-    bool ready = true;
-
-    if (bindPoint == BindPoint::COMPUTE) {
-        if (!m_ComputePass)
-            return false;
-
-        uint32_t dirtyMin = uint32_t(-1);
-        uint32_t dirtyMax = 0;
-        for (uint32_t i = m_ComputeDirtyDescriptorSetMin; i < std::min(m_ComputeDirtyDescriptorSetMax, (uint32_t)m_ComputeDescriptorSets.size()); i++) {
-            if (i >= m_ComputeDescriptorSetDirty.size() || !m_ComputeDescriptorSetDirty[i])
-                continue;
-
-            const DescriptorSetMappingWGPU* mapping = m_ComputePipelineWGPU ? m_ComputePipelineWGPU->GetDescriptorSetMapping(i) : nullptr;
-            if (m_ComputePipelineWGPU && !mapping) {
-                m_ComputeDescriptorSetDirty[i] = 0;
-                continue;
-            }
-
-            DescriptorSetWGPU* descriptorSet = m_ComputeDescriptorSets[i];
-            WGPUBindGroup bindGroup = descriptorSet ? (mapping ? descriptorSet->GetBindGroup(*mapping) : descriptorSet->GetBindGroup()) : nullptr;
-            if (bindGroup) {
-                wgpuComputePassEncoderSetBindGroup(m_ComputePass, i, bindGroup, 0, nullptr);
-                m_ComputeDescriptorSetDirty[i] = 0;
-            } else {
-                ready = ready && !descriptorSet;
-                dirtyMin = std::min(dirtyMin, i);
-                dirtyMax = std::max(dirtyMax, i + 1);
-            }
-        }
-
-        m_ComputeDirtyDescriptorSetMin = dirtyMin;
-        m_ComputeDirtyDescriptorSetMax = dirtyMax;
-
-        return ready;
-    }
-
-    if (!m_RenderPass)
-        return false;
-
-    uint32_t dirtyMin = uint32_t(-1);
-    uint32_t dirtyMax = 0;
-    for (uint32_t i = m_GraphicsDirtyDescriptorSetMin; i < std::min(m_GraphicsDirtyDescriptorSetMax, (uint32_t)m_GraphicsDescriptorSets.size()); i++) {
-        if (i >= m_GraphicsDescriptorSetDirty.size() || !m_GraphicsDescriptorSetDirty[i])
-            continue;
-
-        const DescriptorSetMappingWGPU* mapping = m_GraphicsPipelineWGPU ? m_GraphicsPipelineWGPU->GetDescriptorSetMapping(i) : nullptr;
-        if (m_GraphicsPipelineWGPU && !mapping) {
-            m_GraphicsDescriptorSetDirty[i] = 0;
-            continue;
-        }
-
-        DescriptorSetWGPU* descriptorSet = m_GraphicsDescriptorSets[i];
-        WGPUBindGroup bindGroup = descriptorSet ? (mapping ? descriptorSet->GetBindGroup(*mapping) : descriptorSet->GetBindGroup()) : nullptr;
-        if (bindGroup) {
-            wgpuRenderPassEncoderSetBindGroup(m_RenderPass, i, bindGroup, 0, nullptr);
-            m_GraphicsDescriptorSetDirty[i] = 0;
-        } else {
-            ready = ready && !descriptorSet;
-            dirtyMin = std::min(dirtyMin, i);
-            dirtyMax = std::max(dirtyMax, i + 1);
-        }
-    }
-
-    m_GraphicsDirtyDescriptorSetMin = dirtyMin;
-    m_GraphicsDirtyDescriptorSetMax = dirtyMax;
-
-    return ready;
-}
-
-WGPUBindGroup CommandBufferWGPU::CreateRootBindGroup(BindPoint bindPoint) {
-    if (!m_PipelineLayout || !m_PipelineLayout->GetRootBindGroupLayout())
-        return nullptr;
-
-    if (m_PipelineLayout->GetRootSamplerBindGroup())
-        return m_PipelineLayout->GetRootSamplerBindGroup();
-
-    const RootDescriptorStateWGPU& state = GetRootDescriptorState(bindPoint);
-    const Vector<RootDescriptorMappingWGPU>& rootDescriptors = m_PipelineLayout->GetRootDescriptors();
-    for (uint32_t i = 0; i < (uint32_t)rootDescriptors.size(); i++) {
-        if (!state.bindings[i].buffer)
-            return nullptr;
-    }
-
-    Scratch<WGPUBindGroupEntry> entries = NRI_ALLOCATE_SCRATCH(m_Device, WGPUBindGroupEntry, m_PipelineLayout->GetRootSamplers().size() + rootDescriptors.size());
-    uint32_t entryNum = 0;
-
-    for (const RootSamplerMappingWGPU& rootSampler : m_PipelineLayout->GetRootSamplers()) {
-        WGPUBindGroupEntry& entry = entries[entryNum++];
-        entry = WGPU_BIND_GROUP_ENTRY_INIT;
-        entry.binding = rootSampler.binding;
-        entry.sampler = rootSampler.sampler;
-    }
-
-    for (uint32_t i = 0; i < (uint32_t)rootDescriptors.size(); i++) {
-        const RootDescriptorMappingWGPU& rootDescriptor = rootDescriptors[i];
-        const RootDescriptorBindingWGPU& rootBinding = state.bindings[i];
-
-        WGPUBindGroupEntry& entry = entries[entryNum++];
-        entry = WGPU_BIND_GROUP_ENTRY_INIT;
-        entry.binding = rootDescriptor.binding;
-        entry.buffer = rootBinding.buffer;
-        entry.offset = rootBinding.bufferOffset + GetRootDescriptorBaseOffset(rootDescriptor, rootBinding.offset);
-        entry.size = rootBinding.bufferSize;
-    }
-
-    WGPUBindGroupDescriptor desc = WGPU_BIND_GROUP_DESCRIPTOR_INIT;
-    desc.layout = m_PipelineLayout->GetRootBindGroupLayout();
-    desc.entryCount = entryNum;
-    desc.entries = entries;
-
-    WGPUBindGroup bindGroup = wgpuDeviceCreateBindGroup(m_Device, &desc);
-    if (bindPoint == BindPoint::COMPUTE) {
-        if (m_ComputeRootBindGroup)
-            wgpuBindGroupRelease(m_ComputeRootBindGroup);
-        m_ComputeRootBindGroup = bindGroup;
-    } else {
-        if (m_GraphicsRootBindGroup)
-            wgpuBindGroupRelease(m_GraphicsRootBindGroup);
-        m_GraphicsRootBindGroup = bindGroup;
-    }
-
-    return bindGroup;
-}
-
-void CommandBufferWGPU::BindRootGroup(BindPoint bindPoint) {
-    if (!m_PipelineLayout || !m_PipelineLayout->GetRootBindGroupLayout())
-        return;
-
-    BindPoint resolvedBindPoint = bindPoint == BindPoint::INHERIT ? m_BindPoint : bindPoint;
-    bool& dirty = resolvedBindPoint == BindPoint::COMPUTE ? m_ComputeRootGroupDirty : m_GraphicsRootGroupDirty;
-    if (!dirty)
-        return;
-
-    WGPUBindGroup bindGroup = resolvedBindPoint == BindPoint::COMPUTE ? m_ComputeRootBindGroup : m_GraphicsRootBindGroup;
-    if (!bindGroup)
-        bindGroup = CreateRootBindGroup(resolvedBindPoint);
-    if (!bindGroup)
-        return;
-
-    uint32_t dynamicOffsetNum = m_PipelineLayout->GetRootDynamicOffsetNum();
-    const RootDescriptorStateWGPU& state = GetRootDescriptorState(resolvedBindPoint);
-    const uint32_t* dynamicOffsets = dynamicOffsetNum ? state.dynamicOffsets.data() : nullptr;
-    if (resolvedBindPoint == BindPoint::COMPUTE) {
-        if (m_ComputePass)
-            wgpuComputePassEncoderSetBindGroup(m_ComputePass, m_PipelineLayout->GetRootSamplerGroupIndex(), bindGroup, dynamicOffsetNum, dynamicOffsets);
-    } else if (m_RenderPass)
-        wgpuRenderPassEncoderSetBindGroup(m_RenderPass, m_PipelineLayout->GetRootSamplerGroupIndex(), bindGroup, dynamicOffsetNum, dynamicOffsets);
-
-    dirty = false;
-}
-
-RootConstantStateWGPU& CommandBufferWGPU::GetRootConstantState(BindPoint bindPoint) {
-    return bindPoint == BindPoint::COMPUTE ? m_ComputeRootConstants : m_GraphicsRootConstants;
-}
-
-RootDescriptorStateWGPU& CommandBufferWGPU::GetRootDescriptorState(BindPoint bindPoint) {
-    return bindPoint == BindPoint::COMPUTE ? m_ComputeRootDescriptors : m_GraphicsRootDescriptors;
-}
-
-void CommandBufferWGPU::RestoreRootConstants(BindPoint bindPoint) {
-    RootConstantStateWGPU& state = GetRootConstantState(bindPoint);
-    if (state.mask.empty())
-        return;
-
-    if (bindPoint == BindPoint::COMPUTE) {
-        if (!m_ComputePass || !m_BoundComputePipeline)
-            return;
-    } else if (!m_RenderPass || !m_RenderPipeline)
-        return;
-
-    uint32_t rootConstantSize = (uint32_t)state.mask.size();
-    for (uint32_t begin = 0; begin < rootConstantSize;) {
-        while (begin < rootConstantSize && !state.mask[begin])
-            begin++;
-
-        uint32_t end = begin;
-        while (end < rootConstantSize && state.mask[end])
-            end++;
-
-        if (end == begin)
-            continue;
-
-        if (bindPoint == BindPoint::COMPUTE)
-            wgpuComputePassEncoderSetImmediates(m_ComputePass, begin, state.data.data() + begin, end - begin);
-        else
-            wgpuRenderPassEncoderSetImmediates(m_RenderPass, begin, state.data.data() + begin, end - begin);
-
-        begin = end;
-    }
-}
-
 void CommandBufferWGPU::SetRootConstants(const SetRootConstantsDesc& setRootConstantsDesc) {
     BindPoint bindPoint = setRootConstantsDesc.bindPoint == BindPoint::INHERIT ? m_BindPoint : setRootConstantsDesc.bindPoint;
     RootConstantStateWGPU& state = GetRootConstantState(bindPoint);
@@ -1317,19 +586,6 @@ void CommandBufferWGPU::SetVertexBuffers(uint32_t baseSlot, const VertexBufferDe
     }
 
     m_VertexBuffersDirty = true;
-}
-
-void CommandBufferWGPU::BindVertexBuffers() {
-    if (!m_VertexBuffersDirty)
-        return;
-
-    const Vector<uint16_t>& bindingSlots = m_GraphicsPipelineWGPU->GetVertexBindingSlots();
-    for (uint32_t i = 0; i < bindingSlots.size(); i++) {
-        const VertexBufferBinding& binding = m_VertexBuffers[bindingSlots[i]];
-        wgpuRenderPassEncoderSetVertexBuffer(m_RenderPass, i, binding.buffer, binding.offset, binding.size);
-    }
-
-    m_VertexBuffersDirty = false;
 }
 
 void CommandBufferWGPU::SetIndexBuffer(const Buffer& buffer, uint64_t offset, IndexType indexType) {
@@ -1715,20 +971,6 @@ void CommandBufferWGPU::DispatchIndirect(const Buffer& buffer, uint64_t offset) 
     wgpuComputePassEncoderDispatchWorkgroupsIndirect(m_ComputePass, (BufferWGPU&)buffer, offset);
 }
 
-WGPUBuffer CommandBufferWGPU::CreateTemporaryBuffer(uint64_t size, WGPUBufferUsage usage) {
-    WGPUBufferDescriptor desc = WGPU_BUFFER_DESCRIPTOR_INIT;
-    desc.size = size;
-    desc.usage = usage;
-
-    WGPUBuffer buffer = wgpuDeviceCreateBuffer(m_Device, &desc);
-    if (buffer)
-        m_TemporaryBuffers.push_back(buffer);
-    else
-        m_Result = Result::OUT_OF_MEMORY;
-
-    return buffer;
-}
-
 void CommandBufferWGPU::CopyBuffer(Buffer& dstBuffer, uint64_t dstOffset, const Buffer& srcBuffer, uint64_t srcOffset, uint64_t size) {
     const BufferWGPU& srcBufferWGPU = (const BufferWGPU&)srcBuffer;
     BufferWGPU& dstBufferWGPU = (BufferWGPU&)dstBuffer;
@@ -1798,27 +1040,6 @@ void CommandBufferWGPU::CopyTexture(Texture& dstTexture, const TextureRegionDesc
         WGPUExtent3D size = GetCopySize(srcTextureDesc, src);
         wgpuCommandEncoderCopyTextureToTexture(m_CommandEncoder, &srcInfo, &dstInfo, &size);
     }
-}
-
-bool CommandBufferWGPU::CheckTextureCopyLayout(Format format, const TextureDataLayoutDesc& layout) {
-    const FormatProps& props = GetFormatProps(format);
-    uint32_t alignment = (props.isDepth || props.isStencil) ? 4 : props.stride;
-    if (!alignment || layout.offset % alignment) {
-        NRI_REPORT_WARNING(&m_Device, "texture copy buffer offset must be aligned to %u bytes", alignment);
-        m_Result = Result::INVALID_ARGUMENT;
-
-        return false;
-    }
-
-    uint32_t rowAlignment = m_Device.GetDesc().memoryAlignment.uploadBufferTextureRow;
-    if (layout.rowPitch % rowAlignment || (layout.slicePitch && (!layout.rowPitch || layout.slicePitch % layout.rowPitch))) {
-        NRI_REPORT_WARNING(&m_Device, "texture copy row pitch must be aligned to %u bytes and slice pitch must contain whole rows", rowAlignment);
-        m_Result = Result::INVALID_ARGUMENT;
-
-        return false;
-    }
-
-    return true;
 }
 
 void CommandBufferWGPU::UploadBufferToTexture(Texture& dstTexture, const TextureRegionDesc& dstRegion, const Buffer& srcBuffer, const TextureDataLayoutDesc& srcDataLayout) {
@@ -2193,4 +1414,783 @@ void CommandBufferWGPU::Annotation(const char* name, uint32_t bgra) {
 
     if (m_CommandEncoder)
         wgpuCommandEncoderInsertDebugMarker(m_CommandEncoder, WGPUString(name));
+}
+
+Result CommandBufferWGPU::Begin(const DescriptorPool* descriptorPool) {
+    MaybeUnused(descriptorPool);
+
+    ReleaseRootBindGroups();
+    ReleaseTransientObjects();
+
+    if (m_CommandBuffer) {
+        wgpuCommandBufferRelease(m_CommandBuffer);
+        m_CommandBuffer = nullptr;
+    }
+
+    if (m_CommandEncoder) {
+        wgpuCommandEncoderRelease(m_CommandEncoder);
+        m_CommandEncoder = nullptr;
+    }
+
+    WGPUCommandEncoderDescriptor desc = WGPU_COMMAND_ENCODER_DESCRIPTOR_INIT;
+    m_CommandEncoder = wgpuDeviceCreateCommandEncoder(m_Device, &desc);
+    m_Result = Result::SUCCESS;
+    m_PipelineLayout = nullptr;
+    m_GraphicsPipelineWGPU = nullptr;
+    m_RenderPipeline = nullptr;
+    m_ComputePipeline = nullptr;
+    m_BoundComputePipeline = nullptr;
+    m_BindPoint = BindPoint::GRAPHICS;
+    for (Format& format : m_RenderColorFormats)
+        format = Format::UNKNOWN;
+    m_RenderDepthStencilFormat = Format::UNKNOWN;
+    m_RenderColorNum = 0;
+    m_RenderSampleNum = 1;
+    m_RenderWidth = 0;
+    m_RenderHeight = 0;
+
+    for (VertexBufferBinding& binding : m_VertexBuffers)
+        binding = {};
+
+    m_VertexBuffersDirty = true;
+    m_GraphicsDescriptorSets.clear();
+    m_ComputeDescriptorSets.clear();
+    m_GraphicsDescriptorSetVersions.clear();
+    m_ComputeDescriptorSetVersions.clear();
+    m_GraphicsDescriptorSetDirty.clear();
+    m_ComputeDescriptorSetDirty.clear();
+    m_GraphicsRootDescriptors.bindings.clear();
+    m_GraphicsRootDescriptors.dynamicOffsets.clear();
+    m_ComputeRootDescriptors.bindings.clear();
+    m_ComputeRootDescriptors.dynamicOffsets.clear();
+    m_GraphicsRootConstants.data.clear();
+    m_GraphicsRootConstants.mask.clear();
+    m_ComputeRootConstants.data.clear();
+    m_ComputeRootConstants.mask.clear();
+    m_AnnotationScopes.clear();
+    m_DeferredEncoderAnnotationPopNum = 0;
+    m_GraphicsDirtyDescriptorSetMin = uint32_t(-1);
+    m_GraphicsDirtyDescriptorSetMax = 0;
+    m_ComputeDirtyDescriptorSetMin = uint32_t(-1);
+    m_ComputeDirtyDescriptorSetMax = 0;
+    m_GraphicsRootGroupDirty = true;
+    m_ComputeRootGroupDirty = true;
+    m_HasViewport = false;
+    m_HasScissor = false;
+    m_StencilReference = 0;
+
+    return m_CommandEncoder ? Result::SUCCESS : Result::FAILURE;
+}
+
+Result CommandBufferWGPU::End() {
+    EndPass();
+
+    if (m_Result == Result::SUCCESS) {
+        WGPUCommandBufferDescriptor desc = WGPU_COMMAND_BUFFER_DESCRIPTOR_INIT;
+        m_CommandBuffer = wgpuCommandEncoderFinish(m_CommandEncoder, &desc);
+    }
+
+    wgpuCommandEncoderRelease(m_CommandEncoder);
+    m_CommandEncoder = nullptr;
+
+    if (m_Result != Result::SUCCESS)
+        return m_Result;
+
+    return m_CommandBuffer ? Result::SUCCESS : Result::FAILURE;
+}
+
+void CommandBufferWGPU::EndPass() {
+    if (m_RenderPass) {
+        PopPassAnnotations(AnnotationScopeWGPU::RENDER_PASS);
+
+        wgpuRenderPassEncoderEnd(m_RenderPass);
+        wgpuRenderPassEncoderRelease(m_RenderPass);
+        m_RenderPass = nullptr;
+        m_RenderPipeline = nullptr;
+        ReleaseRenderPassTransientObjects();
+    }
+
+    if (m_ComputePass) {
+        PopPassAnnotations(AnnotationScopeWGPU::COMPUTE_PASS);
+
+        wgpuComputePassEncoderEnd(m_ComputePass);
+        wgpuComputePassEncoderRelease(m_ComputePass);
+        m_ComputePass = nullptr;
+        m_BoundComputePipeline = nullptr;
+    }
+
+    FlushDeferredEncoderAnnotationPops();
+}
+
+void CommandBufferWGPU::BindVertexBuffers() {
+    if (!m_VertexBuffersDirty)
+        return;
+
+    const Vector<uint16_t>& bindingSlots = m_GraphicsPipelineWGPU->GetVertexBindingSlots();
+    for (uint32_t i = 0; i < bindingSlots.size(); i++) {
+        const VertexBufferBinding& binding = m_VertexBuffers[bindingSlots[i]];
+        wgpuRenderPassEncoderSetVertexBuffer(m_RenderPass, i, binding.buffer, binding.offset, binding.size);
+    }
+
+    m_VertexBuffersDirty = false;
+}
+
+bool CommandBufferWGPU::SetScissorRect(const Rect& rect) {
+    int32_t x0 = std::max<int32_t>(rect.x, 0);
+    int32_t y0 = std::max<int32_t>(rect.y, 0);
+    int32_t x1 = std::min<int32_t>((int32_t)m_RenderWidth, (int32_t)rect.x + (int32_t)rect.width);
+    int32_t y1 = std::min<int32_t>((int32_t)m_RenderHeight, (int32_t)rect.y + (int32_t)rect.height);
+
+    if (x1 <= x0 || y1 <= y0) {
+        wgpuRenderPassEncoderSetScissorRect(m_RenderPass, 0, 0, 0, 0);
+
+        return false;
+    }
+
+    wgpuRenderPassEncoderSetScissorRect(m_RenderPass, (uint32_t)x0, (uint32_t)y0, (uint32_t)(x1 - x0), (uint32_t)(y1 - y0));
+
+    return true;
+}
+
+bool CommandBufferWGPU::BindDescriptorSets(BindPoint bindPoint) {
+    bool ready = true;
+
+    if (bindPoint == BindPoint::COMPUTE) {
+        if (!m_ComputePass)
+            return false;
+
+        uint32_t dirtyMin = uint32_t(-1);
+        uint32_t dirtyMax = 0;
+        for (uint32_t i = m_ComputeDirtyDescriptorSetMin; i < std::min(m_ComputeDirtyDescriptorSetMax, (uint32_t)m_ComputeDescriptorSets.size()); i++) {
+            if (i >= m_ComputeDescriptorSetDirty.size() || !m_ComputeDescriptorSetDirty[i])
+                continue;
+
+            const DescriptorSetMappingWGPU* mapping = m_ComputePipelineWGPU ? m_ComputePipelineWGPU->GetDescriptorSetMapping(i) : nullptr;
+            if (m_ComputePipelineWGPU && !mapping) {
+                m_ComputeDescriptorSetDirty[i] = 0;
+                continue;
+            }
+
+            DescriptorSetWGPU* descriptorSet = m_ComputeDescriptorSets[i];
+            WGPUBindGroup bindGroup = descriptorSet ? (mapping ? descriptorSet->GetBindGroup(*mapping) : descriptorSet->GetBindGroup()) : nullptr;
+            if (bindGroup) {
+                wgpuComputePassEncoderSetBindGroup(m_ComputePass, i, bindGroup, 0, nullptr);
+                m_ComputeDescriptorSetDirty[i] = 0;
+            } else {
+                ready = ready && !descriptorSet;
+                dirtyMin = std::min(dirtyMin, i);
+                dirtyMax = std::max(dirtyMax, i + 1);
+            }
+        }
+
+        m_ComputeDirtyDescriptorSetMin = dirtyMin;
+        m_ComputeDirtyDescriptorSetMax = dirtyMax;
+
+        return ready;
+    }
+
+    if (!m_RenderPass)
+        return false;
+
+    uint32_t dirtyMin = uint32_t(-1);
+    uint32_t dirtyMax = 0;
+    for (uint32_t i = m_GraphicsDirtyDescriptorSetMin; i < std::min(m_GraphicsDirtyDescriptorSetMax, (uint32_t)m_GraphicsDescriptorSets.size()); i++) {
+        if (i >= m_GraphicsDescriptorSetDirty.size() || !m_GraphicsDescriptorSetDirty[i])
+            continue;
+
+        const DescriptorSetMappingWGPU* mapping = m_GraphicsPipelineWGPU ? m_GraphicsPipelineWGPU->GetDescriptorSetMapping(i) : nullptr;
+        if (m_GraphicsPipelineWGPU && !mapping) {
+            m_GraphicsDescriptorSetDirty[i] = 0;
+            continue;
+        }
+
+        DescriptorSetWGPU* descriptorSet = m_GraphicsDescriptorSets[i];
+        WGPUBindGroup bindGroup = descriptorSet ? (mapping ? descriptorSet->GetBindGroup(*mapping) : descriptorSet->GetBindGroup()) : nullptr;
+        if (bindGroup) {
+            wgpuRenderPassEncoderSetBindGroup(m_RenderPass, i, bindGroup, 0, nullptr);
+            m_GraphicsDescriptorSetDirty[i] = 0;
+        } else {
+            ready = ready && !descriptorSet;
+            dirtyMin = std::min(dirtyMin, i);
+            dirtyMax = std::max(dirtyMax, i + 1);
+        }
+    }
+
+    m_GraphicsDirtyDescriptorSetMin = dirtyMin;
+    m_GraphicsDirtyDescriptorSetMax = dirtyMax;
+
+    return ready;
+}
+
+void CommandBufferWGPU::ReleaseTransientObjects() {
+    for (WGPUBuffer buffer : m_TemporaryBuffers)
+        wgpuBufferRelease(buffer);
+    m_TemporaryBuffers.clear();
+}
+
+bool CommandBufferWGPU::CheckTextureCopyLayout(Format format, const TextureDataLayoutDesc& layout) {
+    const FormatProps& props = GetFormatProps(format);
+    uint32_t alignment = (props.isDepth || props.isStencil) ? 4 : props.stride;
+    if (!alignment || layout.offset % alignment) {
+        NRI_REPORT_WARNING(&m_Device, "texture copy buffer offset must be aligned to %u bytes", alignment);
+        m_Result = Result::INVALID_ARGUMENT;
+
+        return false;
+    }
+
+    uint32_t rowAlignment = m_Device.GetDesc().memoryAlignment.uploadBufferTextureRow;
+    if (layout.rowPitch % rowAlignment || (layout.slicePitch && (!layout.rowPitch || layout.slicePitch % layout.rowPitch))) {
+        NRI_REPORT_WARNING(&m_Device, "texture copy row pitch must be aligned to %u bytes and slice pitch must contain whole rows", rowAlignment);
+        m_Result = Result::INVALID_ARGUMENT;
+
+        return false;
+    }
+
+    return true;
+}
+
+void CommandBufferWGPU::ReleaseRootBindGroups() {
+    if (m_GraphicsRootBindGroup) {
+        wgpuBindGroupRelease(m_GraphicsRootBindGroup);
+        m_GraphicsRootBindGroup = nullptr;
+    }
+
+    if (m_ComputeRootBindGroup) {
+        wgpuBindGroupRelease(m_ComputeRootBindGroup);
+        m_ComputeRootBindGroup = nullptr;
+    }
+}
+
+void CommandBufferWGPU::MarkDescriptorSetDirty(BindPoint bindPoint, uint32_t bindGroupIndex) {
+    Vector<uint8_t>& dirtySets = bindPoint == BindPoint::COMPUTE ? m_ComputeDescriptorSetDirty : m_GraphicsDescriptorSetDirty;
+    if (bindGroupIndex >= dirtySets.size())
+        dirtySets.resize(bindGroupIndex + 1, 0);
+
+    dirtySets[bindGroupIndex] = 1;
+
+    uint32_t& dirtyMin = bindPoint == BindPoint::COMPUTE ? m_ComputeDirtyDescriptorSetMin : m_GraphicsDirtyDescriptorSetMin;
+    uint32_t& dirtyMax = bindPoint == BindPoint::COMPUTE ? m_ComputeDirtyDescriptorSetMax : m_GraphicsDirtyDescriptorSetMax;
+    dirtyMin = std::min(dirtyMin, bindGroupIndex);
+    dirtyMax = std::max(dirtyMax, bindGroupIndex + 1);
+}
+
+void CommandBufferWGPU::MarkDescriptorSetsDirty(BindPoint bindPoint) {
+    Vector<DescriptorSetWGPU*>& descriptorSets = bindPoint == BindPoint::COMPUTE ? m_ComputeDescriptorSets : m_GraphicsDescriptorSets;
+    Vector<uint8_t>& dirtySets = bindPoint == BindPoint::COMPUTE ? m_ComputeDescriptorSetDirty : m_GraphicsDescriptorSetDirty;
+    for (uint8_t& dirty : dirtySets)
+        dirty = 1;
+
+    uint32_t& dirtyMin = bindPoint == BindPoint::COMPUTE ? m_ComputeDirtyDescriptorSetMin : m_GraphicsDirtyDescriptorSetMin;
+    uint32_t& dirtyMax = bindPoint == BindPoint::COMPUTE ? m_ComputeDirtyDescriptorSetMax : m_GraphicsDirtyDescriptorSetMax;
+    dirtyMin = descriptorSets.empty() ? uint32_t(-1) : 0;
+    dirtyMax = (uint32_t)descriptorSets.size();
+}
+
+void CommandBufferWGPU::BindRootGroup(BindPoint bindPoint) {
+    if (!m_PipelineLayout || !m_PipelineLayout->GetRootBindGroupLayout())
+        return;
+
+    BindPoint resolvedBindPoint = bindPoint == BindPoint::INHERIT ? m_BindPoint : bindPoint;
+    bool& dirty = resolvedBindPoint == BindPoint::COMPUTE ? m_ComputeRootGroupDirty : m_GraphicsRootGroupDirty;
+    if (!dirty)
+        return;
+
+    WGPUBindGroup bindGroup = resolvedBindPoint == BindPoint::COMPUTE ? m_ComputeRootBindGroup : m_GraphicsRootBindGroup;
+    if (!bindGroup)
+        bindGroup = CreateRootBindGroup(resolvedBindPoint);
+    if (!bindGroup)
+        return;
+
+    uint32_t dynamicOffsetNum = m_PipelineLayout->GetRootDynamicOffsetNum();
+    const RootDescriptorStateWGPU& state = GetRootDescriptorState(resolvedBindPoint);
+    const uint32_t* dynamicOffsets = dynamicOffsetNum ? state.dynamicOffsets.data() : nullptr;
+    if (resolvedBindPoint == BindPoint::COMPUTE) {
+        if (m_ComputePass)
+            wgpuComputePassEncoderSetBindGroup(m_ComputePass, m_PipelineLayout->GetRootSamplerGroupIndex(), bindGroup, dynamicOffsetNum, dynamicOffsets);
+    } else if (m_RenderPass)
+        wgpuRenderPassEncoderSetBindGroup(m_RenderPass, m_PipelineLayout->GetRootSamplerGroupIndex(), bindGroup, dynamicOffsetNum, dynamicOffsets);
+
+    dirty = false;
+}
+
+void CommandBufferWGPU::RestoreRootConstants(BindPoint bindPoint) {
+    RootConstantStateWGPU& state = GetRootConstantState(bindPoint);
+    if (state.mask.empty())
+        return;
+
+    if (bindPoint == BindPoint::COMPUTE) {
+        if (!m_ComputePass || !m_BoundComputePipeline)
+            return;
+    } else if (!m_RenderPass || !m_RenderPipeline)
+        return;
+
+    uint32_t rootConstantSize = (uint32_t)state.mask.size();
+    for (uint32_t begin = 0; begin < rootConstantSize;) {
+        while (begin < rootConstantSize && !state.mask[begin])
+            begin++;
+
+        uint32_t end = begin;
+        while (end < rootConstantSize && state.mask[end])
+            end++;
+
+        if (end == begin)
+            continue;
+
+        if (bindPoint == BindPoint::COMPUTE)
+            wgpuComputePassEncoderSetImmediates(m_ComputePass, begin, state.data.data() + begin, end - begin);
+        else
+            wgpuRenderPassEncoderSetImmediates(m_RenderPass, begin, state.data.data() + begin, end - begin);
+
+        begin = end;
+    }
+}
+
+void CommandBufferWGPU::ReleaseRenderPassTransientObjects() {
+    if (m_RenderDepthStencilView) {
+        wgpuTextureViewRelease(m_RenderDepthStencilView);
+        m_RenderDepthStencilView = nullptr;
+    }
+}
+
+void CommandBufferWGPU::PopPassAnnotations(AnnotationScopeWGPU scope) {
+    if (scope == AnnotationScopeWGPU::RENDER_PASS) {
+        while (!m_AnnotationScopes.empty() && m_AnnotationScopes.back() == AnnotationScopeWGPU::RENDER_PASS) {
+            wgpuRenderPassEncoderPopDebugGroup(m_RenderPass);
+            m_AnnotationScopes.pop_back();
+        }
+
+        return;
+    }
+
+    while (!m_AnnotationScopes.empty() && m_AnnotationScopes.back() == AnnotationScopeWGPU::COMPUTE_PASS) {
+        wgpuComputePassEncoderPopDebugGroup(m_ComputePass);
+        m_AnnotationScopes.pop_back();
+    }
+}
+
+void CommandBufferWGPU::FlushDeferredEncoderAnnotationPops() {
+    if (!m_CommandEncoder || m_RenderPass || m_ComputePass)
+        return;
+
+    for (; m_DeferredEncoderAnnotationPopNum; m_DeferredEncoderAnnotationPopNum--)
+        wgpuCommandEncoderPopDebugGroup(m_CommandEncoder);
+}
+
+WGPUBuffer CommandBufferWGPU::CreateTemporaryBuffer(uint64_t size, WGPUBufferUsage usage) {
+    WGPUBufferDescriptor desc = WGPU_BUFFER_DESCRIPTOR_INIT;
+    desc.size = size;
+    desc.usage = usage;
+
+    WGPUBuffer buffer = wgpuDeviceCreateBuffer(m_Device, &desc);
+    if (buffer)
+        m_TemporaryBuffers.push_back(buffer);
+    else
+        m_Result = Result::OUT_OF_MEMORY;
+
+    return buffer;
+}
+
+WGPUBindGroup CommandBufferWGPU::CreateRootBindGroup(BindPoint bindPoint) {
+    if (!m_PipelineLayout || !m_PipelineLayout->GetRootBindGroupLayout())
+        return nullptr;
+
+    if (m_PipelineLayout->GetRootSamplerBindGroup())
+        return m_PipelineLayout->GetRootSamplerBindGroup();
+
+    const RootDescriptorStateWGPU& state = GetRootDescriptorState(bindPoint);
+    const Vector<RootDescriptorMappingWGPU>& rootDescriptors = m_PipelineLayout->GetRootDescriptors();
+    for (uint32_t i = 0; i < (uint32_t)rootDescriptors.size(); i++) {
+        if (!state.bindings[i].buffer)
+            return nullptr;
+    }
+
+    Scratch<WGPUBindGroupEntry> entries = NRI_ALLOCATE_SCRATCH(m_Device, WGPUBindGroupEntry, m_PipelineLayout->GetRootSamplers().size() + rootDescriptors.size());
+    uint32_t entryNum = 0;
+
+    for (const RootSamplerMappingWGPU& rootSampler : m_PipelineLayout->GetRootSamplers()) {
+        WGPUBindGroupEntry& entry = entries[entryNum++];
+        entry = WGPU_BIND_GROUP_ENTRY_INIT;
+        entry.binding = rootSampler.binding;
+        entry.sampler = rootSampler.sampler;
+    }
+
+    for (uint32_t i = 0; i < (uint32_t)rootDescriptors.size(); i++) {
+        const RootDescriptorMappingWGPU& rootDescriptor = rootDescriptors[i];
+        const RootDescriptorBindingWGPU& rootBinding = state.bindings[i];
+
+        WGPUBindGroupEntry& entry = entries[entryNum++];
+        entry = WGPU_BIND_GROUP_ENTRY_INIT;
+        entry.binding = rootDescriptor.binding;
+        entry.buffer = rootBinding.buffer;
+        entry.offset = rootBinding.bufferOffset + GetRootDescriptorBaseOffset(rootDescriptor, rootBinding.offset);
+        entry.size = rootBinding.bufferSize;
+    }
+
+    WGPUBindGroupDescriptor desc = WGPU_BIND_GROUP_DESCRIPTOR_INIT;
+    desc.layout = m_PipelineLayout->GetRootBindGroupLayout();
+    desc.entryCount = entryNum;
+    desc.entries = entries;
+
+    WGPUBindGroup bindGroup = wgpuDeviceCreateBindGroup(m_Device, &desc);
+    if (bindPoint == BindPoint::COMPUTE) {
+        if (m_ComputeRootBindGroup)
+            wgpuBindGroupRelease(m_ComputeRootBindGroup);
+        m_ComputeRootBindGroup = bindGroup;
+    } else {
+        if (m_GraphicsRootBindGroup)
+            wgpuBindGroupRelease(m_GraphicsRootBindGroup);
+        m_GraphicsRootBindGroup = bindGroup;
+    }
+
+    return bindGroup;
+}
+
+WGPURenderPipeline CommandBufferWGPU::GetClearPipeline(uint32_t colorAttachmentIndex, PlaneBits planes, WGPUPipelineLayout& pipelineLayout) {
+    for (ClearPipelineWGPU& clearPipeline : m_ClearPipelines) {
+        bool isSame = clearPipeline.depthStencilFormat == m_RenderDepthStencilFormat
+            && clearPipeline.colorNum == m_RenderColorNum
+            && clearPipeline.colorAttachmentIndex == colorAttachmentIndex
+            && clearPipeline.planes == planes
+            && clearPipeline.sampleNum == m_RenderSampleNum;
+        for (uint32_t i = 0; isSame && i < m_RenderColorNum; i++)
+            isSame = clearPipeline.colorFormats[i] == m_RenderColorFormats[i];
+
+        if (isSame) {
+            pipelineLayout = clearPipeline.layout;
+            return clearPipeline.pipeline;
+        }
+    }
+
+    Format immediateFormat = ((planes & PlaneBits::COLOR) && colorAttachmentIndex < m_RenderColorNum) ? m_RenderColorFormats[colorAttachmentIndex] : Format::RGBA32_SFLOAT;
+    std::string clearShaderSource = "struct ClearConstants { color: vec4<";
+    clearShaderSource += GetFormatScalarType(immediateFormat);
+    clearShaderSource += ">, }\n";
+    clearShaderSource +=
+        "var<immediate> c: ClearConstants;\n"
+        "@vertex\n"
+        "fn vs_main(@builtin(vertex_index) vertexIndex: u32) -> @builtin(position) vec4<f32> {\n"
+        "    var positions = array<vec2<f32>, 3>(vec2<f32>(-1.0, -1.0), vec2<f32>(3.0, -1.0), vec2<f32>(-1.0, 3.0));\n";
+    clearShaderSource += (planes & (PlaneBits::DEPTH | PlaneBits::STENCIL)) ? "    return vec4<f32>(positions[vertexIndex], c.color.x, 1.0);\n" : "    return vec4<f32>(positions[vertexIndex], 0.0, 1.0);\n";
+    clearShaderSource += "}\n";
+
+    if (m_RenderColorNum) {
+        clearShaderSource += "struct FragmentOutput {\n";
+        for (uint32_t i = 0; i < m_RenderColorNum; i++) {
+            char location[128] = {};
+            snprintf(location, sizeof(location), "    @location(%u) color%u: ", i, i);
+            clearShaderSource += location;
+            clearShaderSource += GetFormatShaderType(m_RenderColorFormats[i]);
+            clearShaderSource += ",\n";
+        }
+
+        clearShaderSource +=
+            "}\n"
+            "@fragment\n"
+            "fn fs_main() -> FragmentOutput {\n"
+            "    var output: FragmentOutput;\n";
+        for (uint32_t i = 0; i < m_RenderColorNum; i++) {
+            char output[64] = {};
+            snprintf(output, sizeof(output), "    output.color%u = ", i);
+            clearShaderSource += output;
+            if ((planes & PlaneBits::COLOR) && i == colorAttachmentIndex)
+                clearShaderSource += GetClearShaderValue(m_RenderColorFormats[i]);
+            else
+                clearShaderSource += GetZeroShaderValue(m_RenderColorFormats[i]);
+            clearShaderSource += ";\n";
+        }
+
+        clearShaderSource +=
+            "    return output;\n"
+            "}\n";
+    }
+
+    WGPUShaderSourceWGSL wgsl = WGPU_SHADER_SOURCE_WGSL_INIT;
+    wgsl.code = {clearShaderSource.data(), clearShaderSource.size()};
+
+    WGPUShaderModuleDescriptor shaderDesc = WGPU_SHADER_MODULE_DESCRIPTOR_INIT;
+    shaderDesc.nextInChain = &wgsl.chain;
+
+    WGPUShaderModule shader = wgpuDeviceCreateShaderModule(m_Device, &shaderDesc);
+    if (!shader)
+        return nullptr;
+
+    WGPUPipelineLayoutDescriptor layoutDesc = WGPU_PIPELINE_LAYOUT_DESCRIPTOR_INIT;
+    layoutDesc.immediateSize = sizeof(Color32f);
+
+    pipelineLayout = wgpuDeviceCreatePipelineLayout(m_Device, &layoutDesc);
+    if (!pipelineLayout) {
+        wgpuShaderModuleRelease(shader);
+
+        return nullptr;
+    }
+
+    WGPUFragmentState fragment = WGPU_FRAGMENT_STATE_INIT;
+    Scratch<WGPUColorTargetState> colorTargets = NRI_ALLOCATE_SCRATCH(m_Device, WGPUColorTargetState, m_RenderColorNum);
+    if (m_RenderColorNum) {
+        for (uint32_t i = 0; i < m_RenderColorNum; i++) {
+            WGPUColorTargetState& colorTarget = colorTargets[i];
+            colorTarget = WGPU_COLOR_TARGET_STATE_INIT;
+            colorTarget.format = GetTextureFormat(m_RenderColorFormats[i]);
+            colorTarget.writeMask = ((planes & PlaneBits::COLOR) && i == colorAttachmentIndex) ? WGPUColorWriteMask_All : WGPUColorWriteMask_None;
+        }
+
+        fragment.module = shader;
+        fragment.entryPoint = WGPUString("fs_main");
+        fragment.targetCount = m_RenderColorNum;
+        fragment.targets = colorTargets;
+    }
+
+    WGPUPrimitiveState primitive = WGPU_PRIMITIVE_STATE_INIT;
+    primitive.topology = WGPUPrimitiveTopology_TriangleList;
+    primitive.frontFace = WGPUFrontFace_CCW;
+    primitive.cullMode = WGPUCullMode_None;
+
+    WGPUMultisampleState multisample = WGPU_MULTISAMPLE_STATE_INIT;
+    multisample.count = GetCountOrOne((uint32_t)m_RenderSampleNum);
+    multisample.mask = 0xFFFFFFFF;
+
+    WGPUDepthStencilState depthStencil = WGPU_DEPTH_STENCIL_STATE_INIT;
+    if (m_RenderDepthStencilFormat != Format::UNKNOWN) {
+        depthStencil.format = GetTextureFormat(m_RenderDepthStencilFormat);
+        depthStencil.depthWriteEnabled = (planes & PlaneBits::DEPTH) ? WGPUOptionalBool_True : WGPUOptionalBool_False;
+        depthStencil.depthCompare = WGPUCompareFunction_Always;
+
+        if (planes & PlaneBits::STENCIL) {
+            depthStencil.stencilFront.compare = WGPUCompareFunction_Always;
+            depthStencil.stencilFront.failOp = WGPUStencilOperation_Keep;
+            depthStencil.stencilFront.depthFailOp = WGPUStencilOperation_Keep;
+            depthStencil.stencilFront.passOp = WGPUStencilOperation_Replace;
+            depthStencil.stencilBack = depthStencil.stencilFront;
+            depthStencil.stencilWriteMask = 0xFF;
+        } else
+            depthStencil.stencilWriteMask = 0;
+    }
+
+    WGPUVertexState vertex = WGPU_VERTEX_STATE_INIT;
+    vertex.module = shader;
+    vertex.entryPoint = WGPUString("vs_main");
+
+    WGPURenderPipelineDescriptor pipelineDesc = WGPU_RENDER_PIPELINE_DESCRIPTOR_INIT;
+    pipelineDesc.layout = pipelineLayout;
+    pipelineDesc.vertex = vertex;
+    pipelineDesc.primitive = primitive;
+    pipelineDesc.multisample = multisample;
+    pipelineDesc.fragment = m_RenderColorNum ? &fragment : nullptr;
+    pipelineDesc.depthStencil = m_RenderDepthStencilFormat == Format::UNKNOWN ? nullptr : &depthStencil;
+
+    WGPURenderPipeline pipeline = wgpuDeviceCreateRenderPipeline(m_Device, &pipelineDesc);
+    wgpuShaderModuleRelease(shader);
+
+    if (!pipeline) {
+        wgpuPipelineLayoutRelease(pipelineLayout);
+        pipelineLayout = nullptr;
+        return nullptr;
+    }
+
+    ClearPipelineWGPU clearPipeline = {};
+    clearPipeline.colorFormats = m_RenderColorFormats;
+    clearPipeline.depthStencilFormat = m_RenderDepthStencilFormat;
+    clearPipeline.colorNum = m_RenderColorNum;
+    clearPipeline.colorAttachmentIndex = colorAttachmentIndex;
+    clearPipeline.planes = planes;
+    clearPipeline.sampleNum = m_RenderSampleNum;
+    clearPipeline.layout = pipelineLayout;
+    clearPipeline.pipeline = pipeline;
+    m_ClearPipelines.push_back(clearPipeline);
+
+    return pipeline;
+}
+
+WGPUComputePipeline CommandBufferWGPU::GetClearStorageBufferPipeline(WGPUBindGroupLayout& bindGroupLayout) {
+    bindGroupLayout = m_ClearStorageBufferPipeline.bindGroupLayout;
+    if (m_ClearStorageBufferPipeline.pipeline)
+        return m_ClearStorageBufferPipeline.pipeline;
+
+    static const std::string shaderSource =
+        "struct ClearConstants {\n"
+        "    words: vec4<u32>,\n"
+        "    wordNum: u32,\n"
+        "    period: u32,\n"
+        "    pad0: u32,\n"
+        "    pad1: u32,\n"
+        "}\n"
+        "var<immediate> c: ClearConstants;\n"
+        "@group(0) @binding(0) var<storage, read_write> dst: array<u32>;\n"
+        "@compute @workgroup_size(64)\n"
+        "fn main(@builtin(global_invocation_id) id: vec3<u32>) {\n"
+        "    let i = id.x;\n"
+        "    if (i >= c.wordNum) {\n"
+        "        return;\n"
+        "    }\n"
+        "    let p = i % c.period;\n"
+        "    var value = c.words.x;\n"
+        "    if (p == 1u) {\n"
+        "        value = c.words.y;\n"
+        "    } else if (p == 2u) {\n"
+        "        value = c.words.z;\n"
+        "    } else if (p == 3u) {\n"
+        "        value = c.words.w;\n"
+        "    }\n"
+        "    dst[i] = value;\n"
+        "}\n";
+
+    WGPUShaderModule shader = CreateShaderModule(m_Device, shaderSource);
+    if (!shader)
+        return nullptr;
+
+    WGPUBindGroupLayoutEntry entry = WGPU_BIND_GROUP_LAYOUT_ENTRY_INIT;
+    entry.binding = 0;
+    entry.visibility = WGPUShaderStage_Compute;
+    entry.buffer.type = WGPUBufferBindingType_Storage;
+
+    WGPUBindGroupLayoutDescriptor bindGroupLayoutDesc = WGPU_BIND_GROUP_LAYOUT_DESCRIPTOR_INIT;
+    bindGroupLayoutDesc.entryCount = 1;
+    bindGroupLayoutDesc.entries = &entry;
+
+    WGPUBindGroupLayout layout = wgpuDeviceCreateBindGroupLayout(m_Device, &bindGroupLayoutDesc);
+    if (!layout) {
+        wgpuShaderModuleRelease(shader);
+
+        return nullptr;
+    }
+
+    WGPUPipelineLayoutDescriptor pipelineLayoutDesc = WGPU_PIPELINE_LAYOUT_DESCRIPTOR_INIT;
+    pipelineLayoutDesc.bindGroupLayoutCount = 1;
+    pipelineLayoutDesc.bindGroupLayouts = &layout;
+    pipelineLayoutDesc.immediateSize = sizeof(ClearStorageBufferConstantsWGPU);
+
+    WGPUPipelineLayout pipelineLayout = wgpuDeviceCreatePipelineLayout(m_Device, &pipelineLayoutDesc);
+    if (!pipelineLayout) {
+        wgpuBindGroupLayoutRelease(layout);
+        wgpuShaderModuleRelease(shader);
+
+        return nullptr;
+    }
+
+    WGPUComputePipelineDescriptor pipelineDesc = WGPU_COMPUTE_PIPELINE_DESCRIPTOR_INIT;
+    pipelineDesc.layout = pipelineLayout;
+    pipelineDesc.compute.module = shader;
+    pipelineDesc.compute.entryPoint = WGPUString("main");
+
+    WGPUComputePipeline pipeline = wgpuDeviceCreateComputePipeline(m_Device, &pipelineDesc);
+    wgpuShaderModuleRelease(shader);
+
+    if (!pipeline) {
+        wgpuPipelineLayoutRelease(pipelineLayout);
+        wgpuBindGroupLayoutRelease(layout);
+
+        return nullptr;
+    }
+
+    m_ClearStorageBufferPipeline.bindGroupLayout = layout;
+    m_ClearStorageBufferPipeline.pipelineLayout = pipelineLayout;
+    m_ClearStorageBufferPipeline.pipeline = pipeline;
+    bindGroupLayout = layout;
+
+    return pipeline;
+}
+
+WGPUComputePipeline CommandBufferWGPU::GetClearStorageTexturePipeline(Format format, WGPUTextureViewDimension dimension, WGPUBindGroupLayout& bindGroupLayout) {
+    for (ClearStorageTexturePipelineWGPU& clearPipeline : m_ClearStorageTexturePipelines) {
+        if (clearPipeline.format == format && clearPipeline.dimension == dimension) {
+            bindGroupLayout = clearPipeline.bindGroupLayout;
+            return clearPipeline.pipeline;
+        }
+    }
+
+    const char* formatName = GetStorageTextureFormatName(format);
+    const char* dimensionName = GetStorageTextureDimensionName(dimension);
+    if (!formatName || !dimensionName)
+        return nullptr;
+
+    std::string shaderSource =
+        "struct ClearConstants {\n"
+        "    f: vec4<f32>,\n"
+        "    u: vec4<u32>,\n"
+        "    i: vec4<i32>,\n"
+        "    width: u32,\n"
+        "    height: u32,\n"
+        "    depth: u32,\n"
+        "    sliceOffset: u32,\n"
+        "}\n"
+        "var<immediate> c: ClearConstants;\n"
+        "@group(0) @binding(0) var dst: texture_storage_";
+    shaderSource += dimensionName;
+    shaderSource += "<";
+    shaderSource += formatName;
+    shaderSource +=
+        ", write>;\n"
+        "@compute @workgroup_size(8, 8, 1)\n"
+        "fn main(@builtin(global_invocation_id) id: vec3<u32>) {\n";
+    AppendStorageTextureStore(shaderSource, dimension, GetStorageTextureValue(format));
+    shaderSource += "}\n";
+
+    WGPUShaderModule shader = CreateShaderModule(m_Device, shaderSource);
+    if (!shader)
+        return nullptr;
+
+    WGPUBindGroupLayoutEntry entry = WGPU_BIND_GROUP_LAYOUT_ENTRY_INIT;
+    entry.binding = 0;
+    entry.visibility = WGPUShaderStage_Compute;
+    entry.storageTexture.access = WGPUStorageTextureAccess_WriteOnly;
+    entry.storageTexture.format = GetTextureFormat(format);
+    entry.storageTexture.viewDimension = dimension;
+
+    WGPUBindGroupLayoutDescriptor bindGroupLayoutDesc = WGPU_BIND_GROUP_LAYOUT_DESCRIPTOR_INIT;
+    bindGroupLayoutDesc.entryCount = 1;
+    bindGroupLayoutDesc.entries = &entry;
+
+    WGPUBindGroupLayout layout = wgpuDeviceCreateBindGroupLayout(m_Device, &bindGroupLayoutDesc);
+    if (!layout) {
+        wgpuShaderModuleRelease(shader);
+
+        return nullptr;
+    }
+
+    WGPUPipelineLayoutDescriptor pipelineLayoutDesc = WGPU_PIPELINE_LAYOUT_DESCRIPTOR_INIT;
+    pipelineLayoutDesc.bindGroupLayoutCount = 1;
+    pipelineLayoutDesc.bindGroupLayouts = &layout;
+    pipelineLayoutDesc.immediateSize = sizeof(ClearStorageTextureConstantsWGPU);
+
+    WGPUPipelineLayout pipelineLayout = wgpuDeviceCreatePipelineLayout(m_Device, &pipelineLayoutDesc);
+    if (!pipelineLayout) {
+        wgpuBindGroupLayoutRelease(layout);
+        wgpuShaderModuleRelease(shader);
+
+        return nullptr;
+    }
+
+    WGPUComputePipelineDescriptor pipelineDesc = WGPU_COMPUTE_PIPELINE_DESCRIPTOR_INIT;
+    pipelineDesc.layout = pipelineLayout;
+    pipelineDesc.compute.module = shader;
+    pipelineDesc.compute.entryPoint = WGPUString("main");
+
+    WGPUComputePipeline pipeline = wgpuDeviceCreateComputePipeline(m_Device, &pipelineDesc);
+    wgpuShaderModuleRelease(shader);
+
+    if (!pipeline) {
+        wgpuPipelineLayoutRelease(pipelineLayout);
+        wgpuBindGroupLayoutRelease(layout);
+
+        return nullptr;
+    }
+
+    ClearStorageTexturePipelineWGPU clearPipeline = {};
+    clearPipeline.format = format;
+    clearPipeline.dimension = dimension;
+    clearPipeline.bindGroupLayout = layout;
+    clearPipeline.pipelineLayout = pipelineLayout;
+    clearPipeline.pipeline = pipeline;
+    m_ClearStorageTexturePipelines.push_back(clearPipeline);
+    bindGroupLayout = layout;
+
+    return pipeline;
+}
+
+RootConstantStateWGPU& CommandBufferWGPU::GetRootConstantState(BindPoint bindPoint) {
+    return bindPoint == BindPoint::COMPUTE ? m_ComputeRootConstants : m_GraphicsRootConstants;
+}
+
+RootDescriptorStateWGPU& CommandBufferWGPU::GetRootDescriptorState(BindPoint bindPoint) {
+    return bindPoint == BindPoint::COMPUTE ? m_ComputeRootDescriptors : m_GraphicsRootDescriptors;
 }

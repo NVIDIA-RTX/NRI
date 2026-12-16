@@ -5,6 +5,10 @@
 namespace nri {
 
 struct FenceD3D12 final : public DebugNameBase {
+    inline DeviceD3D12& GetDevice() const {
+        return m_Device;
+    }
+
     inline FenceD3D12(DeviceD3D12& device)
         : m_Device(device) {
     }
@@ -14,30 +18,22 @@ struct FenceD3D12 final : public DebugNameBase {
             CloseHandle(m_Event);
     }
 
-    inline DeviceD3D12& GetDevice() const {
-        return m_Device;
-    }
-
     Result Create(const FenceDesc& fenceDesc);
     Result Create(const FenceD3D12Desc& fenceD3D12Desc);
     Result GetSharedHandle(SharedHandle& sharedHandle) const;
 
-    //================================================================================================================
     // DebugNameBase
-    //================================================================================================================
 
-    void SetDebugName(const char* name) NRI_DEBUG_NAME_OVERRIDE {
+    inline void SetDebugName(const char* name) NRI_DEBUG_NAME_OVERRIDE {
         NRI_SET_D3D_DEBUG_OBJECT_NAME(m_Fence, name);
     }
 
-    //================================================================================================================
     // NRI
-    //================================================================================================================
 
-    uint64_t GetFenceValue() const;
     void QueueSignal(QueueD3D12& queue, uint64_t value);
     void QueueWait(QueueD3D12& queue, uint64_t value);
     Result Wait(uint64_t value);
+    uint64_t GetFenceValue() const;
 
 private:
     DeviceD3D12& m_Device;

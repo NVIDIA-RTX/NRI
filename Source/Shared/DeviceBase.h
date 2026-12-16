@@ -22,7 +22,7 @@ Notes:
 #    define NRI_DEBUG_NAME_OVERRIDE override
 
 struct DebugNameBase {
-    virtual void SetDebugName(const char*) {
+    inline virtual void SetDebugName(const char*) {
     }
 };
 
@@ -35,11 +35,19 @@ struct DebugNameBase {
 #endif
 
 struct DebugNameBaseVal {
-    virtual void SetDebugName(const char*) {
+    inline virtual void SetDebugName(const char*) {
     }
 };
 
 struct DeviceBase : public DebugNameBaseVal {
+    inline StdAllocator<uint8_t>& GetStdAllocator() {
+        return m_StdAllocator;
+    }
+
+    inline const AllocationCallbacks& GetAllocationCallbacks() const {
+        return m_AllocationCallbacks;
+    }
+
     inline DeviceBase(const CallbackInterface& callbacks, const AllocationCallbacks& allocationCallbacks, uint64_t signature = 0)
         : m_CallbackInterface(callbacks)
         , m_AllocationCallbacks(allocationCallbacks)
@@ -51,100 +59,94 @@ struct DeviceBase : public DebugNameBaseVal {
 #endif
     }
 
-    inline StdAllocator<uint8_t>& GetStdAllocator() {
-        return m_StdAllocator;
-    }
-
-    inline const AllocationCallbacks& GetAllocationCallbacks() const {
-        return m_AllocationCallbacks;
-    }
-
     void ReportMessage(Message messageType, Result result, const char* file, uint32_t line, const char* format, ...) const;
 
     // Pure virtual
-    virtual const DeviceDesc& GetDesc() const = 0;
+
     virtual void Destruct() = 0;
+    virtual const DeviceDesc& GetDesc() const = 0;
 
     // Virtual
-    virtual ~DeviceBase() {
-    }
 
-    virtual Result ReportDeviceLostInfo(DeviceLostDump& deviceLostDump) {
+    inline virtual Result ReportDeviceLostInfo(DeviceLostDump& deviceLostDump) {
         deviceLostDump = {};
 
         return Result::UNSUPPORTED;
     }
 
-    virtual Result FillFunctionTable(CoreInterface&) const {
+    inline virtual Result FillFunctionTable(CoreInterface&) const {
         return Result::UNSUPPORTED;
     }
 
-    virtual Result FillFunctionTable(DescriptorHeapInterface&) const {
+    inline virtual Result FillFunctionTable(DescriptorHeapInterface&) const {
         return Result::UNSUPPORTED;
     }
 
-    virtual Result FillFunctionTable(HelperInterface&) const {
+    inline virtual Result FillFunctionTable(HelperInterface&) const {
         return Result::UNSUPPORTED;
     }
 
-    virtual Result FillFunctionTable(ImguiInterface&) const {
+    inline virtual Result FillFunctionTable(ImguiInterface&) const {
         return Result::UNSUPPORTED;
     }
 
-    virtual Result FillFunctionTable(LowLatencyInterface&) const {
+    inline virtual Result FillFunctionTable(LowLatencyInterface&) const {
         return Result::UNSUPPORTED;
     }
 
-    virtual Result FillFunctionTable(MeshShaderInterface&) const {
+    inline virtual Result FillFunctionTable(MeshShaderInterface&) const {
         return Result::UNSUPPORTED;
     }
 
-    virtual Result FillFunctionTable(RayTracingInterface&) const {
+    inline virtual Result FillFunctionTable(RayTracingInterface&) const {
         return Result::UNSUPPORTED;
     }
 
-    virtual Result FillFunctionTable(SparseInterface&) const {
+    inline virtual Result FillFunctionTable(SparseInterface&) const {
         return Result::UNSUPPORTED;
     }
 
-    virtual Result FillFunctionTable(VideoInterface&) const {
+    inline virtual Result FillFunctionTable(VideoInterface&) const {
         return Result::UNSUPPORTED;
     }
 
-    virtual Result FillFunctionTable(StreamerInterface&) const {
+    inline virtual Result FillFunctionTable(StreamerInterface&) const {
         return Result::UNSUPPORTED;
     }
 
-    virtual Result FillFunctionTable(SwapChainInterface&) const {
+    inline virtual Result FillFunctionTable(SwapChainInterface&) const {
         return Result::UNSUPPORTED;
     }
 
-    virtual Result FillFunctionTable(UpscalerInterface&) const {
+    inline virtual Result FillFunctionTable(UpscalerInterface&) const {
         return Result::UNSUPPORTED;
     }
 
-    virtual Result FillFunctionTable(WrapperD3D11Interface&) const {
+    inline virtual Result FillFunctionTable(WrapperD3D11Interface&) const {
         return Result::UNSUPPORTED;
     }
 
-    virtual Result FillFunctionTable(WrapperD3D12Interface&) const {
+    inline virtual Result FillFunctionTable(WrapperD3D12Interface&) const {
         return Result::UNSUPPORTED;
     }
 
-    virtual Result FillFunctionTable(WrapperMetalInterface&) const {
+    inline virtual Result FillFunctionTable(WrapperMetalInterface&) const {
         return Result::UNSUPPORTED;
     }
 
-    virtual Result FillFunctionTable(WrapperVKInterface&) const {
+    inline virtual Result FillFunctionTable(WrapperVKInterface&) const {
         return Result::UNSUPPORTED;
     }
+
+    inline virtual ~DeviceBase() = default;
 
 protected:
 #ifndef NDEBUG
     uint64_t m_Signature = 0; // .natvis
 #endif
+
     CallbackInterface m_CallbackInterface = {};
-    AllocationCallbacks m_AllocationCallbacks = {};
+    AllocationCallbacks m_AllocationCallbacks = {}; // must outlive "m_StdAllocator" and derived allocator users
     StdAllocator<uint8_t> m_StdAllocator;
 };
 

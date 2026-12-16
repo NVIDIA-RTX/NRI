@@ -320,13 +320,6 @@ static Result GetVideoAV1EncodeDecodeInfo(const VideoSessionD3D12& session, Buff
 #endif
 }
 
-void VideoSessionD3D12::Reset() {
-#if NRI_ENABLE_AGILITY_SDK_SUPPORT
-    m_EncodeGopChangePending = m_EncodeGopChangePending || m_EncodeGopInitialized;
-    m_EncodeGopInitialized = false;
-#endif
-}
-
 #if NRI_ENABLE_AGILITY_SDK_SUPPORT
 D3D12_VIDEO_ENCODER_SEQUENCE_CONTROL_FLAGS VideoSessionD3D12::UpdateEncodeGop(const D3D12_VIDEO_ENCODER_SEQUENCE_GOP_STRUCTURE& gop, VideoEncodeRateControlMode rateControlMode) {
     std::array<uint32_t, 5> state = {};
@@ -349,6 +342,13 @@ D3D12_VIDEO_ENCODER_SEQUENCE_CONTROL_FLAGS VideoSessionD3D12::UpdateEncodeGop(co
     return changed ? D3D12_VIDEO_ENCODER_SEQUENCE_CONTROL_FLAG_GOP_SEQUENCE_CHANGE : D3D12_VIDEO_ENCODER_SEQUENCE_CONTROL_FLAG_NONE;
 }
 #endif
+
+void VideoSessionD3D12::Reset() {
+#if NRI_ENABLE_AGILITY_SDK_SUPPORT
+    m_EncodeGopChangePending = m_EncodeGopChangePending || m_EncodeGopInitialized;
+    m_EncodeGopInitialized = false;
+#endif
+}
 
 Result VideoSessionD3D12::Create(const VideoSessionDesc& videoSessionDesc) {
     m_BFrameSupported = false;

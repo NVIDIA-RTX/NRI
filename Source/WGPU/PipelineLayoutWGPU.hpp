@@ -731,8 +731,21 @@ PipelineLayoutWGPU::~PipelineLayoutWGPU() {
     }
 }
 
-const DescriptorSetMappingWGPU& PipelineLayoutWGPU::GetDescriptorSetMapping(uint32_t setIndex) const {
-    return m_SetMappings[setIndex];
+bool PipelineLayoutWGPU::HasBindGroup(uint32_t bindGroupIndex, WGPUShaderStage visibility) const {
+    for (const DescriptorSetMappingWGPU& mapping : m_SetMappings) {
+        if (mapping.bindGroupIndex != bindGroupIndex)
+            continue;
+
+        for (const DescriptorRangeMappingWGPU& range : mapping.ranges) {
+            if (range.visibility & visibility)
+                return true;
+        }
+    }
+
+    if (bindGroupIndex == m_RootSamplerGroupIndex)
+        return m_RootSamplerLayout != nullptr;
+
+    return false;
 }
 
 Result PipelineLayoutWGPU::Create(const PipelineLayoutDesc& pipelineLayoutDescInput) {
@@ -936,67 +949,6 @@ Result PipelineLayoutWGPU::Create(const PipelineLayoutDesc& pipelineLayoutDescIn
     return Result::SUCCESS;
 }
 
-Result PipelineLayoutWGPU::UpdateTextureBindings(Vector<DescriptorSetMappingWGPU>& setMappings, const ShaderDesc* shaderDescs, uint32_t shaderDescNum) const {
-    uint32_t textureBindingMaxNum = 0;
-    for (uint32_t i = 0; i < shaderDescNum; i++)
-        textureBindingMaxNum += (uint32_t)std::max<size_t>(shaderDescs[i].size, 1);
-
-    Scratch<TextureBindingWGPU> textureBindings = NRI_ALLOCATE_SCRATCH(m_Device, TextureBindingWGPU, textureBindingMaxNum);
-    uint32_t textureBindingNum = 0;
-    for (uint32_t i = 0; i < shaderDescNum; i++)
-        ReflectTextures(m_Device, shaderDescs[i], textureBindings, textureBindingNum, textureBindingMaxNum);
-
-    for (uint32_t i = 0; i < textureBindingNum; i++) {
-        const TextureBindingWGPU& textureBinding = textureBindings[i];
-        for (DescriptorSetMappingWGPU& mapping : setMappings) {
-            if (mapping.bindGroupIndex != textureBinding.set)
-                continue;
-
-            for (DescriptorRangeMappingWGPU& range : mapping.ranges) {
-                if (textureBinding.binding < range.bindingBase || textureBinding.binding >= range.bindingBase + range.descriptorNum)
-                    continue;
-
-                if ((range.type == DescriptorType::TEXTURE || range.type == DescriptorType::INPUT_ATTACHMENT) && textureBinding.type == DescriptorType::TEXTURE) {
-                    if (range.textureSampleType != textureBinding.sampleType
-                        || range.textureViewDimension != textureBinding.viewDimension
-                        || range.textureMultisampled != textureBinding.multisampled) {
-                        range.textureSampleType = textureBinding.sampleType;
-                        range.textureViewDimension = textureBinding.viewDimension;
-                        range.textureMultisampled = textureBinding.multisampled;
-                    }
-                } else if (range.type == DescriptorType::STORAGE_TEXTURE && textureBinding.type == DescriptorType::STORAGE_TEXTURE) {
-                    if (range.storageTextureFormat != textureBinding.format
-                        || range.storageTextureViewDimension != textureBinding.viewDimension
-                        || range.storageTextureAccess != textureBinding.access) {
-                        range.storageTextureFormat = textureBinding.format;
-                        range.storageTextureViewDimension = textureBinding.viewDimension;
-                        range.storageTextureAccess = textureBinding.access;
-                    }
-                }
-            }
-        }
-    }
-
-    return Result::SUCCESS;
-}
-
-bool PipelineLayoutWGPU::HasBindGroup(uint32_t bindGroupIndex, WGPUShaderStage visibility) const {
-    for (const DescriptorSetMappingWGPU& mapping : m_SetMappings) {
-        if (mapping.bindGroupIndex != bindGroupIndex)
-            continue;
-
-        for (const DescriptorRangeMappingWGPU& range : mapping.ranges) {
-            if (range.visibility & visibility)
-                return true;
-        }
-    }
-
-    if (bindGroupIndex == m_RootSamplerGroupIndex)
-        return m_RootSamplerLayout != nullptr;
-
-    return false;
-}
-
 Result PipelineLayoutWGPU::CreatePipelineLayout(const ShaderDesc* shaderDescs, uint32_t shaderDescNum, WGPUShaderStage visibility, Vector<DescriptorSetMappingWGPU>& setMappings, WGPUPipelineLayout& pipelineLayout) const {
     CopyPipelineSetMappings(m_SetMappings, setMappings, m_Device.GetStdAllocator());
 
@@ -1070,4 +1022,52 @@ Result PipelineLayoutWGPU::CreatePipelineLayout(const ShaderDesc* shaderDescs, u
     pipelineLayout = wgpuDeviceCreatePipelineLayout(m_Device, &desc);
 
     return pipelineLayout ? Result::SUCCESS : Result::FAILURE;
+}
+
+const DescriptorSetMappingWGPU& PipelineLayoutWGPU::GetDescriptorSetMapping(uint32_t setIndex) const {
+    return m_SetMappings[setIndex];
+}
+
+Result PipelineLayoutWGPU::UpdateTextureBindings(Vector<DescriptorSetMappingWGPU>& setMappings, const ShaderDesc* shaderDescs, uint32_t shaderDescNum) const {
+    uint32_t textureBindingMaxNum = 0;
+    for (uint32_t i = 0; i < shaderDescNum; i++)
+        textureBindingMaxNum += (uint32_t)std::max<size_t>(shaderDescs[i].size, 1);
+
+    Scratch<TextureBindingWGPU> textureBindings = NRI_ALLOCATE_SCRATCH(m_Device, TextureBindingWGPU, textureBindingMaxNum);
+    uint32_t textureBindingNum = 0;
+    for (uint32_t i = 0; i < shaderDescNum; i++)
+        ReflectTextures(m_Device, shaderDescs[i], textureBindings, textureBindingNum, textureBindingMaxNum);
+
+    for (uint32_t i = 0; i < textureBindingNum; i++) {
+        const TextureBindingWGPU& textureBinding = textureBindings[i];
+        for (DescriptorSetMappingWGPU& mapping : setMappings) {
+            if (mapping.bindGroupIndex != textureBinding.set)
+                continue;
+
+            for (DescriptorRangeMappingWGPU& range : mapping.ranges) {
+                if (textureBinding.binding < range.bindingBase || textureBinding.binding >= range.bindingBase + range.descriptorNum)
+                    continue;
+
+                if ((range.type == DescriptorType::TEXTURE || range.type == DescriptorType::INPUT_ATTACHMENT) && textureBinding.type == DescriptorType::TEXTURE) {
+                    if (range.textureSampleType != textureBinding.sampleType
+                        || range.textureViewDimension != textureBinding.viewDimension
+                        || range.textureMultisampled != textureBinding.multisampled) {
+                        range.textureSampleType = textureBinding.sampleType;
+                        range.textureViewDimension = textureBinding.viewDimension;
+                        range.textureMultisampled = textureBinding.multisampled;
+                    }
+                } else if (range.type == DescriptorType::STORAGE_TEXTURE && textureBinding.type == DescriptorType::STORAGE_TEXTURE) {
+                    if (range.storageTextureFormat != textureBinding.format
+                        || range.storageTextureViewDimension != textureBinding.viewDimension
+                        || range.storageTextureAccess != textureBinding.access) {
+                        range.storageTextureFormat = textureBinding.format;
+                        range.storageTextureViewDimension = textureBinding.viewDimension;
+                        range.storageTextureAccess = textureBinding.access;
+                    }
+                }
+            }
+        }
+    }
+
+    return Result::SUCCESS;
 }
