@@ -392,10 +392,16 @@ NRI_INLINE void CommandBufferD3D11::EndRendering() {
         ID3D11Resource* dstResource = *dstInfo.texture.texture;
         uint32_t dstSubresource = dstInfo.texture.texture->GetSubresourceIndex(dstInfo.texture.layerOffset, dstInfo.texture.mipOffset);
 
-        m_DeferredContext->ResolveSubresource(dstResource, dstSubresource, srcResource, srcSubresource, format.typed);
+        for (uint32_t layer = 0; layer < srcInfo.texture.layerNum; layer++) {
+            m_DeferredContext->ResolveSubresource(dstResource, dstSubresource, srcResource, srcSubresource, format.typed);
+
+            srcSubresource += srcInfo.texture.texture->GetDesc().mipNum;
+            dstSubresource += dstInfo.texture.texture->GetDesc().mipNum;
+        }
     }
 
     m_DeferredContext->OMSetRenderTargets(0, nullptr, nullptr);
+
     ResetAttachments();
 }
 

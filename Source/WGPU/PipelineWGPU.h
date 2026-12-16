@@ -33,6 +33,10 @@ struct PipelineWGPU final : public DebugNameBase {
         return m_VertexBindingSlots;
     }
 
+    inline bool IsIndexedDrawSupported() const {
+        return m_IsIndexedDrawSupported;
+    }
+
     bool HasBindGroup(uint32_t bindGroupIndex) const;
     const DescriptorSetMappingWGPU* GetDescriptorSetMapping(uint32_t bindGroupIndex) const;
 
@@ -58,6 +62,7 @@ private:
     WGPUComputePipeline m_ComputePipeline = nullptr;
     WGPUPipelineLayout m_PipelineLayout = nullptr;
     PipelineLayoutWGPU* m_PipelineLayoutWGPU = nullptr;
+    bool m_IsIndexedDrawSupported = true;
 };
 
 } // namespace nri

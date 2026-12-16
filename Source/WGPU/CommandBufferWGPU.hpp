@@ -1,5 +1,10 @@
 // © 2026 NVIDIA Corporation
 
+static inline uint64_t GetRootDescriptorBaseOffset(const RootDescriptorMappingWGPU& mapping, uint64_t offset) {
+    // Dynamic offsets are 32-bit, so keep the upper bits in the bind group's 64-bit base offset
+    return mapping.dynamicOffsetIndex == uint32_t(-1) ? offset : offset & ~uint64_t(UINT32_MAX);
+}
+
 static uint32_t GetFormatComponentNum(Format format) {
     const FormatProps& props = GetFormatProps(format);
     uint32_t componentNum = 0;
@@ -179,7 +184,7 @@ static void AppendStorageTextureStore(std::string& shaderSource, WGPUTextureView
                 "    if (id.x >= c.width || id.y >= c.height || id.z >= c.depth) {\n"
                 "        return;\n"
                 "    }\n"
-                "    textureStore(dst, vec3<i32>(id.xyz), ";
+                "    textureStore(dst, vec3<i32>(vec3<u32>(id.xy, id.z + c.sliceOffset)), ";
             shaderSource += value;
             shaderSource += ");\n";
             break;
@@ -235,67 +240,14 @@ static uint32_t GetClearChannelBits(const FormatProps& props, uint32_t channelIn
     }
 }
 
-static uint32_t FloatToUnorm(float value, uint32_t bits) {
-    value = std::min(std::max(value, 0.0f), 1.0f);
-    uint32_t maxValue = bits == 32 ? 0xFFFFFFFFu : ((1u << bits) - 1u);
-    return (uint32_t)(value * (float)maxValue + 0.5f);
-}
-
-static int32_t FloatToSnorm(float value, uint32_t bits) {
-    value = std::min(std::max(value, -1.0f), 1.0f);
-    int32_t maxValue = (1 << (bits - 1)) - 1;
-    int32_t minValue = -maxValue;
-    return std::min(std::max((int32_t)(value * (float)maxValue + (value >= 0.0f ? 0.5f : -0.5f)), minValue), maxValue);
-}
-
-static uint16_t FloatToFloat16(float value) {
-    uint32_t f = 0;
-    memcpy(&f, &value, sizeof(f));
-
-    uint32_t sign = (f >> 16) & 0x8000;
-    uint32_t mantissa = f & 0x007FFFFF;
-    int32_t exponent = (int32_t)((f >> 23) & 0xFF) - 127 + 15;
-
-    if (exponent <= 0) {
-        if (exponent < -10)
-            return (uint16_t)sign;
-
-        mantissa = (mantissa | 0x00800000) >> (1 - exponent);
-        return (uint16_t)(sign | ((mantissa + 0x00001000) >> 13));
-    }
-
-    if (exponent >= 31) {
-        if (mantissa)
-            return (uint16_t)(sign | 0x7E00);
-
-        return (uint16_t)(sign | 0x7C00);
-    }
-
-    return (uint16_t)(sign | ((uint32_t)exponent << 10) | ((mantissa + 0x00001000) >> 13));
-}
-
 static void StoreClearChannel(uint8_t*& dst, const Color& value, const FormatProps& props, uint32_t channelIndex) {
     uint32_t bits = GetClearChannelBits(props, channelIndex);
     if (!bits)
         return;
 
     uint32_t byteNum = bits / 8;
-    uint32_t bitsValue = 0;
-
-    if (props.isFloat) {
-        if (bits == 32)
-            memcpy(&bitsValue, &((&value.f.x)[channelIndex]), sizeof(float));
-        else if (bits == 16)
-            bitsValue = FloatToFloat16((&value.f.x)[channelIndex]);
-    } else if (props.isNorm) {
-        if (props.isSigned)
-            bitsValue = (uint32_t)FloatToSnorm((&value.f.x)[channelIndex], bits);
-        else
-            bitsValue = FloatToUnorm((&value.f.x)[channelIndex], bits);
-    } else if (props.isInteger) {
-        bitsValue = props.isSigned ? (uint32_t)(&value.i.x)[channelIndex] : (&value.ui.x)[channelIndex];
-    } else
-        memcpy(&bitsValue, &((&value.f.x)[channelIndex]), std::min<uint32_t>(byteNum, sizeof(bitsValue)));
+    // Buffer clears preserve the low channel bits even for float and normalized formats
+    uint32_t bitsValue = (&value.ui.x)[channelIndex];
 
     memcpy(dst, &bitsValue, byteNum);
     dst += byteNum;
@@ -625,7 +577,7 @@ struct ClearStorageTextureConstantsWGPU {
     uint32_t width;
     uint32_t height;
     uint32_t depth;
-    uint32_t pad;
+    uint32_t sliceOffset;
 };
 
 WGPUComputePipeline CommandBufferWGPU::GetClearStorageBufferPipeline(WGPUBindGroupLayout& bindGroupLayout) {
@@ -735,7 +687,7 @@ WGPUComputePipeline CommandBufferWGPU::GetClearStorageTexturePipeline(Format for
         "    width: u32,\n"
         "    height: u32,\n"
         "    depth: u32,\n"
-        "    pad: u32,\n"
+        "    sliceOffset: u32,\n"
         "}\n"
         "var<immediate> c: ClearConstants;\n"
         "@group(0) @binding(0) var dst: texture_storage_";
@@ -858,8 +810,10 @@ Result CommandBufferWGPU::Begin(const DescriptorPool* descriptorPool) {
     m_ComputeDescriptorSetVersions.clear();
     m_GraphicsDescriptorSetDirty.clear();
     m_ComputeDescriptorSetDirty.clear();
-    m_RootDescriptorBindings.clear();
-    m_RootDynamicOffsets.clear();
+    m_GraphicsRootDescriptors.bindings.clear();
+    m_GraphicsRootDescriptors.dynamicOffsets.clear();
+    m_ComputeRootDescriptors.bindings.clear();
+    m_ComputeRootDescriptors.dynamicOffsets.clear();
     m_GraphicsRootConstants.data.clear();
     m_GraphicsRootConstants.mask.clear();
     m_ComputeRootConstants.data.clear();
@@ -964,8 +918,10 @@ void CommandBufferWGPU::SetPipelineLayout(BindPoint bindPoint, const PipelineLay
     m_PipelineLayout = (PipelineLayoutWGPU*)&pipelineLayout;
     m_BindPoint = bindPoint == BindPoint::INHERIT ? m_BindPoint : bindPoint;
     ReleaseRootBindGroups();
-    m_RootDescriptorBindings.resize(m_PipelineLayout->GetRootDescriptors().size());
-    m_RootDynamicOffsets.resize(m_PipelineLayout->GetRootDynamicOffsetNum());
+    m_GraphicsRootDescriptors.bindings.resize(m_PipelineLayout->GetRootDescriptors().size());
+    m_GraphicsRootDescriptors.dynamicOffsets.resize(m_PipelineLayout->GetRootDynamicOffsetNum());
+    m_ComputeRootDescriptors.bindings.resize(m_PipelineLayout->GetRootDescriptors().size());
+    m_ComputeRootDescriptors.dynamicOffsets.resize(m_PipelineLayout->GetRootDynamicOffsetNum());
     m_GraphicsRootConstants.data.resize(m_PipelineLayout->GetImmediateDataSize());
     m_GraphicsRootConstants.mask.resize(m_PipelineLayout->GetImmediateDataSize());
     m_ComputeRootConstants.data.resize(m_PipelineLayout->GetImmediateDataSize());
@@ -1145,9 +1101,10 @@ WGPUBindGroup CommandBufferWGPU::CreateRootBindGroup(BindPoint bindPoint) {
     if (m_PipelineLayout->GetRootSamplerBindGroup())
         return m_PipelineLayout->GetRootSamplerBindGroup();
 
+    const RootDescriptorStateWGPU& state = GetRootDescriptorState(bindPoint);
     const Vector<RootDescriptorMappingWGPU>& rootDescriptors = m_PipelineLayout->GetRootDescriptors();
     for (uint32_t i = 0; i < (uint32_t)rootDescriptors.size(); i++) {
-        if (!m_RootDescriptorBindings[i].descriptor)
+        if (!state.bindings[i].buffer)
             return nullptr;
     }
 
@@ -1163,17 +1120,14 @@ WGPUBindGroup CommandBufferWGPU::CreateRootBindGroup(BindPoint bindPoint) {
 
     for (uint32_t i = 0; i < (uint32_t)rootDescriptors.size(); i++) {
         const RootDescriptorMappingWGPU& rootDescriptor = rootDescriptors[i];
-        const RootDescriptorBindingWGPU& rootBinding = m_RootDescriptorBindings[i];
-        const DescriptorWGPU& descriptor = *rootBinding.descriptor;
+        const RootDescriptorBindingWGPU& rootBinding = state.bindings[i];
 
         WGPUBindGroupEntry& entry = entries[entryNum++];
         entry = WGPU_BIND_GROUP_ENTRY_INIT;
         entry.binding = rootDescriptor.binding;
-        entry.buffer = descriptor.GetBuffer();
-        entry.offset = descriptor.GetOffset();
-        if (rootDescriptor.dynamicOffsetIndex == uint32_t(-1))
-            entry.offset += rootBinding.offset;
-        entry.size = descriptor.GetSize();
+        entry.buffer = rootBinding.buffer;
+        entry.offset = rootBinding.bufferOffset + GetRootDescriptorBaseOffset(rootDescriptor, rootBinding.offset);
+        entry.size = rootBinding.bufferSize;
     }
 
     WGPUBindGroupDescriptor desc = WGPU_BIND_GROUP_DESCRIPTOR_INIT;
@@ -1211,7 +1165,8 @@ void CommandBufferWGPU::BindRootGroup(BindPoint bindPoint) {
         return;
 
     uint32_t dynamicOffsetNum = m_PipelineLayout->GetRootDynamicOffsetNum();
-    const uint32_t* dynamicOffsets = dynamicOffsetNum ? m_RootDynamicOffsets.data() : nullptr;
+    const RootDescriptorStateWGPU& state = GetRootDescriptorState(resolvedBindPoint);
+    const uint32_t* dynamicOffsets = dynamicOffsetNum ? state.dynamicOffsets.data() : nullptr;
 
     if (resolvedBindPoint == BindPoint::COMPUTE) {
         if (m_ComputePass)
@@ -1224,6 +1179,10 @@ void CommandBufferWGPU::BindRootGroup(BindPoint bindPoint) {
 
 RootConstantStateWGPU& CommandBufferWGPU::GetRootConstantState(BindPoint bindPoint) {
     return bindPoint == BindPoint::COMPUTE ? m_ComputeRootConstants : m_GraphicsRootConstants;
+}
+
+RootDescriptorStateWGPU& CommandBufferWGPU::GetRootDescriptorState(BindPoint bindPoint) {
+    return bindPoint == BindPoint::COMPUTE ? m_ComputeRootDescriptors : m_GraphicsRootDescriptors;
 }
 
 void CommandBufferWGPU::RestoreRootConstants(BindPoint bindPoint) {
@@ -1261,7 +1220,7 @@ void CommandBufferWGPU::RestoreRootConstants(BindPoint bindPoint) {
 void CommandBufferWGPU::SetRootConstants(const SetRootConstantsDesc& setRootConstantsDesc) {
     BindPoint bindPoint = setRootConstantsDesc.bindPoint == BindPoint::INHERIT ? m_BindPoint : setRootConstantsDesc.bindPoint;
     RootConstantStateWGPU& state = GetRootConstantState(bindPoint);
-    uint32_t offset = (m_PipelineLayout ? m_PipelineLayout->GetRootConstantOffset(setRootConstantsDesc.rootConstantIndex) : 0) + setRootConstantsDesc.offset;
+    uint32_t offset = (uint32_t)((m_PipelineLayout ? m_PipelineLayout->GetRootConstantOffset(setRootConstantsDesc.rootConstantIndex) : 0) + setRootConstantsDesc.offset);
     if (setRootConstantsDesc.size) {
         uint32_t end = offset + setRootConstantsDesc.size;
         if (end > state.data.size()) {
@@ -1284,29 +1243,37 @@ void CommandBufferWGPU::SetRootDescriptor(const SetRootDescriptorDesc& setRootDe
     if (!m_PipelineLayout)
         return;
 
-    if (setRootDescriptorDesc.rootDescriptorIndex >= m_RootDescriptorBindings.size())
+    BindPoint bindPoint = setRootDescriptorDesc.bindPoint == BindPoint::INHERIT ? m_BindPoint : setRootDescriptorDesc.bindPoint;
+    RootDescriptorStateWGPU& state = GetRootDescriptorState(bindPoint);
+
+    if (setRootDescriptorDesc.rootDescriptorIndex >= state.bindings.size())
         return;
 
-    BindPoint bindPoint = setRootDescriptorDesc.bindPoint == BindPoint::INHERIT ? m_BindPoint : setRootDescriptorDesc.bindPoint;
-    RootDescriptorBindingWGPU& rootBinding = m_RootDescriptorBindings[setRootDescriptorDesc.rootDescriptorIndex];
+    RootDescriptorBindingWGPU& rootBinding = state.bindings[setRootDescriptorDesc.rootDescriptorIndex];
     const RootDescriptorMappingWGPU& rootDescriptor = m_PipelineLayout->GetRootDescriptorMapping(setRootDescriptorDesc.rootDescriptorIndex);
-    DescriptorWGPU* descriptor = (DescriptorWGPU*)setRootDescriptorDesc.descriptor;
-    bool recreateBindGroup = rootBinding.descriptor != descriptor || (rootDescriptor.dynamicOffsetIndex == uint32_t(-1) && rootBinding.offset != setRootDescriptorDesc.offset);
-    bool dynamicOffsetChanged = rootDescriptor.dynamicOffsetIndex != uint32_t(-1) && m_RootDynamicOffsets[rootDescriptor.dynamicOffsetIndex] != (uint32_t)setRootDescriptorDesc.offset;
+    const DescriptorWGPU& descriptor = *(DescriptorWGPU*)setRootDescriptorDesc.descriptor;
+    bool descriptorChanged = rootBinding.buffer != descriptor.GetBuffer() || rootBinding.bufferOffset != descriptor.GetOffset() || rootBinding.bufferSize != descriptor.GetSize();
+    bool recreateBindGroup = descriptorChanged || GetRootDescriptorBaseOffset(rootDescriptor, rootBinding.offset) != GetRootDescriptorBaseOffset(rootDescriptor, setRootDescriptorDesc.offset);
+    bool dynamicOffsetChanged = rootDescriptor.dynamicOffsetIndex != uint32_t(-1) && state.dynamicOffsets[rootDescriptor.dynamicOffsetIndex] != (uint32_t)setRootDescriptorDesc.offset;
 
     if (!recreateBindGroup && !dynamicOffsetChanged)
         return;
 
-    rootBinding = {descriptor, setRootDescriptorDesc.offset};
+    rootBinding = {descriptor.GetBuffer(), descriptor.GetOffset(), descriptor.GetSize(), setRootDescriptorDesc.offset};
 
     if (rootDescriptor.dynamicOffsetIndex != uint32_t(-1))
-        m_RootDynamicOffsets[rootDescriptor.dynamicOffsetIndex] = (uint32_t)setRootDescriptorDesc.offset;
+        state.dynamicOffsets[rootDescriptor.dynamicOffsetIndex] = (uint32_t)setRootDescriptorDesc.offset;
 
     if (recreateBindGroup) {
-        ReleaseRootBindGroups();
-        m_GraphicsRootGroupDirty = true;
-        m_ComputeRootGroupDirty = true;
-    } else if (bindPoint == BindPoint::COMPUTE)
+        WGPUBindGroup& bindGroup = bindPoint == BindPoint::COMPUTE ? m_ComputeRootBindGroup : m_GraphicsRootBindGroup;
+
+        if (bindGroup)
+            wgpuBindGroupRelease(bindGroup);
+
+        bindGroup = nullptr;
+    }
+
+    if (bindPoint == BindPoint::COMPUTE)
         m_ComputeRootGroupDirty = true;
     else
         m_GraphicsRootGroupDirty = true;
@@ -1382,9 +1349,21 @@ void CommandBufferWGPU::BeginRendering(const RenderingDesc& renderingDesc) {
         WGPURenderPassColorAttachment& out = colorAttachments[i];
         out = WGPU_RENDER_PASS_COLOR_ATTACHMENT_INIT;
         out.view = descriptor.GetTextureView();
+
+        if (textureDesc && textureDesc->type == TextureType::TEXTURE_3D)
+            out.depthSlice = descriptor.GetTextureViewDesc().sliceOffset;
+
         out.loadOp = GetLoadOp(in.loadOp);
         out.storeOp = GetStoreOp(in.storeOp);
-        out.clearValue = {in.clearValue.color.f.x, in.clearValue.color.f.y, in.clearValue.color.f.z, in.clearValue.color.f.w};
+        const FormatProps& formatProps = GetFormatProps(descriptor.GetFormat());
+
+        if (formatProps.isInteger && formatProps.isSigned)
+            out.clearValue = {double(in.clearValue.color.i.x), double(in.clearValue.color.i.y), double(in.clearValue.color.i.z), double(in.clearValue.color.i.w)};
+        else if (formatProps.isInteger)
+            out.clearValue = {double(in.clearValue.color.ui.x), double(in.clearValue.color.ui.y), double(in.clearValue.color.ui.z), double(in.clearValue.color.ui.w)};
+        else
+            out.clearValue = {in.clearValue.color.f.x, in.clearValue.color.f.y, in.clearValue.color.f.z, in.clearValue.color.f.w};
+
         if (in.resolveDst)
             out.resolveTarget = ((DescriptorWGPU*)in.resolveDst)->GetTextureView();
 
@@ -1579,6 +1558,13 @@ void CommandBufferWGPU::Draw(const DrawDesc& drawDesc) {
 }
 
 void CommandBufferWGPU::DrawIndexed(const DrawIndexedDesc& drawIndexedDesc) {
+    if (m_GraphicsPipelineWGPU && !m_GraphicsPipelineWGPU->IsIndexedDrawSupported()) {
+        NRI_REPORT_WARNING(&m_Device, "indexed strip draws require primitive restart");
+        m_Result = Result::UNSUPPORTED;
+
+        return;
+    }
+
     if (m_RenderPass) {
         BindVertexBuffers();
         BindRootGroup(BindPoint::GRAPHICS);
@@ -1613,6 +1599,13 @@ void CommandBufferWGPU::DrawIndirect(const Buffer& buffer, uint64_t offset, uint
 }
 
 void CommandBufferWGPU::DrawIndexedIndirect(const Buffer& buffer, uint64_t offset, uint32_t drawNum, uint32_t stride, const Buffer* countBuffer, uint64_t countBufferOffset) {
+    if (m_GraphicsPipelineWGPU && !m_GraphicsPipelineWGPU->IsIndexedDrawSupported()) {
+        NRI_REPORT_WARNING(&m_Device, "indexed strip draws require primitive restart");
+        m_Result = Result::UNSUPPORTED;
+
+        return;
+    }
+
     // Native indirect-count draws require tightly packed arguments
     MaybeUnused(countBuffer, countBufferOffset);
 
@@ -1884,7 +1877,7 @@ void CommandBufferWGPU::ResolveTexture(Texture& dstTexture, const TextureRegionD
         colorAttachment.view = srcView;
         colorAttachment.resolveTarget = dstView;
         colorAttachment.loadOp = WGPULoadOp_Load;
-        colorAttachment.storeOp = WGPUStoreOp_Discard;
+        colorAttachment.storeOp = WGPUStoreOp_Store;
 
         WGPURenderPassDescriptor desc = WGPU_RENDER_PASS_DESCRIPTOR_INIT;
         desc.colorAttachmentCount = 1;
@@ -2004,13 +1997,19 @@ void CommandBufferWGPU::ClearStorage(const ClearStorageDesc& clearStorageDesc) {
     constants.height = std::max(height, 1u);
     constants.depth = depth;
 
+    // WebGPU 3D views expose the whole mip depth, so the shader must apply the slice range
+    if (textureDesc.type == TextureType::TEXTURE_3D) {
+        constants.sliceOffset = viewDesc.sliceOffset;
+        constants.depth = viewDesc.sliceNum == REMAINING ? depth - viewDesc.sliceOffset : viewDesc.sliceNum;
+    }
+
     WGPUComputePassDescriptor passDesc = WGPU_COMPUTE_PASS_DESCRIPTOR_INIT;
     WGPUComputePassEncoder pass = wgpuCommandEncoderBeginComputePass(m_CommandEncoder, &passDesc);
     if (pass) {
         wgpuComputePassEncoderSetPipeline(pass, pipeline);
         wgpuComputePassEncoderSetBindGroup(pass, 0, bindGroup, 0, nullptr);
         wgpuComputePassEncoderSetImmediates(pass, 0, &constants, sizeof(constants));
-        wgpuComputePassEncoderDispatchWorkgroups(pass, DivideUp(width, 8u), DivideUp(constants.height, 8u), depth);
+        wgpuComputePassEncoderDispatchWorkgroups(pass, DivideUp(width, 8u), DivideUp(constants.height, 8u), constants.depth);
         wgpuComputePassEncoderEnd(pass);
         wgpuComputePassEncoderRelease(pass);
     }

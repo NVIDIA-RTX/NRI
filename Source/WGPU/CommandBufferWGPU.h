@@ -41,9 +41,22 @@ struct RootConstantStateWGPU {
     Vector<uint8_t> mask;
 };
 
+// Root bindings snapshot buffer views because bind groups are created after descriptor handles may be destroyed
 struct RootDescriptorBindingWGPU {
-    const DescriptorWGPU* descriptor = nullptr;
+    WGPUBuffer buffer = nullptr;
+    uint64_t bufferOffset = 0;
+    uint64_t bufferSize = WGPU_WHOLE_SIZE;
     uint64_t offset = 0;
+};
+
+struct RootDescriptorStateWGPU {
+    inline RootDescriptorStateWGPU(const StdAllocator<uint8_t>& allocator)
+        : bindings(allocator)
+        , dynamicOffsets(allocator) {
+    }
+
+    Vector<RootDescriptorBindingWGPU> bindings;
+    Vector<uint32_t> dynamicOffsets;
 };
 
 enum class AnnotationScopeWGPU : uint8_t {
@@ -63,8 +76,8 @@ struct CommandBufferWGPU final : public DebugNameBase {
         , m_ComputeDescriptorSetDirty(device.GetStdAllocator())
         , m_ClearPipelines(device.GetStdAllocator())
         , m_ClearStorageTexturePipelines(device.GetStdAllocator())
-        , m_RootDescriptorBindings(device.GetStdAllocator())
-        , m_RootDynamicOffsets(device.GetStdAllocator())
+        , m_GraphicsRootDescriptors(device.GetStdAllocator())
+        , m_ComputeRootDescriptors(device.GetStdAllocator())
         , m_GraphicsRootConstants(device.GetStdAllocator())
         , m_ComputeRootConstants(device.GetStdAllocator())
         , m_AnnotationScopes(device.GetStdAllocator())
@@ -154,6 +167,7 @@ private:
     void FlushDeferredEncoderAnnotationPops();
     WGPUBindGroup CreateRootBindGroup(BindPoint bindPoint);
     RootConstantStateWGPU& GetRootConstantState(BindPoint bindPoint);
+    RootDescriptorStateWGPU& GetRootDescriptorState(BindPoint bindPoint);
     WGPURenderPipeline GetClearPipeline(uint32_t colorAttachmentIndex, PlaneBits planes, WGPUPipelineLayout& pipelineLayout);
     WGPUComputePipeline GetClearStorageBufferPipeline(WGPUBindGroupLayout& bindGroupLayout);
     WGPUComputePipeline GetClearStorageTexturePipeline(Format format, WGPUTextureViewDimension dimension, WGPUBindGroupLayout& bindGroupLayout);
@@ -168,8 +182,8 @@ private:
     Vector<uint8_t> m_ComputeDescriptorSetDirty;
     Vector<ClearPipelineWGPU> m_ClearPipelines;
     Vector<ClearStorageTexturePipelineWGPU> m_ClearStorageTexturePipelines;
-    Vector<RootDescriptorBindingWGPU> m_RootDescriptorBindings;
-    Vector<uint32_t> m_RootDynamicOffsets;
+    RootDescriptorStateWGPU m_GraphicsRootDescriptors;
+    RootDescriptorStateWGPU m_ComputeRootDescriptors;
     RootConstantStateWGPU m_GraphicsRootConstants;
     RootConstantStateWGPU m_ComputeRootConstants;
     Vector<AnnotationScopeWGPU> m_AnnotationScopes;

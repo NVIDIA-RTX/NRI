@@ -179,7 +179,7 @@ void PipelineLayoutD3D11::SetRootConstants(ID3D11DeviceContextBest* deferredCont
     deferredContext->UpdateSubresource(cb.buffer, 0, nullptr, setRootConstantsDesc.data, 0, 0);
 }
 
-void PipelineLayoutD3D11::SetDescriptorSet(BindPoint bindPoint, BindingState& currentBindingState, ID3D11DeviceContextBest* deferredContext, uint32_t setIndex, const DescriptorSetD3D11* descriptorSet, const DescriptorD3D11* descriptor, uint32_t bufferOffset) const {
+void PipelineLayoutD3D11::SetDescriptorSet(BindPoint bindPoint, BindingState& currentBindingState, ID3D11DeviceContextBest* deferredContext, uint32_t setIndex, const DescriptorSetD3D11* descriptorSet, const DescriptorD3D11* descriptor, uint64_t bufferOffset) const {
     bool isGraphics = bindPoint == BindPoint::GRAPHICS;
     const BindingSet& bindingSet = m_BindingSets[setIndex];
     bool isStorageRebindNeededInGraphics = false;
@@ -211,7 +211,7 @@ void PipelineLayoutD3D11::SetDescriptorSet(BindPoint bindPoint, BindingState& cu
                 if (bindingRange.descriptorType == DescriptorTypeDX11::CONSTANT) {
                     const SubresourceInfo& subresourceInfo = descriptor->GetSubresourceInfo();
 
-                    uint32_t offset = (subresourceInfo.buffer.byteOffset + bufferOffset) >> 4;
+                    uint32_t offset = (uint32_t)((subresourceInfo.buffer.byteOffset + bufferOffset) >> 4);
                     hasNonZeroOffset |= offset;
 
                     constantFirst[i] = offset;

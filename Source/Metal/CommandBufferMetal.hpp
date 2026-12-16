@@ -82,8 +82,15 @@ static inline MTL::ScissorRect GetScissorRect(const nri::Rect& rect) {
 
 static inline uint32_t GetAttachmentLayerNum(const DescriptorMetal& descriptor) {
     const TextureViewDesc& viewDesc = descriptor.GetTextureViewDesc();
+    const MTL::Texture* texture = descriptor.GetTexture();
 
-    return viewDesc.layerNum == REMAINING ? uint32_t(descriptor.GetTexture()->arrayLength()) - viewDesc.layerOffset : uint32_t(viewDesc.layerNum);
+    if (texture->textureType() == MTL::TextureType3D) {
+        uint32_t depth = std::max(1u, uint32_t(texture->depth()) >> viewDesc.mipOffset);
+
+        return viewDesc.sliceNum == REMAINING ? depth - viewDesc.sliceOffset : uint32_t(viewDesc.sliceNum);
+    }
+
+    return viewDesc.layerNum == REMAINING ? uint32_t(texture->arrayLength()) - viewDesc.layerOffset : uint32_t(viewDesc.layerNum);
 }
 
 static inline void SetAttachmentResolve(MTL::RenderPassAttachmentDescriptor* attachment, const AttachmentDesc& attachmentDesc) {

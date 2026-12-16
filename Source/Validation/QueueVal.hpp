@@ -1,5 +1,18 @@
 // © 2021 NVIDIA Corporation
 
+static inline bool ConvertFenceSubmits(DeviceVal& device, const FenceSubmitDesc* fences, uint32_t fenceNum, FenceSubmitDesc* fencesImpl) {
+    NRI_RETURN_ON_FAILURE(&device, fenceNum == 0 || fences, false, "fence submit array is NULL");
+
+    for (uint32_t i = 0; i < fenceNum; i++) {
+        NRI_RETURN_ON_FAILURE(&device, fences[i].fence, false, "fence submit [%u] is NULL", i);
+
+        fencesImpl[i] = fences[i];
+        fencesImpl[i].fence = NRI_GET_IMPL(Fence, fences[i].fence);
+    }
+
+    return true;
+}
+
 NRI_INLINE void QueueVal::BeginAnnotation(const char* name, uint32_t bgra) {
     GetCoreInterfaceImpl().QueueBeginAnnotation(*GetImpl(), name, bgra);
 }
@@ -22,25 +35,26 @@ NRI_INLINE void QueueVal::GetCalibratedTimestamps(uint64_t& timestampGPU, uint64
 NRI_INLINE Result QueueVal::Submit(const QueueSubmitDesc& queueSubmitDesc) {
     NRI_RETURN_ON_FAILURE(&m_Device, !queueSubmitDesc.swapChain || queueSubmitDesc.presentId != 0, Result::INVALID_ARGUMENT, "'presentId' is 0");
 
+    NRI_RETURN_ON_FAILURE(&m_Device, queueSubmitDesc.commandBufferNum == 0 || queueSubmitDesc.commandBuffers, Result::INVALID_ARGUMENT, "'commandBuffers' is NULL");
+
     auto queueSubmitDescImpl = queueSubmitDesc;
 
     Scratch<FenceSubmitDesc> waitFences = NRI_ALLOCATE_SCRATCH(m_Device, FenceSubmitDesc, queueSubmitDesc.waitFenceNum);
-    for (uint32_t i = 0; i < queueSubmitDesc.waitFenceNum; i++) {
-        waitFences[i] = queueSubmitDesc.waitFences[i];
-        waitFences[i].fence = NRI_GET_IMPL(Fence, waitFences[i].fence);
-    }
+    if (!ConvertFenceSubmits(m_Device, queueSubmitDesc.waitFences, queueSubmitDesc.waitFenceNum, waitFences))
+        return Result::INVALID_ARGUMENT;
     queueSubmitDescImpl.waitFences = waitFences;
 
     Scratch<CommandBuffer*> commandBuffers = NRI_ALLOCATE_SCRATCH(m_Device, CommandBuffer*, queueSubmitDesc.commandBufferNum);
-    for (uint32_t i = 0; i < queueSubmitDesc.commandBufferNum; i++)
+    for (uint32_t i = 0; i < queueSubmitDesc.commandBufferNum; i++) {
+        NRI_RETURN_ON_FAILURE(&m_Device, queueSubmitDesc.commandBuffers[i], Result::INVALID_ARGUMENT, "'commandBuffers[%u]' is NULL", i);
+
         commandBuffers[i] = NRI_GET_IMPL(CommandBuffer, queueSubmitDesc.commandBuffers[i]);
+    }
     queueSubmitDescImpl.commandBuffers = commandBuffers;
 
     Scratch<FenceSubmitDesc> signalFences = NRI_ALLOCATE_SCRATCH(m_Device, FenceSubmitDesc, queueSubmitDesc.signalFenceNum);
-    for (uint32_t i = 0; i < queueSubmitDesc.signalFenceNum; i++) {
-        signalFences[i] = queueSubmitDesc.signalFences[i];
-        signalFences[i].fence = NRI_GET_IMPL(Fence, signalFences[i].fence);
-    }
+    if (!ConvertFenceSubmits(m_Device, queueSubmitDesc.signalFences, queueSubmitDesc.signalFenceNum, signalFences))
+        return Result::INVALID_ARGUMENT;
     queueSubmitDescImpl.signalFences = signalFences;
 
     queueSubmitDescImpl.swapChain = NRI_GET_IMPL(SwapChain, queueSubmitDesc.swapChain);
@@ -55,14 +69,15 @@ NRI_INLINE Result QueueVal::BindSparseMemory(const BindSparseMemoryDesc& bindSpa
         || (m_QueueType == QueueType::COPY && deviceDesc.features.sparseBindingOnCopy);
     NRI_RETURN_ON_FAILURE(&m_Device, isQueueSupported, Result::UNSUPPORTED, "'QueueBindSparseMemory' is not supported on this queue (see 'features.sparseBindingOnCompute' and 'features.sparseBindingOnCopy')");
 
+    NRI_RETURN_ON_FAILURE(&m_Device, bindSparseMemoryDesc.bufferNum == 0 || bindSparseMemoryDesc.buffers, Result::INVALID_ARGUMENT, "'buffers' is NULL");
+    NRI_RETURN_ON_FAILURE(&m_Device, bindSparseMemoryDesc.textureNum == 0 || bindSparseMemoryDesc.textures, Result::INVALID_ARGUMENT, "'textures' is NULL");
+
     auto bindSparseMemoryDescImpl = bindSparseMemoryDesc;
 
     Scratch<FenceSubmitDesc> waitFences = NRI_ALLOCATE_SCRATCH(m_Device, FenceSubmitDesc, bindSparseMemoryDesc.waitFenceNum);
 
-    for (uint32_t i = 0; i < bindSparseMemoryDesc.waitFenceNum; i++) {
-        waitFences[i] = bindSparseMemoryDesc.waitFences[i];
-        waitFences[i].fence = NRI_GET_IMPL(Fence, waitFences[i].fence);
-    }
+    if (!ConvertFenceSubmits(m_Device, bindSparseMemoryDesc.waitFences, bindSparseMemoryDesc.waitFenceNum, waitFences))
+        return Result::INVALID_ARGUMENT;
     bindSparseMemoryDescImpl.waitFences = waitFences;
 
     Scratch<BindSparseBufferMemoryDesc> buffers = NRI_ALLOCATE_SCRATCH(m_Device, BindSparseBufferMemoryDesc, bindSparseMemoryDesc.bufferNum);
@@ -206,10 +221,8 @@ NRI_INLINE Result QueueVal::BindSparseMemory(const BindSparseMemoryDesc& bindSpa
 
     Scratch<FenceSubmitDesc> signalFences = NRI_ALLOCATE_SCRATCH(m_Device, FenceSubmitDesc, bindSparseMemoryDesc.signalFenceNum);
 
-    for (uint32_t i = 0; i < bindSparseMemoryDesc.signalFenceNum; i++) {
-        signalFences[i] = bindSparseMemoryDesc.signalFences[i];
-        signalFences[i].fence = NRI_GET_IMPL(Fence, signalFences[i].fence);
-    }
+    if (!ConvertFenceSubmits(m_Device, bindSparseMemoryDesc.signalFences, bindSparseMemoryDesc.signalFenceNum, signalFences))
+        return Result::INVALID_ARGUMENT;
     bindSparseMemoryDescImpl.signalFences = signalFences;
 
     return GetSparseInterfaceImpl().QueueBindSparseMemory(*GetImpl(), bindSparseMemoryDescImpl);

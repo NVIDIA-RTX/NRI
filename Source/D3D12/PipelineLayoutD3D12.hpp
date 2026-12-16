@@ -1,4 +1,4 @@
-﻿// © 2021 NVIDIA Corporation
+// © 2021 NVIDIA Corporation
 
 static inline D3D12_DESCRIPTOR_RANGE_FLAGS GetDescriptorRangeFlags(const DescriptorRangeDesc& descriptorRangeDesc) {
     // https://microsoft.github.io/DirectX-Specs/d3d/ResourceBinding.html#flags-added-in-root-signature-version-11
@@ -338,7 +338,7 @@ void PipelineLayoutD3D12::SetDescriptorSet(ID3D12GraphicsCommandList* graphicsCo
 void PipelineLayoutD3D12::SetRootConstants(ID3D12GraphicsCommandList* graphicsCommandList, BindPoint bindPoint, const SetRootConstantsDesc& setRootConstantsDesc) const {
     uint32_t rootParameterIndex = m_BaseRootConstant + setRootConstantsDesc.rootConstantIndex;
     uint32_t num = setRootConstantsDesc.size / 4;
-    uint32_t offset = setRootConstantsDesc.offset / 4;
+    uint32_t offset = (uint32_t)(setRootConstantsDesc.offset / 4);
 
     // TODO: push constants in VK is a global state, visible for any bind point. But "bindPoint" is used explicitly,
     // because using shader visibility associated with the root constant instead is inefficient if "ALL" is used

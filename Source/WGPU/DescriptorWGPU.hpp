@@ -14,14 +14,47 @@ static inline WGPUTextureFormat GetTextureViewFormat(Format format, WGPUTextureA
     return GetTextureFormat(format);
 }
 
-DescriptorWGPU::~DescriptorWGPU() {
+DescriptorBindingWGPU::DescriptorBindingWGPU(const DescriptorBindingWGPU& other) {
+    *this = other;
+}
+
+DescriptorBindingWGPU& DescriptorBindingWGPU::operator=(const DescriptorBindingWGPU& other) {
+    if (this == &other)
+        return *this;
+
+    if (other.m_TextureView)
+        wgpuTextureViewAddRef(other.m_TextureView);
+
+    if (other.m_Sampler)
+        wgpuSamplerAddRef(other.m_Sampler);
+
+    ReleaseTextureView();
+
+    if (m_Sampler)
+        wgpuSamplerRelease(m_Sampler);
+
+    m_Texture = other.m_Texture;
+    m_Sampler = other.m_Sampler;
+    m_Buffer = other.m_Buffer;
+    m_TextureView = other.m_TextureView;
+    m_TextureViewDesc = other.m_TextureViewDesc;
+    m_TextureVersion = other.m_TextureVersion;
+    m_Offset = other.m_Offset;
+    m_Size = other.m_Size;
+    m_BufferFormat = other.m_BufferFormat;
+    m_DescriptorType = other.m_DescriptorType;
+
+    return *this;
+}
+
+DescriptorBindingWGPU::~DescriptorBindingWGPU() {
     ReleaseTextureView();
 
     if (m_Sampler)
         wgpuSamplerRelease(m_Sampler);
 }
 
-void DescriptorWGPU::ReleaseTextureView() {
+void DescriptorBindingWGPU::ReleaseTextureView() {
     if (m_TextureView)
         wgpuTextureViewRelease(m_TextureView);
 
@@ -37,7 +70,7 @@ Result DescriptorWGPU::Create(const SamplerDesc& samplerDesc) {
     desc.minFilter = GetFilterMode(samplerDesc.filters.min);
     desc.mipmapFilter = GetMipmapFilterMode(samplerDesc.filters.mip);
     desc.lodMinClamp = samplerDesc.mipMin;
-    desc.lodMaxClamp = samplerDesc.mipMax == 0.0f ? 1000.0f : samplerDesc.mipMax;
+    desc.lodMaxClamp = samplerDesc.mipMax;
     desc.compare = GetCompareFunction(samplerDesc.compareOp);
     desc.maxAnisotropy = std::max<uint16_t>(samplerDesc.anisotropy, 1);
 
@@ -98,7 +131,7 @@ Result DescriptorWGPU::Create(const TextureViewDesc& textureViewDesc) {
     return Result::SUCCESS;
 }
 
-WGPUTextureView DescriptorWGPU::GetTextureView() {
+WGPUTextureView DescriptorBindingWGPU::GetTextureView() {
     if (!m_Texture)
         return nullptr;
 
@@ -135,13 +168,13 @@ WGPUTextureView DescriptorWGPU::GetTextureView() {
     return m_TextureView;
 }
 
-Format DescriptorWGPU::GetFormat() const {
+Format DescriptorBindingWGPU::GetFormat() const {
     if (m_TextureViewDesc.format != Format::UNKNOWN)
         return m_TextureViewDesc.format;
 
     return m_Texture ? m_Texture->GetDesc().format : Format::UNKNOWN;
 }
 
-const TextureDesc* DescriptorWGPU::GetTextureDesc() const {
+const TextureDesc* DescriptorBindingWGPU::GetTextureDesc() const {
     return m_Texture ? &m_Texture->GetDesc() : nullptr;
 }

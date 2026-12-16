@@ -20,11 +20,13 @@ NriStruct(TextureSubresourceUploadDesc) {
     uint32_t slicePitch;
 };
 
+// D3D11: data uploads cannot target multi-planar formats, combined depth/stencil formats or depth-stencil attachments.
+// WGPU: depth data uploads require "D16_UNORM"
 NriStruct(TextureUploadDesc) {
     NriOptional const NriPtr(TextureSubresourceUploadDesc) subresources; // if provided, must include ALL subresources = layerNum * mipNum
     NriPtr(Texture) texture;
     Nri(AccessLayoutStage) after;
-    Nri(PlaneBits) planes;
+    Nri(PlaneBits) planes;                                         // planes to upload and transition (data uploads require one plane for multi-planar or combined depth/stencil formats)
 };
 
 NriStruct(BufferUploadDesc) {

@@ -990,16 +990,17 @@ NriStruct(ComponentMapping) {
     Nri(ComponentSwizzle) a;
 };
 
+// WGPU: attachment views must expose one layer or depth slice
 NriStruct(TextureViewDesc) {
     const NriPtr(Texture) texture;
     Nri(TextureView) type;
     NriOptional Nri(Format) format;         // inherits "TextureDesc::format" if "UNKNOWN"
     Nri(Dim_t) mipOffset;
-    Nri(Dim_t) mipNum;                      // can be "REMAINING"
+    Nri(Dim_t) mipNum;                      // sampled views only, can be "REMAINING"
     Nri(Dim_t) layerOffset;                 // 0 for "TEXTURE_3D" (D3D11: must be 0 for "STORAGE_TEXTURE")
     Nri(Dim_t) layerNum;                    // can be "REMAINING"; array views may expose 1 layer (6 for cube arrays)
     Nri(Dim_t) sliceOffset;
-    Nri(Dim_t) sliceNum;                    // can be "REMAINING" (METAL: used only by "CmdClearStorage", shader views expose all slices, attachments use "sliceOffset")
+    Nri(Dim_t) sliceNum;                    // can be "REMAINING" at "mipOffset" (METAL/WGPU: shader views expose the whole mip depth; "CmdClearStorage" honors this range)
     Nri(PlaneBits) planes;                  // accessible planes (missing planes are read-only for "DEPTH_STENCIL_ATTACHMENT" if "layout" is not provided, i.e. "UNDEFINED")
     Nri(ComponentMapping) components;
 
@@ -1259,14 +1260,14 @@ NriStruct(SetRootConstantsDesc) {   // requires "pipelineLayout.rootConstantMaxS
     uint32_t rootConstantIndex;     // an index in "PipelineLayoutDesc::rootConstants"
     const void* data;
     uint32_t size;
-    uint32_t offset;                // requires "features.rootConstantsOffset"
+    uint64_t offset;                // requires "features.rootConstantsOffset"
     NriOptional Nri(BindPoint) bindPoint;
 };
 
 NriStruct(SetRootDescriptorDesc) {  // requires "pipelineLayout.rootDescriptorMaxNum > 0", or "descriptorHeap.rootDescriptorMaxNum > 0" in "descriptor heap" mode
     uint32_t rootDescriptorIndex;   // an index in "PipelineLayoutDesc::rootDescriptors"
     NriPtr(Descriptor) descriptor;
-    uint32_t offset;                // a non-"CONSTANT_BUFFER" descriptor requires "features.nonConstantBufferRootDescriptorOffset"
+    uint64_t offset;                // a non-"CONSTANT_BUFFER" descriptor requires "features.nonConstantBufferRootDescriptorOffset"
     NriOptional Nri(BindPoint) bindPoint;
 };
 
@@ -1282,7 +1283,7 @@ NriEnum(IndexType, uint8_t,
 );
 
 NriEnum(PrimitiveRestart, uint8_t,
-    DISABLED,
+    DISABLED,       // WGPU: unsupported for indexed strip draws
     INDICES_UINT16, // index "0xFFFF" enforces primitive restart
     INDICES_UINT32  // index "0xFFFFFFFF" enforces primitive restart
 );
@@ -1864,7 +1865,8 @@ NriStruct(DrawIndexedBaseDesc) {        // see "NRI_FILL_DRAW_INDEXED_DESC"
 #pragma region [ Other ]
 //============================================================================================================================================================================================
 
-// Copy
+// For "CmdCopyTexture", multi-planar regions must select one plane, with coordinates and extents in that plane's texels.
+// D3D11: multi-planar regional copies are unsupported, use whole-resource copies
 NriStruct(TextureRegionDesc) {
     Nri(Dim_t) x;
     Nri(Dim_t) y;

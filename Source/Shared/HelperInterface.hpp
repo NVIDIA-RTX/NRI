@@ -16,7 +16,7 @@ static void DoTransition(const CoreInterface& m_iCore, CommandBuffer* commandBuf
     TextureBarrierDesc textureBarriers[BARRIERS_PER_PASS];
 
     constexpr AccessLayoutStage copyDestState = {AccessBits::COPY_DESTINATION, Layout::COPY_DESTINATION, StageBits::ALL}; // we don't know which stages to wait
-    constexpr AccessLayoutStage unknownState = {AccessBits::NONE, Layout::UNDEFINED, StageBits::NONE};                    // since the whole resource is updated, don't care about the previous state
+    constexpr AccessLayoutStage unknownState = {AccessBits::NONE, Layout::UNDEFINED, StageBits::NONE};                    // the uploaded subresources don't need their previous contents
 
     for (uint32_t i = 0; i < textureDataDescNum;) {
         uint32_t passEnd = std::min(i + BARRIERS_PER_PASS, textureDataDescNum);
@@ -34,8 +34,7 @@ static void DoTransition(const CoreInterface& m_iCore, CommandBuffer* commandBuf
             barrier.before = barrierMode == BarrierMode::FINAL ? copyDestState : unknownState;
             barrier.after = barrierMode == BarrierMode::INITIAL ? copyDestState : textureUploadDesc.after;
 
-            if (barrierMode != BarrierMode::INITIAL)
-                barrier.planes = textureUploadDesc.planes;
+            barrier.planes = textureUploadDesc.planes;
 
             // Filter out redundant barriers
             if (barrier.before.access != barrier.after.access || barrier.before.layout != barrier.after.layout)
@@ -54,7 +53,7 @@ static void DoTransition(const CoreInterface& m_iCore, CommandBuffer* commandBuf
     BufferBarrierDesc bufferBarriers[BARRIERS_PER_PASS];
 
     constexpr AccessStage copyDestState = {AccessBits::COPY_DESTINATION, StageBits::ALL}; // we don't know which stages to wait
-    constexpr AccessStage unknownState = {AccessBits::NONE, StageBits::NONE};             // since the whole resource is updated, don't care about the previous state
+    constexpr AccessStage unknownState = {AccessBits::NONE, StageBits::NONE};             // the uploaded subresources don't need their previous contents
 
     for (uint32_t i = 0; i < bufferUploadDescNum;) {
         uint32_t passEnd = std::min(i + BARRIERS_PER_PASS, bufferUploadDescNum);
@@ -108,23 +107,20 @@ Result HelperDataUpload::Create(const TextureUploadDesc* textureUploadDescs, uin
         for (uint32_t i = 0; i < textureUploadDescNum; i++) {
             const TextureUploadDesc& textureUploadDesc = textureUploadDescs[i];
             if (textureUploadDesc.subresources) {
-                const TextureSubresourceUploadDesc& subresource0 = textureUploadDesc.subresources[0];
                 const TextureDesc& textureDesc = m_iCore.GetTextureDesc(*textureUploadDesc.texture);
+                uint32_t subresourceNum = uint32_t(textureDesc.layerNum) * textureDesc.mipNum;
 
-                uint32_t sliceRowNum = subresource0.slicePitch / subresource0.rowPitch;
-                uint64_t alignedRowPitch = Align(subresource0.rowPitch, deviceDesc.memoryAlignment.uploadBufferTextureRow);
-                uint64_t alignedSlicePitch = Align(sliceRowNum * alignedRowPitch, deviceDesc.memoryAlignment.uploadBufferTextureSlice);
-                uint64_t alignedSize = alignedSlicePitch * subresource0.sliceNum;
+                // Source padding can make a smaller mip require more staging memory than mip 0
+                for (uint32_t j = 0; j < subresourceNum; j++) {
+                    const TextureSubresourceUploadDesc& subresource = textureUploadDesc.subresources[j];
+                    uint32_t sliceRowNum = subresource.slicePitch / subresource.rowPitch;
+                    uint64_t alignedRowPitch = Align(uint64_t(subresource.rowPitch), deviceDesc.memoryAlignment.uploadBufferTextureRow);
+                    uint64_t alignedSlicePitch = Align(sliceRowNum * alignedRowPitch, deviceDesc.memoryAlignment.uploadBufferTextureSlice);
+                    uint64_t alignedSize = alignedSlicePitch * subresource.sliceNum;
 
-                NRI_CHECK(alignedSize != 0, "Unexpected");
-
-                maxSubresourceSize = std::max(maxSubresourceSize, alignedSize);
-
-                alignedSize *= textureDesc.layerNum;
-                if (textureDesc.mipNum > 1)
-                    totalSize += (alignedSize * 4) / 3; // assume full mip chain
-                else
+                    maxSubresourceSize = std::max(maxSubresourceSize, alignedSize);
                     totalSize += alignedSize;
+                }
             }
         }
 
@@ -208,8 +204,15 @@ Result HelperDataUpload::UploadTextures(const TextureUploadDesc* textureUploadDe
         }
 
         m_UploadBufferOffset = 0;
-        for (; i < textureDataDescNum && CopyTextureContent(textureUploadDescs[i], layerOffset, mipOffset); i++)
-            ;
+        for (; i < textureDataDescNum; i++) {
+            bool isComplete = false;
+            result = CopyTextureContent(textureUploadDescs[i], layerOffset, mipOffset, isComplete);
+            if (result != Result::SUCCESS)
+                return result;
+
+            if (!isComplete)
+                break;
+        }
     }
 
     DoTransition(m_iCore, m_CommandBuffer, barrierMode, textureUploadDescs, textureDataDescNum);
@@ -252,12 +255,17 @@ Result HelperDataUpload::UploadBuffers(const BufferUploadDesc* bufferUploadDescs
         }
 
         m_UploadBufferOffset = 0;
-        m_MappedMemory = (uint8_t*)m_iCore.MapBuffer(*m_UploadBuffer, 0, m_UploadBufferSize);
+        if (barrierMode != BarrierMode::FINAL_NO_DATA) {
+            m_MappedMemory = (uint8_t*)m_iCore.MapBuffer(*m_UploadBuffer, 0, m_UploadBufferSize);
+            if (!m_MappedMemory)
+                return Result::FAILURE;
+        }
 
         for (; i < bufferUploadDescNum && CopyBufferContent(bufferUploadDescs[i], bufferContentOffset); i++)
             ;
 
-        m_iCore.UnmapBuffer(*m_UploadBuffer);
+        if (barrierMode != BarrierMode::FINAL_NO_DATA)
+            m_iCore.UnmapBuffer(*m_UploadBuffer);
     }
 
     DoTransition(m_iCore, m_CommandBuffer, barrierMode, bufferUploadDescs, bufferUploadDescNum);
@@ -291,9 +299,13 @@ Result HelperDataUpload::EndCommandBuffersAndSubmit() {
     return result;
 }
 
-bool HelperDataUpload::CopyTextureContent(const TextureUploadDesc& textureUploadDesc, Dim_t& layerOffset, Dim_t& mipOffset) {
+Result HelperDataUpload::CopyTextureContent(const TextureUploadDesc& textureUploadDesc, Dim_t& layerOffset, Dim_t& mipOffset, bool& isComplete) {
+    isComplete = true;
+
     if (!textureUploadDesc.subresources)
-        return true;
+        return Result::SUCCESS;
+
+    isComplete = false;
 
     const DeviceDesc& deviceDesc = m_iCore.GetDeviceDesc(m_Device);
     const TextureDesc& textureDesc = m_iCore.GetTextureDesc(*textureUploadDesc.texture);
@@ -303,23 +315,26 @@ bool HelperDataUpload::CopyTextureContent(const TextureUploadDesc& textureUpload
             const auto& subresource = textureUploadDesc.subresources[layerOffset * textureDesc.mipNum + mipOffset];
 
             uint32_t sliceRowNum = subresource.slicePitch / subresource.rowPitch;
-            uint32_t alignedRowPitch = Align(subresource.rowPitch, deviceDesc.memoryAlignment.uploadBufferTextureRow);
-            uint32_t alignedSlicePitch = Align(sliceRowNum * alignedRowPitch, deviceDesc.memoryAlignment.uploadBufferTextureSlice);
-            uint64_t alignedSize = uint64_t(alignedSlicePitch) * subresource.sliceNum;
+            uint64_t alignedRowPitch = Align(uint64_t(subresource.rowPitch), deviceDesc.memoryAlignment.uploadBufferTextureRow);
+            uint64_t alignedSlicePitch = Align(sliceRowNum * alignedRowPitch, deviceDesc.memoryAlignment.uploadBufferTextureSlice);
+            uint64_t alignedSize = alignedSlicePitch * subresource.sliceNum;
             uint64_t freeSpace = m_UploadBufferSize - m_UploadBufferOffset;
 
             if (alignedSize > freeSpace) {
                 NRI_CHECK(alignedSize <= m_UploadBufferSize, "Unexpected");
-                return false;
+                return Result::SUCCESS;
             }
 
             // Upload data (D3D11 does not allow to use upload buffer while it's mapped)
-            uint8_t* slices = (uint8_t*)m_iCore.MapBuffer(*m_UploadBuffer, m_UploadBufferOffset, subresource.sliceNum * alignedSlicePitch);
+            uint8_t* slices = (uint8_t*)m_iCore.MapBuffer(*m_UploadBuffer, m_UploadBufferOffset, alignedSize);
+            if (!slices)
+                return Result::FAILURE;
+
             {
                 for (uint32_t k = 0; k < subresource.sliceNum; k++) {
                     for (uint32_t l = 0; l < sliceRowNum; l++) {
-                        uint8_t* dstRow = slices + k * alignedSlicePitch + l * alignedRowPitch;
-                        uint8_t* srcRow = (uint8_t*)subresource.slices + k * subresource.slicePitch + l * subresource.rowPitch;
+                        uint8_t* dstRow = slices + uint64_t(k) * alignedSlicePitch + uint64_t(l) * alignedRowPitch;
+                        uint8_t* srcRow = (uint8_t*)subresource.slices + uint64_t(k) * subresource.slicePitch + uint64_t(l) * subresource.rowPitch;
                         memcpy(dstRow, srcRow, subresource.rowPitch);
                     }
                 }
@@ -329,12 +344,13 @@ bool HelperDataUpload::CopyTextureContent(const TextureUploadDesc& textureUpload
             { // Copy
                 TextureDataLayoutDesc srcDataLayout = {};
                 srcDataLayout.offset = m_UploadBufferOffset;
-                srcDataLayout.rowPitch = alignedRowPitch;
-                srcDataLayout.slicePitch = alignedSlicePitch;
+                srcDataLayout.rowPitch = (uint32_t)alignedRowPitch;
+                srcDataLayout.slicePitch = (uint32_t)alignedSlicePitch;
 
                 TextureRegionDesc dstRegion = {};
                 dstRegion.layerOffset = layerOffset;
                 dstRegion.mipOffset = mipOffset;
+                dstRegion.planes = textureUploadDesc.planes;
 
                 m_iCore.CmdUploadBufferToTexture(*m_CommandBuffer, *textureUploadDesc.texture, dstRegion, *m_UploadBuffer, srcDataLayout);
             }
@@ -346,7 +362,9 @@ bool HelperDataUpload::CopyTextureContent(const TextureUploadDesc& textureUpload
     }
     layerOffset = 0;
 
-    return true;
+    isComplete = true;
+
+    return Result::SUCCESS;
 }
 
 bool HelperDataUpload::CopyBufferContent(const BufferUploadDesc& bufferUploadDesc, uint64_t& bufferContentOffset) {

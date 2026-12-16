@@ -64,7 +64,7 @@ private:
 private:
     DeviceWGPU& m_Device;
     const DescriptorSetMappingWGPU& m_Mapping;
-    Vector<DescriptorWGPU*> m_Descriptors;
+    Vector<DescriptorBindingWGPU> m_Descriptors;
     Vector<DescriptorSetBindGroupWGPU> m_BindGroups;
     uint64_t m_UpdateVersion = 1;
     bool m_IsCopySource = false;

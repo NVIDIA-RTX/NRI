@@ -4,16 +4,12 @@
 
 namespace nri {
 
-struct DescriptorWGPU final : public DebugNameBase {
-    inline DescriptorWGPU(DeviceWGPU& device)
-        : m_Device(device) {
-    }
-
-    ~DescriptorWGPU();
-
-    inline DeviceWGPU& GetDevice() const {
-        return m_Device;
-    }
+// Descriptor sets snapshot native bindings because bind groups can be created after descriptor handles are destroyed
+struct DescriptorBindingWGPU {
+    DescriptorBindingWGPU() = default;
+    DescriptorBindingWGPU(const DescriptorBindingWGPU& other);
+    DescriptorBindingWGPU& operator=(const DescriptorBindingWGPU& other);
+    ~DescriptorBindingWGPU();
 
     inline DescriptorType GetDescriptorType() const {
         return m_DescriptorType;
@@ -51,6 +47,33 @@ struct DescriptorWGPU final : public DebugNameBase {
         return m_TextureViewDesc;
     }
 
+private:
+    friend struct DescriptorWGPU;
+
+    void ReleaseTextureView();
+
+private:
+    TextureWGPU* m_Texture = nullptr;
+    WGPUSampler m_Sampler = nullptr;
+    WGPUBuffer m_Buffer = nullptr;
+    WGPUTextureView m_TextureView = nullptr;
+    TextureViewDesc m_TextureViewDesc = {};
+    uint64_t m_TextureVersion = 0;
+    uint64_t m_Offset = 0;
+    uint64_t m_Size = WGPU_WHOLE_SIZE;
+    Format m_BufferFormat = Format::UNKNOWN;
+    DescriptorType m_DescriptorType = DescriptorType::MAX_NUM;
+};
+
+struct DescriptorWGPU final : public DebugNameBase, public DescriptorBindingWGPU {
+    inline DescriptorWGPU(DeviceWGPU& device)
+        : m_Device(device) {
+    }
+
+    inline DeviceWGPU& GetDevice() const {
+        return m_Device;
+    }
+
     Result Create(const SamplerDesc& samplerDesc);
     Result Create(const BufferViewDesc& bufferViewDesc);
     Result Create(const TextureViewDesc& textureViewDesc);
@@ -64,20 +87,7 @@ struct DescriptorWGPU final : public DebugNameBase {
     }
 
 private:
-    void ReleaseTextureView();
-
-private:
     DeviceWGPU& m_Device;
-    TextureWGPU* m_Texture = nullptr;
-    WGPUSampler m_Sampler = nullptr;
-    WGPUBuffer m_Buffer = nullptr;
-    WGPUTextureView m_TextureView = nullptr;
-    TextureViewDesc m_TextureViewDesc = {};
-    uint64_t m_TextureVersion = 0;
-    uint64_t m_Offset = 0;
-    uint64_t m_Size = WGPU_WHOLE_SIZE;
-    Format m_BufferFormat = Format::UNKNOWN;
-    DescriptorType m_DescriptorType = DescriptorType::TEXTURE;
 };
 
 } // namespace nri

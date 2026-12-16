@@ -23,7 +23,8 @@ Result DescriptorD3D11::Create(const TextureViewDesc& textureViewDesc) {
     DXGI_FORMAT format = GetDxgiFormat(textureViewDescFixed.format).typed;
     Dim_t mipNum = textureViewDescFixed.mipNum == REMAINING ? (textureDesc.mipNum - textureViewDescFixed.mipOffset) : textureViewDescFixed.mipNum;
     Dim_t layerNum = textureViewDescFixed.layerNum == REMAINING ? (textureDesc.layerNum - textureViewDescFixed.layerOffset) : textureViewDescFixed.layerNum;
-    Dim_t sliceNum = textureViewDescFixed.sliceNum == REMAINING ? (textureDesc.depth - textureViewDescFixed.sliceOffset) : textureViewDescFixed.sliceNum;
+    Dim_t depth = GetDimension(GraphicsAPI::D3D11, textureDesc, 2, textureViewDescFixed.mipOffset);
+    Dim_t sliceNum = textureViewDescFixed.sliceNum == REMAINING ? (depth - textureViewDescFixed.sliceOffset) : textureViewDescFixed.sliceNum;
 
     HRESULT hr = E_INVALIDARG;
 

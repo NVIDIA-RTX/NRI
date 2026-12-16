@@ -1257,10 +1257,23 @@ Result DeviceVal::FillFunctionTable(DescriptorHeapInterface& table) const {
 //============================================================================================================================================================================================
 #pragma region[  Helper  ]
 
-static bool ValidateTextureUploadDesc(DeviceVal& device, uint32_t i, const TextureUploadDesc& textureUploadDesc) {
-    if (!textureUploadDesc.subresources)
-        return true;
+static inline bool ValidateTextureUploadPlane(DeviceVal& device, const TextureDesc& textureDesc, PlaneBits planes) {
+    const DeviceDesc& deviceDesc = device.GetDesc();
+    const FormatProps& formatProps = GetFormatProps(textureDesc.format);
+    bool isPlanar = textureDesc.format == Format::NV12_UNORM || textureDesc.format == Format::P010_UNORM || textureDesc.format == Format::P016_UNORM;
+    bool isDepthStencil = formatProps.isDepth && formatProps.isStencil;
+    NRI_RETURN_ON_FAILURE(&device, !isPlanar || planes == PlaneBits::PLANE_0 || planes == PlaneBits::PLANE_1, false, "multi-planar uploads require one plane");
+    NRI_RETURN_ON_FAILURE(&device, !isDepthStencil || planes == PlaneBits::DEPTH || planes == PlaneBits::STENCIL, false, "combined depth/stencil uploads require one aspect");
 
+    bool isUnsupportedD3D11 = isPlanar || isDepthStencil || (textureDesc.usage & TextureUsageBits::DEPTH_STENCIL_ATTACHMENT);
+    NRI_RETURN_ON_FAILURE(&device, deviceDesc.graphicsAPI != GraphicsAPI::D3D11 || !isUnsupportedD3D11, false, "D3D11 doesn't support uploads to individual planes or depth-stencil attachments");
+    bool isDepthAspect = formatProps.isDepth && planes != PlaneBits::STENCIL;
+    NRI_RETURN_ON_FAILURE(&device, deviceDesc.graphicsAPI != GraphicsAPI::WGPU || !isDepthAspect || textureDesc.format == Format::D16_UNORM, false, "WGPU depth uploads require 'D16_UNORM'");
+
+    return true;
+}
+
+static bool ValidateTextureUploadDesc(DeviceVal& device, uint32_t i, const TextureUploadDesc& textureUploadDesc) {
     NRI_RETURN_ON_FAILURE(&device, textureUploadDesc.texture != nullptr, false, "'textureUploadDescs[%u].texture' is NULL", i);
 
     const TextureVal& textureVal = *(TextureVal*)textureUploadDesc.texture;
@@ -1269,6 +1282,13 @@ static bool ValidateTextureUploadDesc(DeviceVal& device, uint32_t i, const Textu
     NRI_RETURN_ON_FAILURE(&device, textureVal.IsBoundToMemory(), false, "'textureUploadDescs[%u].texture' is not bound to memory", i);
     NRI_RETURN_ON_FAILURE(&device, textureUploadDesc.after.layout < Layout::MAX_NUM, false, "'textureUploadDescs[%u].after.layout' is invalid", i);
 
+    if (!textureUploadDesc.subresources)
+        return true;
+
+    if (!ValidateTextureUploadPlane(device, textureDesc, textureUploadDesc.planes))
+        return false;
+
+    const DeviceDesc& deviceDesc = device.GetDesc();
     uint32_t subresourceNum = (uint32_t)textureDesc.layerNum * (uint32_t)textureDesc.mipNum;
     for (uint32_t j = 0; j < subresourceNum; j++) {
         const TextureSubresourceUploadDesc& subresource = textureUploadDesc.subresources[j];
@@ -1277,15 +1297,16 @@ static bool ValidateTextureUploadDesc(DeviceVal& device, uint32_t i, const Textu
         NRI_RETURN_ON_FAILURE(&device, subresource.sliceNum != 0, false, "'textureUploadDescs[%u].subresources[%u].sliceNum' is 0", i, j);
         NRI_RETURN_ON_FAILURE(&device, subresource.rowPitch != 0, false, "'textureUploadDescs[%u].subresources[%u].rowPitch' is 0", i, j);
         NRI_RETURN_ON_FAILURE(&device, subresource.slicePitch != 0, false, "'textureUploadDescs[%u].subresources[%u].slicePitch' is 0", i, j);
+
+        uint64_t alignedRowPitch = Align(uint64_t(subresource.rowPitch), deviceDesc.memoryAlignment.uploadBufferTextureRow);
+        uint64_t alignedSlicePitch = Align((subresource.slicePitch / subresource.rowPitch) * alignedRowPitch, deviceDesc.memoryAlignment.uploadBufferTextureSlice);
+        NRI_RETURN_ON_FAILURE(&device, alignedRowPitch <= UINT32_MAX && alignedSlicePitch <= UINT32_MAX, false, "'textureUploadDescs[%u].subresources[%u]' staging pitches exceed UINT32_MAX", i, j);
     }
 
     return true;
 }
 
 static bool ValidateBufferUploadDesc(DeviceVal& device, uint32_t i, const BufferUploadDesc& bufferUploadDesc) {
-    if (!bufferUploadDesc.data)
-        return true;
-
     NRI_RETURN_ON_FAILURE(&device, bufferUploadDesc.buffer != nullptr, false, "'bufferUploadDescs[%u].buffer' is NULL", i);
 
     const BufferVal& bufferVal = *(BufferVal*)bufferUploadDesc.buffer;
@@ -1317,22 +1338,29 @@ static Result NRI_CALL UploadData(Queue& queue, const TextureUploadDesc* texture
     return helperDataUpload.UploadData(textureUploadDescs, textureUploadDescNum, bufferUploadDescs, bufferUploadDescNum);
 }
 
-static uint32_t NRI_CALL CalculateAllocationNumber(const Device& device, const ResourceGroupDesc& resourceGroupDesc) {
-    DeviceVal& deviceVal = (DeviceVal&)device;
-
-    NRI_RETURN_ON_FAILURE(&deviceVal, resourceGroupDesc.memoryLocation < MemoryLocation::MAX_NUM, 0, "'memoryLocation' is invalid");
-    NRI_RETURN_ON_FAILURE(&deviceVal, resourceGroupDesc.bufferNum == 0 || resourceGroupDesc.buffers != nullptr, 0, "'buffers' is NULL");
-    NRI_RETURN_ON_FAILURE(&deviceVal, resourceGroupDesc.textureNum == 0 || resourceGroupDesc.textures != nullptr, 0, "'textures' is NULL");
+static inline bool ValidateResourceGroupDesc(DeviceVal& deviceVal, const ResourceGroupDesc& resourceGroupDesc) {
+    NRI_RETURN_ON_FAILURE(&deviceVal, resourceGroupDesc.memoryLocation < MemoryLocation::MAX_NUM, false, "'memoryLocation' is invalid");
+    NRI_RETURN_ON_FAILURE(&deviceVal, resourceGroupDesc.bufferNum == 0 || resourceGroupDesc.buffers != nullptr, false, "'buffers' is NULL");
+    NRI_RETURN_ON_FAILURE(&deviceVal, resourceGroupDesc.textureNum == 0 || resourceGroupDesc.textures != nullptr, false, "'textures' is NULL");
 
     for (uint32_t i = 0; i < resourceGroupDesc.bufferNum; i++) {
-        NRI_RETURN_ON_FAILURE(&deviceVal, resourceGroupDesc.buffers[i] != nullptr, 0, "'buffers[%u]' is NULL", i);
-        NRI_RETURN_ON_FAILURE(&deviceVal, !(((BufferVal*)resourceGroupDesc.buffers[i])->GetDesc().usage & BufferUsageBits::SPARSE), 0, "'buffers[%u]' is sparse (see 'QueueBindSparseMemory')", i);
+        NRI_RETURN_ON_FAILURE(&deviceVal, resourceGroupDesc.buffers[i] != nullptr, false, "'buffers[%u]' is NULL", i);
+        NRI_RETURN_ON_FAILURE(&deviceVal, !(((BufferVal*)resourceGroupDesc.buffers[i])->GetDesc().usage & BufferUsageBits::SPARSE), false, "'buffers[%u]' is sparse (see 'QueueBindSparseMemory')", i);
     }
 
     for (uint32_t i = 0; i < resourceGroupDesc.textureNum; i++) {
-        NRI_RETURN_ON_FAILURE(&deviceVal, resourceGroupDesc.textures[i] != nullptr, 0, "'textures[%u]' is NULL", i);
-        NRI_RETURN_ON_FAILURE(&deviceVal, !(((TextureVal*)resourceGroupDesc.textures[i])->GetDesc().usage & TextureUsageBits::SPARSE), 0, "'textures[%u]' is sparse (see 'QueueBindSparseMemory')", i);
+        NRI_RETURN_ON_FAILURE(&deviceVal, resourceGroupDesc.textures[i] != nullptr, false, "'textures[%u]' is NULL", i);
+        NRI_RETURN_ON_FAILURE(&deviceVal, !(((TextureVal*)resourceGroupDesc.textures[i])->GetDesc().usage & TextureUsageBits::SPARSE), false, "'textures[%u]' is sparse (see 'QueueBindSparseMemory')", i);
     }
+
+    return true;
+}
+
+static uint32_t NRI_CALL CalculateAllocationNumber(const Device& device, const ResourceGroupDesc& resourceGroupDesc) {
+    DeviceVal& deviceVal = (DeviceVal&)device;
+
+    if (!ValidateResourceGroupDesc(deviceVal, resourceGroupDesc))
+        return 0;
 
     HelperDeviceMemoryAllocator allocator(deviceVal.GetCoreInterface(), (Device&)device);
 
@@ -1343,24 +1371,13 @@ static Result NRI_CALL AllocateAndBindMemory(Device& device, const ResourceGroup
     DeviceVal& deviceVal = (DeviceVal&)device;
 
     NRI_RETURN_ON_FAILURE(&deviceVal, allocations != nullptr, Result::INVALID_ARGUMENT, "'allocations' is NULL");
-    NRI_RETURN_ON_FAILURE(&deviceVal, resourceGroupDesc.memoryLocation < MemoryLocation::MAX_NUM, Result::INVALID_ARGUMENT, "'memoryLocation' is invalid");
-    NRI_RETURN_ON_FAILURE(&deviceVal, resourceGroupDesc.bufferNum == 0 || resourceGroupDesc.buffers != nullptr, Result::INVALID_ARGUMENT, "'buffers' is NULL");
-    NRI_RETURN_ON_FAILURE(&deviceVal, resourceGroupDesc.textureNum == 0 || resourceGroupDesc.textures != nullptr, Result::INVALID_ARGUMENT, "'textures' is NULL");
 
-    for (uint32_t i = 0; i < resourceGroupDesc.bufferNum; i++) {
-        NRI_RETURN_ON_FAILURE(&deviceVal, resourceGroupDesc.buffers[i] != nullptr, Result::INVALID_ARGUMENT, "'buffers[%u]' is NULL", i);
-        NRI_RETURN_ON_FAILURE(&deviceVal, !(((BufferVal*)resourceGroupDesc.buffers[i])->GetDesc().usage & BufferUsageBits::SPARSE), Result::INVALID_ARGUMENT, "'buffers[%u]' is sparse (see 'QueueBindSparseMemory')", i);
-    }
-
-    for (uint32_t i = 0; i < resourceGroupDesc.textureNum; i++) {
-        NRI_RETURN_ON_FAILURE(&deviceVal, resourceGroupDesc.textures[i] != nullptr, Result::INVALID_ARGUMENT, "'textures[%u]' is NULL", i);
-        NRI_RETURN_ON_FAILURE(&deviceVal, !(((TextureVal*)resourceGroupDesc.textures[i])->GetDesc().usage & TextureUsageBits::SPARSE), Result::INVALID_ARGUMENT, "'textures[%u]' is sparse (see 'QueueBindSparseMemory')", i);
-    }
+    if (!ValidateResourceGroupDesc(deviceVal, resourceGroupDesc))
+        return Result::INVALID_ARGUMENT;
 
     HelperDeviceMemoryAllocator allocator(deviceVal.GetCoreInterface(), device);
-    Result result = allocator.AllocateAndBindMemory(resourceGroupDesc, allocations);
 
-    return result;
+    return allocator.AllocateAndBindMemory(resourceGroupDesc, allocations);
 }
 
 static Result NRI_CALL QueryVideoMemoryInfo(const Device& device, MemoryLocation memoryLocation, VideoMemoryInfo& videoMemoryInfo) {
@@ -2086,6 +2103,7 @@ static Result NRI_CALL CreateStreamer(Device& device, const StreamerDesc& stream
     NRI_RETURN_ON_FAILURE(&deviceVal, streamerDesc.constantBufferMemoryLocation < MemoryLocation::MAX_NUM, Result::INVALID_ARGUMENT, "'constantBufferMemoryLocation' is invalid");
     NRI_RETURN_ON_FAILURE(&deviceVal, streamerDesc.dynamicBufferMemoryLocation < MemoryLocation::MAX_NUM, Result::INVALID_ARGUMENT, "'dynamicBufferMemoryLocation' is invalid");
     NRI_RETURN_ON_FAILURE(&deviceVal, streamerDesc.hostDataCapacity <= SIZE_MAX, Result::INVALID_ARGUMENT, "'hostDataCapacity' exceeds the HOST address space");
+    NRI_RETURN_ON_FAILURE(&deviceVal, streamerDesc.queuedFrameNum < UINT32_MAX, Result::INVALID_ARGUMENT, "'queuedFrameNum' is too large");
 
     // "constantBufferMemoryLocation" is optional: no constant buffer is created without "constantBufferSize"
     bool isUpload = streamerDesc.constantBufferMemoryLocation == MemoryLocation::HOST_UPLOAD || streamerDesc.constantBufferMemoryLocation == MemoryLocation::DEVICE_UPLOAD;
@@ -2132,13 +2150,14 @@ static Buffer* NRI_CALL GetStreamerConstantBuffer(Streamer& streamer) {
     return streamerImpl->GetConstantBuffer();
 }
 
-static uint32_t NRI_CALL StreamConstantData(Streamer& streamer, const void* data, uint32_t dataSize) {
+static uint64_t NRI_CALL StreamConstantData(Streamer& streamer, const void* data, uint32_t dataSize) {
     DeviceVal& deviceVal = GetDeviceVal(streamer);
     StreamerVal& streamerVal = (StreamerVal&)streamer;
     StreamerImpl* streamerImpl = streamerVal.GetImpl();
 
     NRI_RETURN_ON_FAILURE(&deviceVal, dataSize, 0, "'dataSize' is 0");
     NRI_RETURN_ON_FAILURE(&deviceVal, data, 0, "'data' is NULL");
+    NRI_RETURN_ON_FAILURE(&deviceVal, dataSize <= streamerVal.m_Desc.constantBufferSize, 0, "'dataSize' exceeds 'constantBufferSize'");
 
     return streamerImpl->StreamConstantData(data, dataSize);
 }
@@ -2187,10 +2206,20 @@ static BufferOffset NRI_CALL StreamTextureData(Streamer& streamer, const StreamT
 
     NRI_RETURN_ON_FAILURE(&deviceVal, FindStreamerCopyBatch(streamerVal.m_CopyBatches, streamTextureDataDesc.copyBatch) != SIZE_MAX, {}, "'streamTextureDataDesc.copyBatch' is invalid or inactive");
 
-    constexpr TextureUsageBits attachmentBits = TextureUsageBits::COLOR_ATTACHMENT | TextureUsageBits::DEPTH_STENCIL_ATTACHMENT | TextureUsageBits::SHADING_RATE_ATTACHMENT;
-    const TextureVal& textureVal = *(TextureVal*)streamTextureDataDesc.dstTexture;
-    const TextureDesc& textureDesc = textureVal.GetDesc();
-    NRI_RETURN_ON_FAILURE(&deviceVal, !(textureDesc.usage & attachmentBits), {}, "streaming data into potentially compressed attachments is unrecommended");
+    const TextureDesc& textureDesc = ((const TextureVal*)streamTextureDataDesc.dstTexture)->GetDesc();
+    const TextureRegionDesc& region = streamTextureDataDesc.dstRegion;
+    NRI_RETURN_ON_FAILURE(&deviceVal, region.mipOffset < textureDesc.mipNum, {}, "'dstRegion.mipOffset' is out of bounds");
+
+    const DeviceDesc& deviceDesc = deviceVal.GetDesc();
+    if (!ValidateTextureUploadPlane(deviceVal, textureDesc, region.planes))
+        return {};
+
+    uint64_t rowPitch = 0;
+    uint32_t rowNum = 0;
+    GetTextureRegionRowLayout(deviceDesc.graphicsAPI, textureDesc, region, rowPitch, rowNum);
+    uint64_t alignedRowPitch = Align(rowPitch, deviceDesc.memoryAlignment.uploadBufferTextureRow);
+    uint64_t alignedSlicePitch = Align(alignedRowPitch * rowNum, deviceDesc.memoryAlignment.uploadBufferTextureSlice);
+    NRI_RETURN_ON_FAILURE(&deviceVal, alignedRowPitch <= UINT32_MAX && alignedSlicePitch <= UINT32_MAX, {}, "single-slice staging pitch exceeds UINT32_MAX; split the upload into smaller regions");
 
     return streamerImpl->StreamTextureData(streamTextureDataDesc);
 }

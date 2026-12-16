@@ -133,7 +133,7 @@ Result BufferVK::AllocateAndBindMemory(MemoryLocation memoryLocation, float prio
 
     VkMemoryRequirements memoryRequirements = {};
     memoryRequirements.size = memoryDesc.size;
-    memoryRequirements.alignment = memoryDesc.alignment; // can't use "vmaAllocateMemoryForBuffer" because of alignment (see "GetMemoryDesc")
+    memoryRequirements.alignment = memoryDesc.alignment; // may exceed Vulkan's buffer-memory requirement for scratch buffers
     memoryRequirements.memoryTypeBits = 1u << memoryTypeInfo.index;
 
     if (IsVideoOnly(m_Desc)) {
@@ -183,10 +183,14 @@ Result BufferVK::AllocateAndBindMemory(MemoryLocation memoryLocation, float prio
     allocationCreateInfo.flags |= IsHostVisibleMemory(memoryTypeInfo.location) ? VMA_ALLOCATION_CREATE_MAPPED_BIT : 0;
     allocationCreateInfo.priority = priority * 0.5f + 0.5f;
     allocationCreateInfo.memoryTypeBits = 1u << memoryTypeInfo.index; // "usage, requiredFlags and preferredFlags" not needed because of this
+    allocationCreateInfo.minAlignment = memoryDesc.alignment;
 
     VmaAllocationInfo allocationInfo = {};
 
-    VkResult vkResult = vmaAllocateMemory(m_Device.GetVma(), &memoryRequirements, &allocationCreateInfo, &m_VmaAllocation, &allocationInfo);
+    // Required dedicated allocations must name their resource in "VkMemoryDedicatedAllocateInfo"
+    VkResult vkResult = memoryTypeInfo.mustBeDedicated
+        ? vmaAllocateMemoryForBuffer(m_Device.GetVma(), m_Handle, &allocationCreateInfo, &m_VmaAllocation, &allocationInfo)
+        : vmaAllocateMemory(m_Device.GetVma(), &memoryRequirements, &allocationCreateInfo, &m_VmaAllocation, &allocationInfo);
     NRI_RETURN_ON_BAD_VKRESULT(&m_Device, vkResult, "vmaAllocateMemory");
 
     vkResult = vmaBindBufferMemory(m_Device.GetVma(), m_VmaAllocation, m_Handle);
@@ -214,8 +218,11 @@ Result BufferVK::BindMemory(MemoryVK& memory, uint64_t offset, bool bindMemory) 
     // Bind memory
     if (bindMemory) {
         MemoryTypeInfo memoryTypeInfo = Unpack(memory.GetType());
-        if (memoryTypeInfo.mustBeDedicated)
-            memory.CreateDedicated(this, nullptr);
+        if (memoryTypeInfo.mustBeDedicated) {
+            Result result = memory.CreateDedicated(this, nullptr);
+            if (result != Result::SUCCESS)
+                return result;
+        }
 
         VkBindBufferMemoryInfo bindBufferMemoryInfo = {VK_STRUCTURE_TYPE_BIND_BUFFER_MEMORY_INFO};
         bindBufferMemoryInfo.buffer = m_Handle;

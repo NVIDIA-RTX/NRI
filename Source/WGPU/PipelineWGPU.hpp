@@ -300,6 +300,17 @@ Result PipelineWGPU::Create(const GraphicsPipelineDesc& graphicsPipelineDesc) {
     primitive.frontFace = GetFrontFace(graphicsPipelineDesc.rasterization.frontCounterClockwise);
     primitive.cullMode = GetCullMode(graphicsPipelineDesc.rasterization.cullMode);
 
+    bool isStrip = primitive.topology == WGPUPrimitiveTopology_LineStrip || primitive.topology == WGPUPrimitiveTopology_TriangleStrip;
+    if (isStrip) {
+        PrimitiveRestart primitiveRestart = graphicsPipelineDesc.inputAssembly.primitiveRestart;
+
+        if (primitiveRestart != PrimitiveRestart::DISABLED)
+            primitive.stripIndexFormat = primitiveRestart == PrimitiveRestart::INDICES_UINT32 ? WGPUIndexFormat_Uint32 : WGPUIndexFormat_Uint16;
+
+        // WebGPU always enables primitive restart for indexed strip draws
+        m_IsIndexedDrawSupported = primitiveRestart != PrimitiveRestart::DISABLED;
+    }
+
     WGPUDepthStencilState depthStencil = WGPU_DEPTH_STENCIL_STATE_INIT;
     if (graphicsPipelineDesc.outputMerger.depthStencilFormat != Format::UNKNOWN) {
         const OutputMergerDesc& outputMerger = graphicsPipelineDesc.outputMerger;

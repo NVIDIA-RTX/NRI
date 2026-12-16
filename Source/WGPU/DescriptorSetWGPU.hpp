@@ -1,6 +1,6 @@
 // © 2026 NVIDIA Corporation
 
-static bool IsDescriptorCompatibleWithRange(const DescriptorRangeMappingWGPU& range, const DescriptorWGPU& descriptor) {
+static bool IsDescriptorCompatibleWithRange(const DescriptorRangeMappingWGPU& range, const DescriptorBindingWGPU& descriptor) {
     const TextureDesc* textureDesc = descriptor.GetTextureDesc();
     if (!textureDesc) {
         return range.type != DescriptorType::TEXTURE
@@ -53,7 +53,7 @@ void DescriptorSetWGPU::UpdateRange(uint32_t rangeIndex, uint32_t baseDescriptor
     const DescriptorRangeMappingWGPU& range = m_Mapping.ranges[rangeIndex];
 
     for (uint32_t i = 0; i < descriptorNum; i++)
-        m_Descriptors[range.descriptorOffset + baseDescriptor + i] = (DescriptorWGPU*)descriptors[i];
+        m_Descriptors[range.descriptorOffset + baseDescriptor + i] = *(DescriptorWGPU*)descriptors[i];
 
     m_UpdateVersion++;
 }
@@ -108,8 +108,8 @@ bool DescriptorSetWGPU::RecreateBindGroup(const DescriptorSetMappingWGPU& mappin
 
     for (const DescriptorRangeMappingWGPU& range : mapping.ranges) {
         for (uint32_t i = 0; i < range.descriptorNum; i++) {
-            DescriptorWGPU* descriptor = m_Descriptors[range.descriptorOffset + i];
-            if (!descriptor || !IsDescriptorCompatibleWithRange(range, *descriptor)) {
+            DescriptorBindingWGPU& descriptor = m_Descriptors[range.descriptorOffset + i];
+            if (descriptor.GetDescriptorType() == DescriptorType::MAX_NUM || !IsDescriptorCompatibleWithRange(range, descriptor)) {
                 resetBindGroup();
                 cache.updateVersion = m_UpdateVersion;
                 return false;
@@ -152,7 +152,7 @@ bool DescriptorSetWGPU::RecreateBindGroup(const DescriptorSetMappingWGPU& mappin
                     extras.samplers = samplers + resourceOffset;
                     extras.samplerCount = range.descriptorNum;
                     for (uint32_t i = 0; i < range.descriptorNum; i++)
-                        samplers[resourceOffset + i] = m_Descriptors[range.descriptorOffset + i]->GetSampler();
+                        samplers[resourceOffset + i] = m_Descriptors[range.descriptorOffset + i].GetSampler();
                     break;
                 case DescriptorType::TEXTURE:
                 case DescriptorType::STORAGE_TEXTURE:
@@ -160,10 +160,10 @@ bool DescriptorSetWGPU::RecreateBindGroup(const DescriptorSetMappingWGPU& mappin
                     extras.textureViews = textureViews + resourceOffset;
                     extras.textureViewCount = range.descriptorNum;
                     for (uint32_t i = 0; i < range.descriptorNum; i++)
-                        textureViews[resourceOffset + i] = m_Descriptors[range.descriptorOffset + i]->GetTextureView();
+                        textureViews[resourceOffset + i] = m_Descriptors[range.descriptorOffset + i].GetTextureView();
                     break;
                 default: {
-                    const DescriptorWGPU& descriptor = *m_Descriptors[range.descriptorOffset];
+                    const DescriptorBindingWGPU& descriptor = m_Descriptors[range.descriptorOffset];
                     // wgpu-native applies one offset and size to all buffers in a binding array.
                     // TODO: pass per-element offsets and sizes once wgpu-native supports them
                     entry.offset = descriptor.GetOffset();
@@ -171,7 +171,7 @@ bool DescriptorSetWGPU::RecreateBindGroup(const DescriptorSetMappingWGPU& mappin
                     extras.buffers = buffers + resourceOffset;
                     extras.bufferCount = range.descriptorNum;
                     for (uint32_t i = 0; i < range.descriptorNum; i++) {
-                        const DescriptorWGPU& element = *m_Descriptors[range.descriptorOffset + i];
+                        const DescriptorBindingWGPU& element = m_Descriptors[range.descriptorOffset + i];
                         if (element.GetOffset() != entry.offset || element.GetSize() != entry.size) {
                             NRI_REPORT_WARNING(&m_Device, "buffer bindings in an array must have the same offset and size");
                             resetBindGroup();
@@ -191,23 +191,23 @@ bool DescriptorSetWGPU::RecreateBindGroup(const DescriptorSetMappingWGPU& mappin
         }
 
         for (uint32_t i = 0; i < range.descriptorNum; i++) {
-            DescriptorWGPU* descriptor = m_Descriptors[range.descriptorOffset + i];
+            DescriptorBindingWGPU& descriptor = m_Descriptors[range.descriptorOffset + i];
             WGPUBindGroupEntry& entry = entries[entryNum++];
             entry = WGPU_BIND_GROUP_ENTRY_INIT;
             entry.binding = range.bindingBase + i;
 
-            switch (descriptor->GetDescriptorType()) {
+            switch (descriptor.GetDescriptorType()) {
                 case DescriptorType::SAMPLER:
-                    entry.sampler = descriptor->GetSampler();
+                    entry.sampler = descriptor.GetSampler();
                     break;
                 case DescriptorType::TEXTURE:
                 case DescriptorType::STORAGE_TEXTURE:
-                    entry.textureView = descriptor->GetTextureView();
+                    entry.textureView = descriptor.GetTextureView();
                     break;
                 default:
-                    entry.buffer = descriptor->GetBuffer();
-                    entry.offset = descriptor->GetOffset();
-                    entry.size = descriptor->GetSize();
+                    entry.buffer = descriptor.GetBuffer();
+                    entry.offset = descriptor.GetOffset();
+                    entry.size = descriptor.GetSize();
                     break;
             }
         }

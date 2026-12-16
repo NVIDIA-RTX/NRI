@@ -42,7 +42,7 @@ struct TextureVK final : public DebugNameBase {
     Result Create(const TextureDesc& textureDesc);
     Result Create(const TextureVKDesc& textureVKDesc);
     Result AllocateAndBindMemory(MemoryLocation memoryLocation, float priority, bool committed);
-    Result BindMemory(const MemoryVK& memory, uint64_t offset);
+    Result BindMemory(MemoryVK& memory, uint64_t offset);
     Result GetSharedHandle(SharedHandle& sharedHandle) const;
     void GetMemoryDesc(MemoryLocation memoryLocation, MemoryDesc& memoryDesc) const;
     void GetSparseDesc(TextureSparseDesc& textureSparseDesc) const;

@@ -57,7 +57,7 @@ struct StreamerImpl final : public DebugNameBase {
 
     Result Create(const StreamerDesc& desc);
     StreamerCopyBatch BeginCopyBatch();
-    uint32_t StreamConstantData(const void* data, uint32_t dataSize);
+    uint64_t StreamConstantData(const void* data, uint32_t dataSize);
     void* StreamHostData(const void* data, uint64_t dataSize, uint32_t placementAlignment);
     BufferOffset StreamBufferData(const StreamBufferDataDesc& streamBufferDataDesc);
     BufferOffset StreamTextureData(const StreamTextureDataDesc& streamTextureDataDesc);
@@ -74,7 +74,7 @@ struct StreamerImpl final : public DebugNameBase {
     }
 
 private:
-    bool Grow();
+    bool Grow(uint32_t alignment = 1);
 
 private:
     Device& m_Device;
@@ -88,7 +88,7 @@ private:
     uint64_t m_HostDataOffset = 0;
     uint64_t m_DynamicBufferOffset = 0;
     uint64_t m_DynamicBufferSizePerFrame = 0;
-    uint32_t m_ConstantBufferOffset = 0;
+    uint64_t m_ConstantBufferOffset = 0;
     uint32_t m_FrameIndex = 0;
 
 #if NRI_STREAMER_THREAD_SAFE

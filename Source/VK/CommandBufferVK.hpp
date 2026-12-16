@@ -2119,7 +2119,7 @@ NRI_INLINE void CommandBufferVK::SetDescriptorSet(const SetDescriptorSetDesc& se
 NRI_INLINE void CommandBufferVK::SetRootConstants(const SetRootConstantsDesc& setRootConstantsDesc) {
     const auto& bindingInfo = m_PipelineLayout->GetBindingInfo();
     const PushConstantBindingDesc& pushConstantBindingDesc = bindingInfo.pushConstants[setRootConstantsDesc.rootConstantIndex];
-    uint32_t offset = pushConstantBindingDesc.offset + setRootConstantsDesc.offset;
+    uint32_t offset = (uint32_t)(pushConstantBindingDesc.offset + setRootConstantsDesc.offset);
 
     const auto& vk = m_Device.GetDispatchTable();
     if (m_PipelineLayout->IsDescriptorHeap()) {
@@ -2269,17 +2269,28 @@ NRI_INLINE void CommandBufferVK::CopyTexture(Texture& dstTexture, const TextureR
     const TextureDesc& srcDesc = src.GetDesc();
 
     bool isWholeResource = !dstRegion && !srcRegion;
-    uint32_t regionNum = isWholeResource ? dstDesc.mipNum : 1;
+    const VkImageAspectFlags srcAspects = GetImageAspectFlags(PlaneBits::ALL, srcDesc.format);
+    const VkImageAspectFlags dstAspects = GetImageAspectFlags(PlaneBits::ALL, dstDesc.format);
+    const uint32_t planeNum = (srcAspects & VK_IMAGE_ASPECT_PLANE_1_BIT) ? 2 : 1;
+    uint32_t regionNum = isWholeResource ? dstDesc.mipNum * planeNum : 1;
     Scratch<VkImageCopy2> regions = NRI_ALLOCATE_SCRATCH(m_Device, VkImageCopy2, regionNum);
 
     if (isWholeResource) {
         for (Dim_t i = 0; i < dstDesc.mipNum; i++) {
-            regions[i] = {VK_STRUCTURE_TYPE_IMAGE_COPY_2};
-            regions[i].srcSubresource = {GetImageAspectFlags(PlaneBits::ALL, srcDesc.format), i, 0, srcDesc.layerNum};
-            regions[i].srcOffset = {};
-            regions[i].dstSubresource = {GetImageAspectFlags(PlaneBits::ALL, dstDesc.format), i, 0, dstDesc.layerNum};
-            regions[i].dstOffset = {};
-            regions[i].extent = {dst.GetSize(0, i), dst.GetSize(1, i), dst.GetSize(2, i)};
+            for (uint32_t plane = 0; plane < planeNum; plane++) {
+                const VkImageAspectFlags planeAspect = VK_IMAGE_ASPECT_PLANE_0_BIT << plane;
+                VkImageCopy2& region = regions[i * planeNum + plane];
+                region = {VK_STRUCTURE_TYPE_IMAGE_COPY_2};
+                region.srcSubresource = {planeNum > 1 ? planeAspect : srcAspects, i, 0, srcDesc.layerNum};
+                region.dstSubresource = {planeNum > 1 ? planeAspect : dstAspects, i, 0, dstDesc.layerNum};
+                region.extent = {dst.GetSize(0, i), dst.GetSize(1, i), dst.GetSize(2, i)};
+
+                // Copy extents are in plane texels, and 4:2:0 chroma has half the width and height of luma
+                if (plane) {
+                    region.extent.width = (region.extent.width + 1) / 2;
+                    region.extent.height = (region.extent.height + 1) / 2;
+                }
+            }
         }
     } else {
         TextureRegionDesc wholeResource = {};
@@ -2314,9 +2325,10 @@ NRI_INLINE void CommandBufferVK::CopyTexture(Texture& dstTexture, const TextureR
             (int32_t)dstRegion->y,
             (int32_t)dstRegion->z,
         };
+        const uint32_t planeDivisor = GetPlaneDivisor(srcDesc.format, srcRegion->planes);
         regions[0].extent = {
-            (srcRegion->width == WHOLE_SIZE) ? src.GetSize(0, srcRegion->mipOffset) : srcRegion->width,
-            (srcRegion->height == WHOLE_SIZE) ? src.GetSize(1, srcRegion->mipOffset) : srcRegion->height,
+            (srcRegion->width == WHOLE_SIZE) ? (src.GetSize(0, srcRegion->mipOffset) + planeDivisor - 1) / planeDivisor : srcRegion->width,
+            (srcRegion->height == WHOLE_SIZE) ? (src.GetSize(1, srcRegion->mipOffset) + planeDivisor - 1) / planeDivisor : srcRegion->height,
             (srcRegion->depth == WHOLE_SIZE) ? src.GetSize(2, srcRegion->mipOffset) : srcRegion->depth,
         };
     }
@@ -2450,33 +2462,11 @@ NRI_INLINE void CommandBufferVK::UploadBufferToTexture(Texture& dstTexture, cons
     const BufferVK& src = (BufferVK&)srcBuffer;
     const TextureVK& dst = (TextureVK&)dstTexture;
     const TextureDesc& dstDesc = dst.GetDesc();
-    auto getPlaneLayout = [](Format format, PlaneBits planes, uint32_t& stride, uint32_t& blockWidth, uint32_t& blockHeight) {
-        stride = GetFormatProps(format).stride;
-        blockWidth = GetFormatProps(format).blockWidth;
-        blockHeight = GetFormatProps(format).blockHeight;
-
-        if (format == Format::NV12_UNORM) {
-            stride = (planes & PlaneBits::PLANE_1) ? 2 : 1;
-            blockWidth = 1;
-            blockHeight = 1;
-        } else if (format == Format::P010_UNORM || format == Format::P016_UNORM) {
-            stride = (planes & PlaneBits::PLANE_1) ? 4 : 2;
-            blockWidth = 1;
-            blockHeight = 1;
-        } else if (planes == PlaneBits::STENCIL && GetFormatProps(format).isStencil)
-            stride = 1; // buffer texels of the stencil aspect are 8-bit
-        else if (planes == PlaneBits::DEPTH && GetFormatProps(format).isStencil)
-            stride = 4; // buffer texels of the depth aspect of a depth-stencil format don't include stencil
-    };
-    auto getPlaneDivisor = [](Format format, PlaneBits planes) {
-        return ((planes & PlaneBits::PLANE_1) && (format == Format::NV12_UNORM || format == Format::P010_UNORM || format == Format::P016_UNORM)) ? 2u : 1u;
-    };
-
     uint32_t planeStride = 0;
     uint32_t planeBlockWidth = 0;
     uint32_t planeBlockHeight = 0;
-    getPlaneLayout(dstDesc.format, dstRegion.planes, planeStride, planeBlockWidth, planeBlockHeight);
-    const uint32_t planeDivisor = getPlaneDivisor(dstDesc.format, dstRegion.planes);
+    GetPlaneLayout(dstDesc.format, dstRegion.planes, planeStride, planeBlockWidth, planeBlockHeight);
+    const uint32_t planeDivisor = GetPlaneDivisor(dstDesc.format, dstRegion.planes);
 
     uint32_t rowBlockNum = srcDataLayout.rowPitch / planeStride;
     uint32_t bufferRowLength = rowBlockNum * planeBlockWidth;
@@ -2534,33 +2524,11 @@ NRI_INLINE void CommandBufferVK::ReadbackTextureToBuffer(Buffer& dstBuffer, cons
     const TextureVK& src = (TextureVK&)srcTexture;
     const BufferVK& dst = (BufferVK&)dstBuffer;
     const TextureDesc& srcDesc = src.GetDesc();
-    auto getPlaneLayout = [](Format format, PlaneBits planes, uint32_t& stride, uint32_t& blockWidth, uint32_t& blockHeight) {
-        stride = GetFormatProps(format).stride;
-        blockWidth = GetFormatProps(format).blockWidth;
-        blockHeight = GetFormatProps(format).blockHeight;
-
-        if (format == Format::NV12_UNORM) {
-            stride = (planes & PlaneBits::PLANE_1) ? 2 : 1;
-            blockWidth = 1;
-            blockHeight = 1;
-        } else if (format == Format::P010_UNORM || format == Format::P016_UNORM) {
-            stride = (planes & PlaneBits::PLANE_1) ? 4 : 2;
-            blockWidth = 1;
-            blockHeight = 1;
-        } else if (planes == PlaneBits::STENCIL && GetFormatProps(format).isStencil)
-            stride = 1; // buffer texels of the stencil aspect are 8-bit
-        else if (planes == PlaneBits::DEPTH && GetFormatProps(format).isStencil)
-            stride = 4; // buffer texels of the depth aspect of a depth-stencil format don't include stencil
-    };
-    auto getPlaneDivisor = [](Format format, PlaneBits planes) {
-        return ((planes & PlaneBits::PLANE_1) && (format == Format::NV12_UNORM || format == Format::P010_UNORM || format == Format::P016_UNORM)) ? 2u : 1u;
-    };
-
     uint32_t planeStride = 0;
     uint32_t planeBlockWidth = 0;
     uint32_t planeBlockHeight = 0;
-    getPlaneLayout(srcDesc.format, srcRegion.planes, planeStride, planeBlockWidth, planeBlockHeight);
-    const uint32_t planeDivisor = getPlaneDivisor(srcDesc.format, srcRegion.planes);
+    GetPlaneLayout(srcDesc.format, srcRegion.planes, planeStride, planeBlockWidth, planeBlockHeight);
+    const uint32_t planeDivisor = GetPlaneDivisor(srcDesc.format, srcRegion.planes);
 
     uint32_t rowBlockNum = dstDataLayout.rowPitch / planeStride;
     uint32_t bufferRowLength = rowBlockNum * planeBlockWidth;

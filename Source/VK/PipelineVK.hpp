@@ -126,8 +126,13 @@ Result PipelineVK::Create(const GraphicsPipelineDesc& graphicsPipelineDesc) {
     for (uint32_t i = 0; i < graphicsPipelineDesc.shaderNum; i++) {
         const ShaderDesc& shaderDesc = graphicsPipelineDesc.shaders[i];
         Result res = SetupShaderStage(stages[i], shaderDesc, modules[i]);
-        if (res != Result::SUCCESS)
+        if (res != Result::SUCCESS) {
+            const auto& vk = m_Device.GetDispatchTable();
+            for (uint32_t j = 0; j < i; j++)
+                vk.DestroyShaderModule(m_Device, modules[j], m_Device.GetVkAllocationCallbacks());
+
             return res;
+        }
 
         stages[i].pName = shaderDesc.entryPointName ? shaderDesc.entryPointName : "main";
     }
@@ -559,8 +564,13 @@ Result PipelineVK::Create(const RayTracingPipelineDesc& rayTracingPipelineDesc) 
     for (uint32_t i = 0; i < stageNum; i++) {
         const ShaderDesc& shaderDesc = rayTracingPipelineDesc.shaderLibrary->shaders[i];
         Result result = SetupShaderStage(stages[i], shaderDesc, modules[i]);
-        if (result != Result::SUCCESS)
+        if (result != Result::SUCCESS) {
+            const auto& vk = m_Device.GetDispatchTable();
+            for (uint32_t j = 0; j < i; j++)
+                vk.DestroyShaderModule(m_Device, modules[j], m_Device.GetVkAllocationCallbacks());
+
             return result;
+        }
 
         stages[i].pName = shaderDesc.entryPointName ? shaderDesc.entryPointName : "main";
     }
@@ -665,8 +675,7 @@ Result PipelineVK::Create(const RayTracingPipelineDesc& rayTracingPipelineDesc) 
         pipelineCache = *(PipelineCacheVK*)rayTracingPipelineDesc.cache;
     VkResult vkResult = vk.CreateRayTracingPipelinesKHR(m_Device, VK_NULL_HANDLE, pipelineCache, 1, &createInfo, m_Device.GetVkAllocationCallbacks(), &m_Handle);
 
-    // Destroy modules unconditionally - they're owned by this scope and must not leak on any failure path,
-    // matching the graphics/compute create paths above.
+    // Modules are no longer needed after pipeline creation
     for (size_t i = 0; i < stageNum; i++)
         vk.DestroyShaderModule(m_Device, modules[i], m_Device.GetVkAllocationCallbacks());
 

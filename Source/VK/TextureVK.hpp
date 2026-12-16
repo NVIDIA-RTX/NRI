@@ -224,7 +224,10 @@ Result TextureVK::AllocateAndBindMemory(MemoryLocation memoryLocation, float pri
 
     VmaAllocationInfo allocationInfo = {};
 
-    VkResult vkResult = vmaAllocateMemory(m_Device.GetVma(), &memoryRequirements, &allocationCreateInfo, &m_VmaAllocation, &allocationInfo);
+    // Required dedicated allocations must name their resource in "VkMemoryDedicatedAllocateInfo"
+    VkResult vkResult = memoryTypeInfo.mustBeDedicated
+        ? vmaAllocateMemoryForImage(m_Device.GetVma(), m_Handle, &allocationCreateInfo, &m_VmaAllocation, &allocationInfo)
+        : vmaAllocateMemory(m_Device.GetVma(), &memoryRequirements, &allocationCreateInfo, &m_VmaAllocation, &allocationInfo);
     NRI_RETURN_ON_BAD_VKRESULT(&m_Device, vkResult, "vmaAllocateMemory");
 
     vkResult = vmaBindImageMemory(m_Device.GetVma(), m_VmaAllocation, m_Handle);
@@ -233,9 +236,16 @@ Result TextureVK::AllocateAndBindMemory(MemoryLocation memoryLocation, float pri
     return Result::SUCCESS;
 }
 
-Result TextureVK::BindMemory(const MemoryVK& memory, uint64_t offset) {
+Result TextureVK::BindMemory(MemoryVK& memory, uint64_t offset) {
     NRI_CHECK(m_Handle, "Unexpected");
     NRI_CHECK(m_OwnsNativeObjects, "Not for wrapped objects");
+
+    MemoryTypeInfo memoryTypeInfo = Unpack(memory.GetType());
+    if (memoryTypeInfo.mustBeDedicated) {
+        Result result = memory.CreateDedicated(nullptr, this);
+        if (result != Result::SUCCESS)
+            return result;
+    }
 
     VkBindImageMemoryInfo bindImageMemoryInfo = {VK_STRUCTURE_TYPE_BIND_IMAGE_MEMORY_INFO};
     bindImageMemoryInfo.image = m_Handle;

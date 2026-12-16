@@ -17,6 +17,7 @@ struct CommandAllocatorWGPU;
 struct CommandBufferWGPU;
 struct DescriptorPoolWGPU;
 struct DescriptorSetWGPU;
+struct DescriptorBindingWGPU;
 struct DescriptorWGPU;
 struct DeviceWGPU;
 struct FenceWGPU;

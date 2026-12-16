@@ -1357,7 +1357,7 @@ static Buffer* NRI_CALL GetStreamerConstantBuffer(Streamer&) {
     return DummyObject<Buffer>();
 }
 
-static uint32_t NRI_CALL StreamConstantData(Streamer&, const void*, uint32_t) {
+static uint64_t NRI_CALL StreamConstantData(Streamer&, const void*, uint32_t) {
     return 0;
 }
 

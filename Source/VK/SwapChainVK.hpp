@@ -622,7 +622,7 @@ NRI_INLINE Result SwapChainVK::AcquireNextTexture(FenceVK& acquireSemaphore, uin
     // Acquire next image (signal)
     VkAcquireNextImageInfoKHR acquireInfo = {VK_STRUCTURE_TYPE_ACQUIRE_NEXT_IMAGE_INFO_KHR};
     acquireInfo.swapchain = m_Handle;
-    acquireInfo.timeout = MsToUs(NRI_TIMEOUT_PRESENT);
+    acquireInfo.timeout = MsToNs(NRI_TIMEOUT_PRESENT);
     acquireInfo.semaphore = acquireSemaphore;
     acquireInfo.deviceMask = NODE_MASK;
 
@@ -644,7 +644,7 @@ NRI_INLINE Result SwapChainVK::WaitForPresent(uint64_t presentId) {
 
     VkPresentWait2InfoKHR waitInfo = {VK_STRUCTURE_TYPE_PRESENT_WAIT_2_INFO_KHR};
     waitInfo.presentId = presentId;
-    waitInfo.timeout = MsToUs(NRI_TIMEOUT_PRESENT);
+    waitInfo.timeout = MsToNs(NRI_TIMEOUT_PRESENT);
 
     const auto& vk = m_Device.GetDispatchTable();
     VkResult vkResult = vk.WaitForPresent2KHR(m_Device, m_Handle, &waitInfo);
@@ -654,7 +654,7 @@ NRI_INLINE Result SwapChainVK::WaitForPresent(uint64_t presentId) {
 
     NRI_RETURN_ON_BAD_VKRESULT(&m_Device, vkResult, "vkWaitForPresent2KHR");
 
-    return vkResult == VK_TIMEOUT ? Result::FAILURE : Result::SUCCESS;
+    return Result::SUCCESS;
 }
 
 NRI_INLINE Result SwapChainVK::Present(FenceVK& releaseSemaphore, uint64_t presentIdValue) {
@@ -847,7 +847,13 @@ NRI_INLINE Result SwapChainVK::GetPresentTimings(PresentTiming* presentTimings, 
 
     VkSwapchainTimingPropertiesEXT timingProps = {VK_STRUCTURE_TYPE_SWAPCHAIN_TIMING_PROPERTIES_EXT};
     vkResult = vk.GetSwapchainTimingPropertiesEXT(m_Device, m_Handle, &timingProps, nullptr);
-    NRI_RETURN_ON_BAD_VKRESULT(&m_Device, vkResult, "vkGetSwapchainTimingPropertiesEXT");
+
+    // Refresh properties may be temporarily unavailable; preserve the collected presentation timings
+    if (vkResult == VK_NOT_READY)
+        timingProps = {VK_STRUCTURE_TYPE_SWAPCHAIN_TIMING_PROPERTIES_EXT};
+    else {
+        NRI_RETURN_ON_BAD_VKRESULT(&m_Device, vkResult, "vkGetSwapchainTimingPropertiesEXT");
+    }
 
     if (pastTimingProps.timeDomainsCounter != m_PresentTimingDomainsCounter) {
         Result result = UpdatePresentTimingDomain();

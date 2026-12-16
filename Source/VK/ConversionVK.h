@@ -550,6 +550,9 @@ constexpr VkImageAspectFlags GetImageAspectFlags(PlaneBits planes, Format format
 }
 
 constexpr Result GetResultFromVkResult(VkResult vkResult) {
+    if (vkResult == VK_TIMEOUT || vkResult == VK_NOT_READY)
+        return Result::FAILURE;
+
     if (vkResult >= 0)
         return Result::SUCCESS;
 

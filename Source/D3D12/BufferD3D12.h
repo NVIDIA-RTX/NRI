@@ -10,6 +10,8 @@ struct BufferD3D12 final : public DebugNameBase {
     }
 
     inline ~BufferD3D12() {
+        if (m_MappedMemory)
+            m_Buffer->Unmap(0, nullptr);
     }
 
     inline operator ID3D12ResourceBest*() const {

@@ -593,10 +593,6 @@ static inline DXGI_FORMAT GetPlaneCompatibleFormat(Format format, PlaneBits plan
     return GetDxgiFormat(format).typeless;
 }
 
-static inline uint32_t GetPlaneDivisor(Format format, PlaneBits planes) {
-    return ((planes & PlaneBits::PLANE_1) && (format == Format::NV12_UNORM || format == Format::P010_UNORM || format == Format::P016_UNORM)) ? 2u : 1u;
-}
-
 static inline uint8_t GetVideoDecodeAV1FrameType(VideoFrameType frameType) {
     return (frameType == VideoFrameType::IDR || frameType == VideoFrameType::I) ? 0 : 1;
 }
@@ -2566,8 +2562,9 @@ NRI_INLINE void CommandBufferD3D12::CopyTexture(Texture& dstTexture, const Textu
         D3D12_TEXTURE_COPY_LOCATION srcTextureCopyLocation = {src, D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX};
         srcTextureCopyLocation.SubresourceIndex = GetSubresourceIndex(srcRegion->layerOffset, srcDesc.layerNum, srcRegion->mipOffset, srcDesc.mipNum, srcRegion->planes);
 
-        uint32_t w = srcRegion->width == WHOLE_SIZE ? src.GetSize(0, srcRegion->mipOffset) : srcRegion->width;
-        uint32_t h = srcRegion->height == WHOLE_SIZE ? src.GetSize(1, srcRegion->mipOffset) : srcRegion->height;
+        const uint32_t planeDivisor = GetPlaneDivisor(srcDesc.format, srcRegion->planes);
+        uint32_t w = srcRegion->width == WHOLE_SIZE ? (src.GetSize(0, srcRegion->mipOffset) + planeDivisor - 1) / planeDivisor : srcRegion->width;
+        uint32_t h = srcRegion->height == WHOLE_SIZE ? (src.GetSize(1, srcRegion->mipOffset) + planeDivisor - 1) / planeDivisor : srcRegion->height;
         uint32_t d = srcRegion->depth == WHOLE_SIZE ? src.GetSize(2, srcRegion->mipOffset) : srcRegion->depth;
 
         D3D12_BOX srcBox = {

@@ -18,7 +18,7 @@ private:
     Result UploadTextures(const TextureUploadDesc* textureDataDescs, uint32_t textureDataDescNum);
     Result UploadBuffers(const BufferUploadDesc* bufferDataDescs, uint32_t bufferDataDescNum);
     Result EndCommandBuffersAndSubmit();
-    bool CopyTextureContent(const TextureUploadDesc& textureDataDesc, Dim_t& layerOffset, Dim_t& mipOffset);
+    Result CopyTextureContent(const TextureUploadDesc& textureDataDesc, Dim_t& layerOffset, Dim_t& mipOffset, bool& isComplete);
     bool CopyBufferContent(const BufferUploadDesc& bufferDataDesc, uint64_t& bufferContentOffset);
 
     const CoreInterface& m_iCore;

@@ -22,24 +22,29 @@ StreamerImpl::~StreamerImpl() {
     m_iCore.DestroyBuffer(m_DynamicBuffer);
 }
 
-bool StreamerImpl::Grow() {
-    if (m_DynamicBufferOffset <= m_DynamicBufferSizePerFrame)
+bool StreamerImpl::Grow(uint32_t alignment) {
+    if (m_DynamicBufferOffset <= m_DynamicBufferSizePerFrame && m_DynamicBufferSizePerFrame % alignment == 0)
         return true;
 
-    uint64_t newSize = m_DynamicBufferOffset;
-    m_DynamicBufferSizePerFrame = Align(newSize, CHUNK_SIZE);
+    uint64_t newSize = Align(std::max(m_DynamicBufferOffset, m_DynamicBufferSizePerFrame), std::max(CHUNK_SIZE, uint64_t(alignment)));
+
+    // Allocate before retiring the current buffer so a failed growth leaves it usable
+    BufferDesc bufferDesc = m_Desc.dynamicBufferDesc;
+    bufferDesc.size = newSize * m_Desc.queuedFrameNum;
+
+    Buffer* buffer = nullptr;
+    Result result = m_iCore.CreateCommittedBuffer(m_Device, m_Desc.dynamicBufferMemoryLocation, 0.0f, bufferDesc, buffer);
+    if (result != Result::SUCCESS)
+        return false;
 
     // Add to garbage, keeping it alive for some frames
     if (m_DynamicBuffer)
         m_GarbageInFlight.push_back({m_DynamicBuffer, 0});
 
-    // Create a new dynamic buffer
-    BufferDesc bufferDesc = m_Desc.dynamicBufferDesc;
-    bufferDesc.size = m_DynamicBufferSizePerFrame * m_Desc.queuedFrameNum;
+    m_DynamicBuffer = buffer;
+    m_DynamicBufferSizePerFrame = newSize;
 
-    Result result = m_iCore.CreateCommittedBuffer(m_Device, m_Desc.dynamicBufferMemoryLocation, 0.0f, bufferDesc, m_DynamicBuffer);
-
-    return result == Result::SUCCESS;
+    return true;
 }
 
 Result StreamerImpl::Create(const StreamerDesc& desc) {
@@ -58,6 +63,7 @@ Result StreamerImpl::Create(const StreamerDesc& desc) {
         m_HostData.resize((size_t)desc.hostDataCapacity);
 
     m_Desc = desc;
+    m_Desc.queuedFrameNum++;
 
     // Pre-allocate the dynamic buffer if an initial per-frame size is requested (otherwise it grows on demand)
     if (desc.dynamicBufferDesc.size) {
@@ -95,7 +101,7 @@ StreamerCopyBatch StreamerImpl::BeginCopyBatch() {
     return PackStreamerCopyBatch(index, copyBatchState.generation);
 }
 
-uint32_t StreamerImpl::StreamConstantData(const void* data, uint32_t dataSize) {
+uint64_t StreamerImpl::StreamConstantData(const void* data, uint32_t dataSize) {
 #if NRI_STREAMER_THREAD_SAFE
     ExclusiveScope lock(m_Lock);
 #endif
@@ -107,7 +113,7 @@ uint32_t StreamerImpl::StreamConstantData(const void* data, uint32_t dataSize) {
     if (m_ConstantBufferOffset + dataSize > m_Desc.constantBufferSize)
         m_ConstantBufferOffset = 0;
 
-    uint32_t offset = m_ConstantBufferOffset;
+    uint64_t offset = m_ConstantBufferOffset;
 
     // Increment head
     m_ConstantBufferOffset += dataSize;
@@ -115,6 +121,8 @@ uint32_t StreamerImpl::StreamConstantData(const void* data, uint32_t dataSize) {
     // Copy
     if (dataSize) {
         uint8_t* dst = (uint8_t*)m_iCore.MapBuffer(*m_ConstantBuffer, offset, dataSize);
+        if (!dst)
+            return 0;
 
         memcpy(dst, data, dataSize);
 
@@ -177,7 +185,7 @@ BufferOffset StreamerImpl::StreamBufferData(const StreamBufferDataDesc& streamBu
     m_DynamicBufferOffset += dataSize;
 
     // Grow
-    if (!Grow())
+    if (!Grow(alignment))
         return {};
 
     // "Grow" may change the per-frame size
@@ -186,6 +194,8 @@ BufferOffset StreamerImpl::StreamBufferData(const StreamBufferDataDesc& streamBu
     // Copy
     if (dataSize) {
         uint8_t* dst = (uint8_t*)m_iCore.MapBuffer(*m_DynamicBuffer, offset, dataSize);
+        if (!dst)
+            return {};
 
         for (uint32_t i = 0; i < streamBufferDataDesc.dataChunkNum; i++) {
             const DataSize& dataChunk = streamBufferDataDesc.dataChunks[i];
@@ -221,30 +231,18 @@ BufferOffset StreamerImpl::StreamTextureData(const StreamTextureDataDesc& stream
     const DeviceDesc& deviceDesc = m_iCore.GetDeviceDesc(m_Device);
     const TextureDesc& textureDesc = m_iCore.GetTextureDesc(*streamTextureDataDesc.dstTexture);
 
-    Dim_t w = streamTextureDataDesc.dstRegion.width;
-    w = w == WHOLE_SIZE ? GetDimension(deviceDesc.graphicsAPI, textureDesc, 0, streamTextureDataDesc.dstRegion.mipOffset) : w;
-
-    Dim_t h = streamTextureDataDesc.dstRegion.height;
-    h = h == WHOLE_SIZE ? GetDimension(deviceDesc.graphicsAPI, textureDesc, 1, streamTextureDataDesc.dstRegion.mipOffset) : h;
-
     Dim_t d = streamTextureDataDesc.dstRegion.depth;
     d = d == WHOLE_SIZE ? GetDimension(deviceDesc.graphicsAPI, textureDesc, 2, streamTextureDataDesc.dstRegion.mipOffset) : d;
 
-    // Allocate a minimum continous region in a buffer encompassing the destination texture region
-    const FormatProps& formatProps = GetFormatProps(textureDesc.format);
-    uint32_t rowPitch = w * formatProps.stride;
-    uint32_t rowNum = h;
+    uint64_t rowPitch = 0;
+    uint32_t rowNum = 0;
+    GetTextureRegionRowLayout(deviceDesc.graphicsAPI, textureDesc, streamTextureDataDesc.dstRegion, rowPitch, rowNum);
 
-    if (formatProps.isCompressed) {
-        rowPitch = ((w + formatProps.blockWidth - 1) / formatProps.blockWidth) * formatProps.stride;
-        rowNum = (h + formatProps.blockHeight - 1) / formatProps.blockHeight;
-    }
+    const uint64_t dataRowPitch = streamTextureDataDesc.dataRowPitch ? streamTextureDataDesc.dataRowPitch : rowPitch;
+    const uint64_t dataSlicePitch = streamTextureDataDesc.dataSlicePitch ? streamTextureDataDesc.dataSlicePitch : dataRowPitch * rowNum;
 
-    const uint32_t dataRowPitch = streamTextureDataDesc.dataRowPitch ? streamTextureDataDesc.dataRowPitch : rowPitch;
-    const uint64_t dataSlicePitch = streamTextureDataDesc.dataSlicePitch ? streamTextureDataDesc.dataSlicePitch : uint64_t(dataRowPitch) * rowNum;
-
-    uint32_t alignedRowPitch = Align(rowPitch, deviceDesc.memoryAlignment.uploadBufferTextureRow);
-    uint32_t alignedSlicePitch = Align(alignedRowPitch * rowNum, deviceDesc.memoryAlignment.uploadBufferTextureSlice);
+    uint64_t alignedRowPitch = Align(rowPitch, deviceDesc.memoryAlignment.uploadBufferTextureRow);
+    uint64_t alignedSlicePitch = Align(alignedRowPitch * rowNum, deviceDesc.memoryAlignment.uploadBufferTextureSlice);
     uint64_t dataSize = alignedSlicePitch * d;
 
     m_DynamicBufferOffset = Align(m_DynamicBufferOffset, deviceDesc.memoryAlignment.uploadBufferTextureSlice);
@@ -255,7 +253,7 @@ BufferOffset StreamerImpl::StreamTextureData(const StreamTextureDataDesc& stream
     m_DynamicBufferOffset += dataSize;
 
     // Grow
-    if (!Grow())
+    if (!Grow(deviceDesc.memoryAlignment.uploadBufferTextureSlice))
         return {};
 
     // "Grow" may change the per-frame size
@@ -264,11 +262,13 @@ BufferOffset StreamerImpl::StreamTextureData(const StreamTextureDataDesc& stream
     // Copy
     if (dataSize) {
         uint8_t* dst = (uint8_t*)m_iCore.MapBuffer(*m_DynamicBuffer, offset, dataSize);
+        if (!dst)
+            return {};
 
         for (uint32_t z = 0; z < d; z++) {
             for (uint32_t y = 0; y < rowNum; y++) {
-                uint8_t* dstRow = dst + z * alignedSlicePitch + y * alignedRowPitch;
-                const uint8_t* srcRow = (uint8_t*)streamTextureDataDesc.data + z * dataSlicePitch + y * dataRowPitch;
+                uint8_t* dstRow = dst + uint64_t(z) * alignedSlicePitch + uint64_t(y) * alignedRowPitch;
+                const uint8_t* srcRow = (uint8_t*)streamTextureDataDesc.data + z * dataSlicePitch + uint64_t(y) * dataRowPitch;
                 memcpy(dstRow, srcRow, rowPitch);
             }
         }
@@ -284,7 +284,7 @@ BufferOffset StreamerImpl::StreamTextureData(const StreamTextureDataDesc& stream
         request.dstTexture = streamTextureDataDesc.dstTexture;
         request.dstRegion = streamTextureDataDesc.dstRegion;
         request.srcBuffer = m_DynamicBuffer;
-        request.srcDataLayout = {offset, alignedRowPitch, alignedSlicePitch};
+        request.srcDataLayout = {offset, (uint32_t)alignedRowPitch, (uint32_t)alignedSlicePitch};
     }
 
     return {m_DynamicBuffer, offset};

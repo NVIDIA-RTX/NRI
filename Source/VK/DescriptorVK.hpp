@@ -113,7 +113,7 @@ Result DescriptorVK::Create(const TextureViewDesc& textureViewDesc) {
     const TextureViewDesc textureViewDescFixed = FixTextureViewDesc(textureViewDesc, textureDesc);
     Dim_t mipNum = textureViewDescFixed.mipNum == REMAINING ? (textureDesc.mipNum - textureViewDescFixed.mipOffset) : textureViewDescFixed.mipNum;
     Dim_t layerNum = textureViewDescFixed.layerNum == REMAINING ? (textureDesc.layerNum - textureViewDescFixed.layerOffset) : textureViewDescFixed.layerNum;
-    Dim_t sliceNum = textureViewDescFixed.sliceNum == REMAINING ? (textureDesc.depth - textureViewDescFixed.sliceOffset) : textureViewDescFixed.sliceNum;
+    Dim_t sliceNum = textureViewDescFixed.sliceNum == REMAINING ? (textureVK.GetSize(2, textureViewDescFixed.mipOffset) - textureViewDescFixed.sliceOffset) : textureViewDescFixed.sliceNum;
 
     VkImageViewSlicedCreateInfoEXT slicesInfo = {VK_STRUCTURE_TYPE_IMAGE_VIEW_SLICED_CREATE_INFO_EXT};
     slicesInfo.sliceOffset = textureViewDescFixed.sliceOffset;
@@ -124,7 +124,9 @@ Result DescriptorVK::Create(const TextureViewDesc& textureViewDesc) {
     if (textureViewDescFixed.type == TextureView::COLOR_ATTACHMENT && (textureDesc.usage & TextureUsageBits::INPUT_ATTACHMENT))
         usageInfo.usage |= VK_IMAGE_USAGE_INPUT_ATTACHMENT_BIT;
 
-    if (textureDesc.type == TextureType::TEXTURE_3D && m_Device.m_IsSupported.imageSlicedView)
+    // Slicing affects only storage descriptors and restricts views to one mip
+    bool isStorage = textureViewDescFixed.type == TextureView::STORAGE_TEXTURE || textureViewDescFixed.type == TextureView::STORAGE_TEXTURE_ARRAY;
+    if (textureDesc.type == TextureType::TEXTURE_3D && isStorage && m_Device.m_IsSupported.imageSlicedView)
         usageInfo.pNext = &slicesInfo;
 
     // Depth-stencil attachments expose all format aspects; default subpass inputs preserve legacy aspect selection
@@ -268,7 +270,8 @@ void DescriptorVK::FillImageViewCreateInfo(VkImageViewCreateInfo& createInfo, Vk
     usageInfo.usage = GetImageViewUsage(m_TextureView);
     if (m_TextureView == TextureView::COLOR_ATTACHMENT && (textureDesc.usage & TextureUsageBits::INPUT_ATTACHMENT))
         usageInfo.usage |= VK_IMAGE_USAGE_INPUT_ATTACHMENT_BIT;
-    if (textureDesc.type == TextureType::TEXTURE_3D && m_Device.m_IsSupported.imageSlicedView)
+    bool isStorage = m_TextureView == TextureView::STORAGE_TEXTURE || m_TextureView == TextureView::STORAGE_TEXTURE_ARRAY;
+    if (textureDesc.type == TextureType::TEXTURE_3D && isStorage && m_Device.m_IsSupported.imageSlicedView)
         usageInfo.pNext = &slicesInfo;
 
     createInfo = {VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};

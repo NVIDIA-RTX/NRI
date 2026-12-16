@@ -2056,6 +2056,11 @@ void DeviceVK::GetMemoryDesc2(const BufferDesc& bufferDesc, MemoryLocation memor
     const auto& vk = GetDispatchTable();
     vk.GetDeviceBufferMemoryRequirements(m_Device, &bufferMemoryRequirements, &requirements);
 
+    if (bufferDesc.usage & BufferUsageBits::SCRATCH) {
+        VkDeviceSize scratchBufferOffset = m_Desc.memoryAlignment.scratchBufferOffset;
+        requirements.memoryRequirements.alignment = std::max(requirements.memoryRequirements.alignment, scratchBufferOffset);
+    }
+
     memoryDesc = {};
     GetMemoryDesc(memoryLocation, requirements.memoryRequirements, dedicatedRequirements, memoryDesc);
 }
@@ -2118,7 +2123,10 @@ bool DeviceVK::GetMemoryDesc(MemoryLocation memoryLocation, const VkMemoryRequir
         if ((flags & requiredFlags) != requiredFlags)
             continue;
 
-        // TODO: exclude "DEVICE_COHERENT_BIT_AMD" types when deviceCoherentMemory is disabled; scoring can override Vulkan's ordering that places AMD device-coherent/uncached types last
+        // These memory features are not enabled by NRI
+        if (flags & (VK_MEMORY_PROPERTY_DEVICE_COHERENT_BIT_AMD | VK_MEMORY_PROPERTY_PROTECTED_BIT))
+            continue;
+
         const uint8_t score = GetMemoryTypeScore(memoryLocation, flags);
         if (memoryTypeIndex == UINT32_MAX || score > bestScore) {
             memoryTypeIndex = i;
@@ -4018,8 +4026,11 @@ NRI_INLINE Result DeviceVK::BindBufferMemory(const BindBufferMemoryDesc* bindBuf
         MemoryVK& memoryVK = *(MemoryVK*)bindBufferMemoryDesc.memory;
 
         MemoryTypeInfo memoryTypeInfo = Unpack(memoryVK.GetType());
-        if (memoryTypeInfo.mustBeDedicated)
-            memoryVK.CreateDedicated(&bufferVK, nullptr);
+        if (memoryTypeInfo.mustBeDedicated) {
+            Result result = memoryVK.CreateDedicated(&bufferVK, nullptr);
+            if (result != Result::SUCCESS)
+                return result;
+        }
 
         VkBindBufferMemoryInfo& info = infos[i];
         info = {VK_STRUCTURE_TYPE_BIND_BUFFER_MEMORY_INFO};
@@ -4052,8 +4063,11 @@ NRI_INLINE Result DeviceVK::BindTextureMemory(const BindTextureMemoryDesc* bindT
         TextureVK& textureVK = *(TextureVK*)bindTextureMemoryDesc.texture;
 
         MemoryTypeInfo memoryTypeInfo = Unpack(memoryVK.GetType());
-        if (memoryTypeInfo.mustBeDedicated)
-            memoryVK.CreateDedicated(nullptr, &textureVK);
+        if (memoryTypeInfo.mustBeDedicated) {
+            Result result = memoryVK.CreateDedicated(nullptr, &textureVK);
+            if (result != Result::SUCCESS)
+                return result;
+        }
 
         VkBindImageMemoryInfo& info = infos[i];
         info = {VK_STRUCTURE_TYPE_BIND_IMAGE_MEMORY_INFO};

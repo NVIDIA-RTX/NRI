@@ -132,13 +132,25 @@ Result MemoryVK::CreateDedicated(const BufferVK* buffer, const TextureVK* textur
     memoryInfo.memoryTypeIndex = memoryTypeInfo.index;
 
     const auto& vk = m_Device.GetDispatchTable();
-    VkResult vkResult = vk.AllocateMemory(m_Device, &memoryInfo, m_Device.GetVkAllocationCallbacks(), &m_Handle);
+    VkDeviceMemory handle = VK_NULL_HANDLE;
+    VkResult vkResult = vk.AllocateMemory(m_Device, &memoryInfo, m_Device.GetVkAllocationCallbacks(), &handle);
     NRI_RETURN_ON_BAD_VKRESULT(&m_Device, vkResult, "vkAllocateMemory");
 
+    uint8_t* mappedMemory = nullptr;
     if (IsHostVisibleMemory(memoryTypeInfo.location)) {
-        vkResult = vk.MapMemory(m_Device, m_Handle, 0, memoryDesc.size, 0, (void**)&m_MappedMemory);
+        vkResult = vk.MapMemory(m_Device, handle, 0, memoryDesc.size, 0, (void**)&mappedMemory);
+        if (vkResult != VK_SUCCESS)
+            vk.FreeMemory(m_Device, handle, m_Device.GetVkAllocationCallbacks());
+
         NRI_RETURN_ON_BAD_VKRESULT(&m_Device, vkResult, "vkMapMemory");
     }
+
+    // An earlier failed binding batch can leave a prepared, unbound allocation
+    if (m_Handle)
+        vk.FreeMemory(m_Device, m_Handle, m_Device.GetVkAllocationCallbacks());
+
+    m_Handle = handle;
+    m_MappedMemory = mappedMemory;
 
     return Result::SUCCESS;
 }

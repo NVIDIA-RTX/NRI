@@ -966,22 +966,26 @@ NRI_INLINE void CommandBufferVal::SetDescriptorSet(const SetDescriptorSetDesc& s
 
 NRI_INLINE void CommandBufferVal::SetRootConstants(const SetRootConstantsDesc& setRootConstantsDesc) {
     const DeviceDesc& deviceDesc = m_Device.GetDesc();
+    uint64_t offset = deviceDesc.graphicsAPI == GraphicsAPI::D3D11 ? (uint32_t)setRootConstantsDesc.offset : setRootConstantsDesc.offset;
 
     NRI_RETURN_ON_FAILURE(&m_Device, m_IsRecordingStarted, ReturnVoid(), "the command buffer must be in the recording state");
     NRI_RETURN_ON_FAILURE(&m_Device, m_PipelineLayout, ReturnVoid(), "'SetPipelineLayout' has not been called");
     NRI_RETURN_ON_FAILURE(&m_Device, setRootConstantsDesc.data, ReturnVoid(), "'data' is NULL");
     NRI_RETURN_ON_FAILURE(&m_Device, setRootConstantsDesc.size != 0, ReturnVoid(), "'size' is 0");
-    NRI_RETURN_ON_FAILURE(&m_Device, setRootConstantsDesc.offset == 0 || deviceDesc.features.rootConstantsOffset, ReturnVoid(), "Non-zero 'setRootConstantsDesc.offset' is not supported");
+    NRI_RETURN_ON_FAILURE(&m_Device, offset == 0 || deviceDesc.features.rootConstantsOffset, ReturnVoid(), "Non-zero 'setRootConstantsDesc.offset' is not supported");
     NRI_RETURN_ON_FAILURE(&m_Device, setRootConstantsDesc.bindPoint < BindPoint::MAX_NUM, ReturnVoid(), "'bindPoint' is invalid");
 
     const PipelineLayoutDesc& pipelineLayoutDesc = m_PipelineLayout->GetPipelineLayoutDesc();
     NRI_RETURN_ON_FAILURE(&m_Device, setRootConstantsDesc.rootConstantIndex < pipelineLayoutDesc.rootConstantNum, ReturnVoid(), "'rootConstantIndex=%u' is out of bounds", setRootConstantsDesc.rootConstantIndex);
 
     const RootConstantDesc& rootConstantDesc = pipelineLayoutDesc.rootConstants[setRootConstantsDesc.rootConstantIndex];
-    NRI_RETURN_ON_FAILURE(&m_Device, setRootConstantsDesc.offset <= rootConstantDesc.size && setRootConstantsDesc.size <= rootConstantDesc.size - setRootConstantsDesc.offset, ReturnVoid(), "'offset=%u' + 'size=%u' must be <= root constant 'size=%u'", setRootConstantsDesc.offset, setRootConstantsDesc.size, rootConstantDesc.size);
-    NRI_RETURN_ON_FAILURE(&m_Device, IsAligned(setRootConstantsDesc.offset, 4) && IsAligned(setRootConstantsDesc.size, 4), ReturnVoid(), "'offset=%u' and 'size=%u' must be 4-byte aligned", setRootConstantsDesc.offset, setRootConstantsDesc.size);
+    NRI_RETURN_ON_FAILURE(&m_Device, offset <= rootConstantDesc.size && setRootConstantsDesc.size <= rootConstantDesc.size - offset, ReturnVoid(), "'offset=%" PRIu64 "' + 'size=%u' must be <= root constant 'size=%u'", offset, setRootConstantsDesc.size, rootConstantDesc.size);
+    NRI_RETURN_ON_FAILURE(&m_Device, IsAligned(offset, 4) && IsAligned(setRootConstantsDesc.size, 4), ReturnVoid(), "'offset=%" PRIu64 "' and 'size=%u' must be 4-byte aligned", offset, setRootConstantsDesc.size);
 
-    GetCoreInterfaceImpl().CmdSetRootConstants(*GetImpl(), setRootConstantsDesc);
+    auto setRootConstantsDescImpl = setRootConstantsDesc;
+    setRootConstantsDescImpl.offset = offset;
+
+    GetCoreInterfaceImpl().CmdSetRootConstants(*GetImpl(), setRootConstantsDescImpl);
 }
 
 NRI_INLINE void CommandBufferVal::SetRootDescriptor(const SetRootDescriptorDesc& setRootDescriptorDesc) {
@@ -1004,7 +1008,7 @@ NRI_INLINE void CommandBufferVal::SetRootDescriptor(const SetRootDescriptorDesc&
         NRI_RETURN_ON_FAILURE(&m_Device, setRootDescriptorDesc.offset == 0 || deviceDesc.features.nonConstantBufferRootDescriptorOffset, ReturnVoid(), "Non-zero 'setRootDescriptorDesc.offset' for non-'CONSTANT_BUFFER' descriptors requires 'features.nonConstantBufferRootDescriptorOffset'");
 
     if (rootDescriptorDesc.descriptorType != DescriptorType::ACCELERATION_STRUCTURE)
-        NRI_RETURN_ON_FAILURE(&m_Device, setRootDescriptorDesc.offset <= descriptorVal.GetRootDescriptorOffsetMax(), ReturnVoid(), "'offset=%u' must be <= maximum root descriptor 'offset=%" PRIu64 "'", setRootDescriptorDesc.offset, descriptorVal.GetRootDescriptorOffsetMax());
+        NRI_RETURN_ON_FAILURE(&m_Device, setRootDescriptorDesc.offset <= descriptorVal.GetRootDescriptorOffsetMax(), ReturnVoid(), "'offset=%" PRIu64 "' must be <= maximum root descriptor 'offset=%" PRIu64 "'", setRootDescriptorDesc.offset, descriptorVal.GetRootDescriptorOffsetMax());
 
     auto rootDescriptorBindingDescImpl = setRootDescriptorDesc;
     rootDescriptorBindingDescImpl.descriptor = NRI_GET_IMPL(Descriptor, setRootDescriptorDesc.descriptor);
@@ -1097,6 +1101,12 @@ NRI_INLINE void CommandBufferVal::CopyTexture(Texture& dstTexture, const Texture
     const PlaneBits dstPlanes = GetRegionPlanes(dstDesc.format, dstRegion);
     NRI_RETURN_ON_FAILURE(&m_Device, AreRegionPlanesValid(srcDesc.format, srcPlanes), ReturnVoid(), "'srcRegion->planes' is empty or has planes missing in the source format");
     NRI_RETURN_ON_FAILURE(&m_Device, AreRegionPlanesValid(dstDesc.format, dstPlanes), ReturnVoid(), "'dstRegion->planes' is empty or has planes missing in the destination format");
+
+    if (dstRegion || srcRegion) {
+        constexpr PlaneBits planarPlanes = PlaneBits::PLANE_0 | PlaneBits::PLANE_1;
+        NRI_RETURN_ON_FAILURE(&m_Device, m_Device.GetDesc().graphicsAPI != GraphicsAPI::D3D11 || !((srcPlanes | dstPlanes) & planarPlanes), ReturnVoid(), "D3D11 multi-planar regional copies are unsupported; use whole-resource copies");
+        NRI_RETURN_ON_FAILURE(&m_Device, (srcPlanes & planarPlanes) != (uint8_t)planarPlanes && (dstPlanes & planarPlanes) != (uint8_t)planarPlanes, ReturnVoid(), "regional multi-planar copies must select one plane in each region");
+    }
 
     Texture* dstTextureImpl = NRI_GET_IMPL(Texture, &dstTexture);
     Texture* srcTextureImpl = NRI_GET_IMPL(Texture, &srcTexture);

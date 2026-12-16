@@ -60,7 +60,8 @@ Result DescriptorPoolD3D12::Create(const DescriptorPoolD3D12Desc& descriptorPool
             D3D12_DESCRIPTOR_HEAP_DESC desc = descriptorHeaps[i]->GetDesc();
             descriptorHeapDesc.heap = descriptorHeaps[i];
             descriptorHeapDesc.baseHandleCPU = descriptorHeaps[i]->GetCPUDescriptorHandleForHeapStart().ptr;
-            descriptorHeapDesc.baseHandleGPU = descriptorHeaps[i]->GetGPUDescriptorHandleForHeapStart().ptr;
+            if (desc.Flags & D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE)
+                descriptorHeapDesc.baseHandleGPU = descriptorHeaps[i]->GetGPUDescriptorHandleForHeapStart().ptr;
             descriptorHeapDesc.descriptorSize = m_Device->GetDescriptorHandleIncrementSize(desc.Type);
 
             m_DescriptorHeaps[m_DescriptorHeapNum++] = descriptorHeaps[i];

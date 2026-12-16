@@ -141,7 +141,7 @@ Result DescriptorMetal::Create(const TextureViewDesc& desc) {
     if (format == MTL::PixelFormatDepth32Float_Stencil8 && desc.planes == PlaneBits::STENCIL)
         format = MTL::PixelFormatX32_Stencil8;
 
-    const NS::UInteger mipNum = desc.mipNum == REMAINING ? texture->mipmapLevelCount() - desc.mipOffset : desc.mipNum;
+    const NS::UInteger mipNum = m_TextureViewDesc.mipNum == REMAINING ? texture->mipmapLevelCount() - desc.mipOffset : m_TextureViewDesc.mipNum;
 
     // 3D shader views expose the whole depth of the selected mips, "layer" and "slice" ranges don't apply (Metal requires slice range {0, 1})
     NS::Range layers = NS::Range(0, 1);

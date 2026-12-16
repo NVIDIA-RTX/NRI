@@ -50,6 +50,9 @@ NriStruct(StreamBufferDataDesc) {
     NriOptional uint64_t dstOffset;
 };
 
+// Multi-planar and combined depth/stencil formats require a single plane in "dstRegion.planes".
+// D3D11: multi-planar formats and depth-stencil attachments are unsupported; combined depth/stencil aspects cannot be uploaded individually.
+// WGPU: depth uploads require "D16_UNORM"
 NriStruct(StreamTextureDataDesc) {
     // Data to upload
     const void* data;
@@ -72,7 +75,7 @@ NriStruct(StreamerInterface) {
     NriPtr(Buffer)          (NRI_CALL *GetStreamerConstantBuffer)   (NriRef(Streamer) streamer);
 
     // (HOST) Streams data to a constant buffer. Returns "offset" in "GetStreamerConstantBuffer" for direct usage in the current frame
-    uint32_t                (NRI_CALL *StreamConstantData)          (NriRef(Streamer) streamer, const void* data, uint32_t dataSize);
+    uint64_t                (NRI_CALL *StreamConstantData)          (NriRef(Streamer) streamer, const void* data, uint32_t dataSize);
 
     // (HOST) The returned pointer stays valid until the ring wraps. "placementAlignment" must be a power of two, with 0 treated as 1
     void*                   (NRI_CALL *StreamHostData)              (NriRef(Streamer) streamer, const void* data, uint64_t dataSize, uint32_t placementAlignment);
@@ -80,7 +83,7 @@ NriStruct(StreamerInterface) {
     // Copy batch identifier (unconsumed batches are discarded by "EndStreamerFrame")
     Nri(StreamerCopyBatch)  (NRI_CALL *BeginStreamerCopyBatch)      (NriRef(Streamer) streamer);
 
-    // (HOST) Stream data to a dynamic buffer. Return "buffer & offset" for direct usage in the current frame
+    // (HOST) Stream data to a dynamic buffer. Return "buffer & offset" for direct usage in the current frame, or a "NULL" buffer on failure
     Nri(BufferOffset)       (NRI_CALL *StreamBufferData)            (NriRef(Streamer) streamer, const NriRef(StreamBufferDataDesc) streamBufferDataDesc);
     Nri(BufferOffset)       (NRI_CALL *StreamTextureData)           (NriRef(Streamer) streamer, const NriRef(StreamTextureDataDesc) streamTextureDataDesc);
 

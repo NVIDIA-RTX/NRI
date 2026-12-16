@@ -299,14 +299,14 @@ protected:
     }
 
 #define NRI_RETURN_ON_BAD_VKRESULT(deviceBase, vkResult, funcName) \
-    if (vkResult < 0) { \
+    if (vkResult < 0 || vkResult == VK_TIMEOUT || vkResult == VK_NOT_READY) { \
         Result _result = GetResultFromVkResult(vkResult); \
         (deviceBase)->ReportMessage(Message::ERROR, _result, __FILE__, __LINE__, funcName "(): failed, result = 0x%08X (%d)!", vkResult, vkResult); \
         return _result; \
     }
 
 #define NRI_RETURN_VOID_ON_BAD_VKRESULT(deviceBase, vkResult, funcName) \
-    if (vkResult < 0) { \
+    if (vkResult < 0 || vkResult == VK_TIMEOUT || vkResult == VK_NOT_READY) { \
         Result _result = GetResultFromVkResult(vkResult); \
         (deviceBase)->ReportMessage(Message::ERROR, _result, __FILE__, __LINE__, funcName "(): failed, result = 0x%08X (%d)!", vkResult, vkResult); \
         return; \
@@ -530,7 +530,7 @@ template <typename Implementation, typename Interface, typename... Args>
     return result;
 }
 
-constexpr uint64_t MsToUs(uint32_t x) {
+constexpr uint64_t MsToNs(uint32_t x) {
     return x * 1000000ull;
 }
 
@@ -665,6 +665,43 @@ static inline Dim_t GetDimension(GraphicsAPI api, const TextureDesc& textureDesc
     return dim;
 }
 
+static inline void GetPlaneLayout(Format format, PlaneBits planes, uint32_t& stride, uint32_t& blockWidth, uint32_t& blockHeight) {
+    stride = GetFormatProps(format).stride;
+    blockWidth = GetFormatProps(format).blockWidth;
+    blockHeight = GetFormatProps(format).blockHeight;
+
+    if (format == Format::NV12_UNORM) {
+        stride = (planes & PlaneBits::PLANE_1) ? 2 : 1;
+        blockWidth = 1;
+        blockHeight = 1;
+    } else if (format == Format::P010_UNORM || format == Format::P016_UNORM) {
+        stride = (planes & PlaneBits::PLANE_1) ? 4 : 2;
+        blockWidth = 1;
+        blockHeight = 1;
+    } else if (planes == PlaneBits::STENCIL && GetFormatProps(format).isStencil)
+        stride = 1; // buffer texels of the stencil aspect are 8-bit
+    else if (planes == PlaneBits::DEPTH && GetFormatProps(format).isStencil)
+        stride = 4; // buffer texels of the depth aspect of a depth-stencil format don't include stencil
+}
+
+static inline uint32_t GetPlaneDivisor(Format format, PlaneBits planes) {
+    return ((planes & PlaneBits::PLANE_1) && (format == Format::NV12_UNORM || format == Format::P010_UNORM || format == Format::P016_UNORM)) ? 2u : 1u;
+}
+
+static inline void GetTextureRegionRowLayout(GraphicsAPI api, const TextureDesc& textureDesc, const TextureRegionDesc& region, uint64_t& rowPitch, uint32_t& rowNum) {
+    uint32_t stride = 0;
+    uint32_t blockWidth = 0;
+    uint32_t blockHeight = 0;
+    GetPlaneLayout(textureDesc.format, region.planes, stride, blockWidth, blockHeight);
+    uint32_t planeDivisor = GetPlaneDivisor(textureDesc.format, region.planes);
+
+    // Buffer transfers use full-image coordinates, while each row stores only the selected plane
+    uint32_t width = (region.width == WHOLE_SIZE ? GetDimension(api, textureDesc, 0, region.mipOffset) : region.width) / planeDivisor;
+    uint32_t height = (region.height == WHOLE_SIZE ? GetDimension(api, textureDesc, 1, region.mipOffset) : region.height) / planeDivisor;
+    rowPitch = uint64_t((width + blockWidth - 1) / blockWidth) * stride;
+    rowNum = (height + blockHeight - 1) / blockHeight;
+}
+
 static inline bool IsDepthBiasEnabled(const DepthBiasDesc& depthBiasDesc) {
     return depthBiasDesc.constant != 0.0f || depthBiasDesc.slope != 0.0f;
 }
@@ -707,6 +744,9 @@ NRI_VALIDATE_ARRAY(g_TextureViewLayouts);
 static inline TextureViewDesc FixTextureViewDesc(const TextureViewDesc& textureViewDesc, const TextureDesc& textureDesc) {
     TextureViewDesc desc = textureViewDesc;
     desc.format = desc.format == Format::UNKNOWN ? textureDesc.format : desc.format;
+
+    if (desc.type > TextureView::TEXTURE_CUBE_ARRAY)
+        desc.mipNum = 1;
 
     return desc;
 }

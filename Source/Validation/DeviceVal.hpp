@@ -545,9 +545,12 @@ NRI_INLINE Result DeviceVal::CreateDescriptor(const TextureViewDesc& textureView
     const bool isMixedDepthStencil = textureViewDescFixed.layout == Layout::DEPTH_READONLY_STENCIL_ATTACHMENT || textureViewDescFixed.layout == Layout::DEPTH_ATTACHMENT_STENCIL_READONLY;
     NRI_RETURN_ON_FAILURE(this, GetDesc().graphicsAPI != GraphicsAPI::WGPU || !isSampled || !isMixedDepthStencil, Result::UNSUPPORTED, "WGPU sampled views don't support mixed depth-stencil layouts; use 'DEPTH_STENCIL_READONLY'");
 
+    NRI_RETURN_ON_FAILURE(this, textureViewDescFixed.mipOffset < textureDesc.mipNum, Result::INVALID_ARGUMENT, "'mipOffset' is out of bounds");
+
+    Dim_t depth = GetDimension(GetDesc().graphicsAPI, textureDesc, 2, textureViewDescFixed.mipOffset);
     Dim_t mipNum = textureViewDescFixed.mipNum == REMAINING ? (textureDesc.mipNum - textureViewDescFixed.mipOffset) : textureViewDescFixed.mipNum;
     Dim_t layerNum = textureViewDescFixed.layerNum == REMAINING ? (textureDesc.layerNum - textureViewDescFixed.layerOffset) : textureViewDescFixed.layerNum;
-    Dim_t sliceNum = textureViewDescFixed.sliceNum == REMAINING ? (textureDesc.depth - textureViewDescFixed.sliceOffset) : textureViewDescFixed.sliceNum;
+    Dim_t sliceNum = textureViewDescFixed.sliceNum == REMAINING ? (depth - textureViewDescFixed.sliceOffset) : textureViewDescFixed.sliceNum;
 
     NRI_RETURN_ON_FAILURE(this, textureVal.IsBoundToMemory(), Result::INVALID_ARGUMENT, "'textureViewDesc.texture' is not bound to memory");
     NRI_RETURN_ON_FAILURE(this, IsViewTypeSupported(textureDesc, textureViewDescFixed.type), Result::INVALID_ARGUMENT, "'viewType' is not supported by the texture (type or usage)");
@@ -564,8 +567,14 @@ NRI_INLINE Result DeviceVal::CreateDescriptor(const TextureViewDesc& textureView
     NRI_RETURN_ON_FAILURE(this, GetDesc().graphicsAPI != GraphicsAPI::D3D11 || textureViewDescFixed.type != TextureView::STORAGE_TEXTURE || textureViewDescFixed.layerOffset == 0, Result::INVALID_ARGUMENT,
         "'layerOffset=%u' must be 0 for 'STORAGE_TEXTURE' on D3D11", textureViewDescFixed.layerOffset);
 
-    NRI_RETURN_ON_FAILURE(this, textureViewDescFixed.sliceOffset + sliceNum <= textureDesc.depth, Result::INVALID_ARGUMENT,
-        "'sliceOffset=%u' + 'sliceNum=%u' must be <= texture 'depth=%u'", textureViewDescFixed.sliceOffset, sliceNum, textureDesc.depth);
+    NRI_RETURN_ON_FAILURE(this, textureViewDescFixed.sliceOffset < depth && (textureViewDescFixed.sliceOffset + sliceNum) <= depth, Result::INVALID_ARGUMENT,
+        "'sliceOffset=%u' + 'sliceNum=%u' must be <= mip 'depth=%u'", textureViewDescFixed.sliceOffset, sliceNum, depth);
+
+    bool isAttachment = textureViewDescFixed.type == TextureView::COLOR_ATTACHMENT || textureViewDescFixed.type == TextureView::DEPTH_STENCIL_ATTACHMENT;
+    if (GetDesc().graphicsAPI == GraphicsAPI::WGPU && isAttachment) {
+        Dim_t attachmentLayerNum = textureDesc.type == TextureType::TEXTURE_3D ? sliceNum : layerNum;
+        NRI_RETURN_ON_FAILURE(this, attachmentLayerNum == 1, Result::UNSUPPORTED, "WGPU attachment views must expose one layer or depth slice");
+    }
 
     auto textureViewDescImpl = textureViewDescFixed;
     textureViewDescImpl.texture = NRI_GET_IMPL(Texture, textureViewDescFixed.texture);

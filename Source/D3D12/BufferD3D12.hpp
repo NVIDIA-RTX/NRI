@@ -34,6 +34,15 @@ Result BufferD3D12::Create(const BufferD3D12Desc& bufferD3D12Desc) {
     if (bufferD3D12Desc.reserved)
         m_Desc.usage |= BufferUsageBits::SPARSE;
 
+    // Reserved resources have no heap properties and cannot be host-mapped
+    if (!(m_Desc.usage & BufferUsageBits::SPARSE)) {
+        D3D12_HEAP_PROPERTIES heapProps = {};
+        HRESULT hr = m_Buffer->GetHeapProperties(&heapProps, nullptr);
+        NRI_RETURN_ON_BAD_HRESULT(&m_Device, hr, "ID3D12Resource::GetHeapProperties");
+
+        return SetPriorityAndPersistentlyMap(0.0f, false, heapProps);
+    }
+
     return Result::SUCCESS;
 }
 
