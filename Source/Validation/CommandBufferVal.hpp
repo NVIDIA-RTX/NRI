@@ -21,7 +21,7 @@ static inline bool IsAccessMaskSupported(const BufferDesc& bufferDesc, AccessBit
     if (accessMask & AccessBits::SHADER_BINDING_TABLE)
         isSupported = isSupported && (bufferDesc.usage & BufferUsageBits::SHADER_BINDING_TABLE) != 0;
     if (accessMask & AccessBits::SHADER_RESOURCE)
-        isSupported = isSupported && (bufferDesc.usage & (BufferUsageBits::SHADER_RESOURCE | BufferUsageBits::ACCELERATION_STRUCTURE_BUILD_INPUT)) != 0;
+        isSupported = isSupported && (bufferDesc.usage & (BufferUsageBits::SHADER_RESOURCE | BufferUsageBits::ACCELERATION_STRUCTURE_BUILD_INPUT | BufferUsageBits::MICROMAP_BUILD_INPUT)) != 0;
     if (accessMask & AccessBits::SHADER_RESOURCE_STORAGE)
         isSupported = isSupported && (bufferDesc.usage & BufferUsageBits::SHADER_RESOURCE_STORAGE) != 0;
     if (accessMask & (AccessBits::RESOLVE_SOURCE | AccessBits::RESOLVE_DESTINATION | AccessBits::RESOLVE_ATTACHMENT_SOURCE | AccessBits::RESOLVE_ATTACHMENT_DESTINATION))
