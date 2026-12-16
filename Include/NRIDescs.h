@@ -564,7 +564,7 @@ NriBits(AccessBits, uint32_t,
     MICROMAP_WRITE                  = NriBit(14),   //  W       MICROMAP
 
     // Shader
-    SHADER_RESOURCE                 = NriBit(15),   // R        ALL_SHADERS
+    SHADER_RESOURCE                 = NriBit(15),   // R        ALL_SHADERS, ACCELERATION_STRUCTURE, MICROMAP
     SHADER_RESOURCE_STORAGE         = NriBit(16),   // RW       ALL_SHADERS, CLEAR_STORAGE
     SHADER_BINDING_TABLE            = NriBit(17),   // R        RAY_TRACING_SHADERS
 
