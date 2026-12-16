@@ -92,5 +92,6 @@ inline void* _NriCastFloatToVoidPtr(float f) {
     // ImGui stores this as an opaque callback value
     uint32_t bits;
     memcpy(&bits, &f, sizeof(bits));
+
     return (void*)(uintptr_t)bits;
 }

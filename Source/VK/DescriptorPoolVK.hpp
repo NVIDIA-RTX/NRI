@@ -63,10 +63,8 @@ NRI_INLINE Result DescriptorPoolVK::AllocateDescriptorSets(const PipelineLayout&
 
     const PipelineLayoutVK& pipelineLayoutVK = (PipelineLayoutVK&)pipelineLayout;
     VkDescriptorSetLayout setLayout = pipelineLayoutVK.GetDescriptorSetLayout(setIndex);
-
     const auto& bindingInfo = pipelineLayoutVK.GetBindingInfo();
     const DescriptorSetDesc* descriptorSetDesc = &bindingInfo.sets[setIndex];
-
     bool hasVariableDescriptorNum = false;
     for (uint32_t i = 0; i < descriptorSetDesc->rangeNum; i++) {
         if (descriptorSetDesc->ranges[i].flags & DescriptorRangeBits::VARIABLE_SIZED_ARRAY) {

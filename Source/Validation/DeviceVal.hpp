@@ -23,8 +23,8 @@ static inline bool IsTextureViewLayoutValid(const TextureViewDesc& desc, const T
             if ((!props.isDepth && !props.isStencil) || !(textureDesc.usage & TextureUsageBits::DEPTH_STENCIL_ATTACHMENT))
                 return false;
 
-            const bool hasDepth = props.isDepth && (desc.planes == PlaneBits::ALL || (desc.planes & PlaneBits::DEPTH));
-            const bool hasStencil = props.isStencil && (desc.planes == PlaneBits::ALL || (desc.planes & PlaneBits::STENCIL));
+            bool hasDepth = props.isDepth && (desc.planes == PlaneBits::ALL || (desc.planes & PlaneBits::DEPTH));
+            bool hasStencil = props.isStencil && (desc.planes == PlaneBits::ALL || (desc.planes & PlaneBits::STENCIL));
 
             if (desc.layout == Layout::DEPTH_STENCIL_READONLY)
                 return hasDepth != hasStencil;
@@ -42,8 +42,7 @@ static inline bool IsTextureViewLayoutValid(const TextureViewDesc& desc, const T
             return desc.layout == Layout::DEPTH_STENCIL_ATTACHMENT || desc.layout == Layout::DEPTH_STENCIL_READONLY
                 || desc.layout == Layout::DEPTH_READONLY_STENCIL_ATTACHMENT || desc.layout == Layout::DEPTH_ATTACHMENT_STENCIL_READONLY;
         case TextureView::COLOR_ATTACHMENT:
-            return desc.layout == Layout::COLOR_ATTACHMENT
-                || (desc.layout == Layout::INPUT_ATTACHMENT && (textureDesc.usage & TextureUsageBits::INPUT_ATTACHMENT));
+            return desc.layout == Layout::COLOR_ATTACHMENT || (desc.layout == Layout::INPUT_ATTACHMENT && (textureDesc.usage & TextureUsageBits::INPUT_ATTACHMENT));
         case TextureView::SHADING_RATE_ATTACHMENT:
             return desc.layout == Layout::SHADING_RATE_ATTACHMENT;
         default:
@@ -242,7 +241,6 @@ Result DeviceVal::WrapImplementation(Interface*& entity, Backend* impl, Deleter 
 
 Result DeviceVal::Create() {
     const DeviceBase& deviceBaseImpl = (DeviceBase&)m_Impl;
-
     Result result = deviceBaseImpl.FillFunctionTable(m_iCoreImpl);
     NRI_RETURN_ON_FAILURE(this, result == Result::SUCCESS, result, "Failed to get 'CoreInterface' interface");
 
@@ -295,7 +293,6 @@ NRI_INLINE Result DeviceVal::CreateSwapChain(const SwapChainDesc& swapChainDesc,
 #    endif
 #endif
     NRI_RETURN_ON_FAILURE(this, isWindowValid, Result::INVALID_ARGUMENT, "'window' is invalid");
-
     NRI_RETURN_ON_FAILURE(this, swapChainDesc.width != 0, Result::INVALID_ARGUMENT, "'width' is 0");
     NRI_RETURN_ON_FAILURE(this, swapChainDesc.height != 0, Result::INVALID_ARGUMENT, "'height' is 0");
     NRI_RETURN_ON_FAILURE(this, swapChainDesc.textureNum != 0, Result::INVALID_ARGUMENT, "'textureNum' is invalid");
@@ -350,7 +347,7 @@ NRI_INLINE Result DeviceVal::GetQueue(QueueType queueType, uint32_t queueIndex, 
     if (result == Result::SUCCESS) {
         ExclusiveScope lock(m_Lock);
 
-        const uint64_t key = ((uint64_t)queueType << 32) | queueIndex;
+        uint64_t key = ((uint64_t)queueType << 32) | queueIndex;
         QueueVal*& queueVal = m_Queues[key];
         if (!queueVal)
             queueVal = Allocate<QueueVal>(GetAllocationCallbacks(), *this, queueImpl, queueType);
@@ -369,7 +366,6 @@ NRI_INLINE Result DeviceVal::WaitIdle() {
 
 NRI_INLINE Result DeviceVal::CreateCommandAllocator(const Queue& queue, CommandAllocator*& commandAllocator) {
     const QueueVal& queueVal = (const QueueVal&)queue;
-
     CommandAllocator* commandAllocatorImpl = nullptr;
     Result result = m_iCoreImpl.CreateCommandAllocator(*queueVal.GetImpl(), commandAllocatorImpl);
 
@@ -397,7 +393,7 @@ NRI_INLINE Result DeviceVal::CreateBuffer(const BufferDesc& bufferDesc, Buffer*&
     NRI_RETURN_ON_FAILURE(this, !bufferDesc.shared, Result::INVALID_ARGUMENT, "'shared' buffers must be created with 'CreateCommittedBuffer'");
     NRI_RETURN_ON_FAILURE(this, bufferDesc.size != 0, Result::INVALID_ARGUMENT, "'size' is 0");
 
-    const bool isSparse = bufferDesc.usage & BufferUsageBits::SPARSE;
+    bool isSparse = bufferDesc.usage & BufferUsageBits::SPARSE;
     NRI_RETURN_ON_FAILURE(this, !isSparse || GetDesc().tiers.sparseResources, Result::UNSUPPORTED, "'tiers.sparseResources' is 0");
     NRI_RETURN_ON_FAILURE(this, !isSparse || (GetDesc().graphicsAPI != GraphicsAPI::D3D11) || !(bufferDesc.usage & (BufferUsageBits::VERTEX | BufferUsageBits::INDEX | BufferUsageBits::CONSTANT)), Result::UNSUPPORTED, "D3D11: 'SPARSE' buffers cannot have vertex, index or constant buffer usage");
     NRI_RETURN_ON_FAILURE(this, !isSparse || !(bufferDesc.usage & (BufferUsageBits::VIDEO_DECODE | BufferUsageBits::VIDEO_ENCODE)), Result::INVALID_ARGUMENT, "'SPARSE' buffers can't have video usage");
@@ -424,16 +420,11 @@ NRI_INLINE Result DeviceVal::CreateTexture(const TextureDesc& textureDesc, Textu
     NRI_RETURN_ON_FAILURE(this, textureDesc.sharingMode < SharingMode::MAX_NUM, Result::INVALID_ARGUMENT, "'sharingMode' is invalid");
     NRI_RETURN_ON_FAILURE(this, textureDesc.width != 0, Result::INVALID_ARGUMENT, "'width' is 0");
     NRI_RETURN_ON_FAILURE(this, textureDesc.videoCodec < VideoCodec::MAX_NUM, Result::INVALID_ARGUMENT, "'videoCodec' is invalid");
-    NRI_RETURN_ON_FAILURE(this, !(textureDesc.usage & (TextureUsageBits::VIDEO_DECODE | TextureUsageBits::VIDEO_ENCODE)) || textureDesc.videoCodec != VideoCodec::NONE, Result::INVALID_ARGUMENT,
-        "'videoCodec' must not be 'NONE' for video textures");
-    NRI_RETURN_ON_FAILURE(this, !textureDesc.videoAV1FilmGrain || ((textureDesc.usage & TextureUsageBits::VIDEO_DECODE) && textureDesc.videoCodec == VideoCodec::AV1), Result::INVALID_ARGUMENT,
-        "'videoAV1FilmGrain' requires 'VIDEO_DECODE' and 'videoCodec = AV1'");
-    NRI_RETURN_ON_FAILURE(this, !(textureDesc.usage & TextureUsageBits::VIDEO_OUTPUT_ONLY) || ((textureDesc.usage & (TextureUsageBits::VIDEO_DECODE | TextureUsageBits::VIDEO_ENCODE)) && !(textureDesc.usage & TextureUsageBits::VIDEO_REFERENCE_ONLY)), Result::INVALID_ARGUMENT,
-        "'VIDEO_OUTPUT_ONLY' requires 'VIDEO_DECODE' or 'VIDEO_ENCODE' and is incompatible with 'VIDEO_REFERENCE_ONLY'");
-    NRI_RETURN_ON_FAILURE(this, !(textureDesc.usage & TextureUsageBits::HOST_TRANSFER) || (GetFormatSupport(textureDesc.format) & FormatSupportBits::HOST_COPY), Result::UNSUPPORTED,
-        "'format' does not support 'FormatSupportBits::HOST_COPY'");
-    NRI_RETURN_ON_FAILURE(this, !(textureDesc.usage & TextureUsageBits::HOST_TRANSFER) || textureDesc.sampleNum == 1, Result::INVALID_ARGUMENT,
-        "'TextureUsageBits::HOST_TRANSFER' is not supported for multisampled textures");
+    NRI_RETURN_ON_FAILURE(this, !(textureDesc.usage & (TextureUsageBits::VIDEO_DECODE | TextureUsageBits::VIDEO_ENCODE)) || textureDesc.videoCodec != VideoCodec::NONE, Result::INVALID_ARGUMENT, "'videoCodec' must not be 'NONE' for video textures");
+    NRI_RETURN_ON_FAILURE(this, !textureDesc.videoAV1FilmGrain || ((textureDesc.usage & TextureUsageBits::VIDEO_DECODE) && textureDesc.videoCodec == VideoCodec::AV1), Result::INVALID_ARGUMENT, "'videoAV1FilmGrain' requires 'VIDEO_DECODE' and 'videoCodec = AV1'");
+    NRI_RETURN_ON_FAILURE(this, !(textureDesc.usage & TextureUsageBits::VIDEO_OUTPUT_ONLY) || ((textureDesc.usage & (TextureUsageBits::VIDEO_DECODE | TextureUsageBits::VIDEO_ENCODE)) && !(textureDesc.usage & TextureUsageBits::VIDEO_REFERENCE_ONLY)), Result::INVALID_ARGUMENT, "'VIDEO_OUTPUT_ONLY' requires 'VIDEO_DECODE' or 'VIDEO_ENCODE' and is incompatible with 'VIDEO_REFERENCE_ONLY'");
+    NRI_RETURN_ON_FAILURE(this, !(textureDesc.usage & TextureUsageBits::HOST_TRANSFER) || (GetFormatSupport(textureDesc.format) & FormatSupportBits::HOST_COPY), Result::UNSUPPORTED, "'format' does not support 'FormatSupportBits::HOST_COPY'");
+    NRI_RETURN_ON_FAILURE(this, !(textureDesc.usage & TextureUsageBits::HOST_TRANSFER) || textureDesc.sampleNum == 1, Result::INVALID_ARGUMENT, "'TextureUsageBits::HOST_TRANSFER' is not supported for multisampled textures");
 
     Dim_t maxMipNum = GetMaxMipNum(textureDesc.width, textureDesc.height, textureDesc.depth);
     NRI_RETURN_ON_FAILURE(this, textureDesc.mipNum <= maxMipNum, Result::INVALID_ARGUMENT, "'mipNum=%u' can't be > %u", textureDesc.mipNum, maxMipNum);
@@ -441,13 +432,13 @@ NRI_INLINE Result DeviceVal::CreateTexture(const TextureDesc& textureDesc, Textu
     constexpr TextureUsageBits attachmentBits = TextureUsageBits::COLOR_ATTACHMENT | TextureUsageBits::DEPTH_STENCIL_ATTACHMENT | TextureUsageBits::SHADING_RATE_ATTACHMENT;
     NRI_RETURN_ON_FAILURE(this, textureDesc.sharingMode != SharingMode::EXCLUSIVE || (textureDesc.usage & attachmentBits), Result::INVALID_ARGUMENT, "'EXCLUSIVE' is needed only for attachments to enable DCC on some HW");
 
-    const bool isSparse = textureDesc.usage & TextureUsageBits::SPARSE;
+    bool isSparse = textureDesc.usage & TextureUsageBits::SPARSE;
 
     if (isSparse) {
         constexpr TextureUsageBits nonSparseBits = TextureUsageBits::HOST_TRANSFER | TextureUsageBits::VIDEO_DECODE | TextureUsageBits::VIDEO_ENCODE | TextureUsageBits::VIDEO_REFERENCE_ONLY | TextureUsageBits::VIDEO_OUTPUT_ONLY;
         const FormatProps& formatProps = GetFormatProps(textureDesc.format);
-        const FormatSupportBits formatSupport = GetFormatSupport(textureDesc.format);
-        const bool is3D = textureDesc.type == TextureType::TEXTURE_3D;
+        FormatSupportBits formatSupport = GetFormatSupport(textureDesc.format);
+        bool is3D = textureDesc.type == TextureType::TEXTURE_3D;
 
         NRI_RETURN_ON_FAILURE(this, GetDesc().tiers.sparseResources, Result::UNSUPPORTED, "'tiers.sparseResources' is 0");
         NRI_RETURN_ON_FAILURE(this, (textureDesc.type == TextureType::TEXTURE_2D) || is3D, Result::UNSUPPORTED, "'SPARSE' textures must be 'TEXTURE_2D' or 'TEXTURE_3D'");
@@ -492,7 +483,7 @@ NRI_INLINE Result DeviceVal::CreateDescriptor(const BufferViewDesc& bufferViewDe
     NRI_RETURN_ON_FAILURE(this, bufferVal.IsBoundToMemory(), Result::INVALID_ARGUMENT, "'bufferViewDesc.buffer' is not bound to memory");
     NRI_RETURN_ON_FAILURE(this, bufferViewDesc.offset < bufferDesc.size, Result::INVALID_ARGUMENT, "'offset=%" PRIu64 "' must be < buffer 'size=%" PRIu64 "'", bufferViewDesc.offset, bufferDesc.size);
 
-    const uint64_t size = bufferViewDesc.size == WHOLE_SIZE ? (bufferDesc.size - bufferViewDesc.offset) : bufferViewDesc.size;
+    uint64_t size = bufferViewDesc.size == WHOLE_SIZE ? (bufferDesc.size - bufferViewDesc.offset) : bufferViewDesc.size;
     NRI_RETURN_ON_FAILURE(this, size <= bufferDesc.size - bufferViewDesc.offset, Result::INVALID_ARGUMENT, "'offset=%" PRIu64 "' + 'size=%" PRIu64 "' must be <= buffer 'size=%" PRIu64 "'", bufferViewDesc.offset, size, bufferDesc.size);
 
     if (bufferViewDesc.type != BufferView::STRUCTURED_BUFFER && bufferViewDesc.type != BufferView::STORAGE_STRUCTURED_BUFFER)
@@ -526,7 +517,7 @@ NRI_INLINE Result DeviceVal::CreateDescriptor(const TextureViewDesc& textureView
 
     const TextureVal& textureVal = *(TextureVal*)textureViewDesc.texture;
     const TextureDesc& textureDesc = textureVal.GetDesc();
-    const TextureViewDesc textureViewDescFixed = FixTextureViewDesc(textureViewDesc, textureDesc);
+    TextureViewDesc textureViewDescFixed = FixTextureViewDesc(textureViewDesc, textureDesc);
     NRI_RETURN_ON_FAILURE(this, textureViewDescFixed.type < TextureView::MAX_NUM, Result::INVALID_ARGUMENT, "'viewType' is invalid");
     NRI_RETURN_ON_FAILURE(this, textureViewDescFixed.format > Format::UNKNOWN && textureViewDescFixed.format < Format::MAX_NUM, Result::INVALID_ARGUMENT, "'format' is invalid");
     NRI_RETURN_ON_FAILURE(this, textureViewDescFixed.components.r < ComponentSwizzle::MAX_NUM, Result::INVALID_ARGUMENT, "'components.r' is invalid");
@@ -541,10 +532,9 @@ NRI_INLINE Result DeviceVal::CreateDescriptor(const TextureViewDesc& textureView
 
     NRI_RETURN_ON_FAILURE(this, IsTextureViewLayoutValid(textureViewDescFixed, textureDesc), Result::INVALID_ARGUMENT, "'layout' is incompatible with the view type, format, planes or texture usage");
 
-    const bool isSampled = textureViewDescFixed.type <= TextureView::TEXTURE_CUBE_ARRAY;
-    const bool isMixedDepthStencil = textureViewDescFixed.layout == Layout::DEPTH_READONLY_STENCIL_ATTACHMENT || textureViewDescFixed.layout == Layout::DEPTH_ATTACHMENT_STENCIL_READONLY;
+    bool isSampled = textureViewDescFixed.type <= TextureView::TEXTURE_CUBE_ARRAY;
+    bool isMixedDepthStencil = textureViewDescFixed.layout == Layout::DEPTH_READONLY_STENCIL_ATTACHMENT || textureViewDescFixed.layout == Layout::DEPTH_ATTACHMENT_STENCIL_READONLY;
     NRI_RETURN_ON_FAILURE(this, GetDesc().graphicsAPI != GraphicsAPI::WGPU || !isSampled || !isMixedDepthStencil, Result::UNSUPPORTED, "WGPU sampled views don't support mixed depth-stencil layouts; use 'DEPTH_STENCIL_READONLY'");
-
     NRI_RETURN_ON_FAILURE(this, textureViewDescFixed.mipOffset < textureDesc.mipNum, Result::INVALID_ARGUMENT, "'mipOffset' is out of bounds");
 
     Dim_t depth = GetDimension(GetDesc().graphicsAPI, textureDesc, 2, textureViewDescFixed.mipOffset);
@@ -554,21 +544,11 @@ NRI_INLINE Result DeviceVal::CreateDescriptor(const TextureViewDesc& textureView
 
     NRI_RETURN_ON_FAILURE(this, textureVal.IsBoundToMemory(), Result::INVALID_ARGUMENT, "'textureViewDesc.texture' is not bound to memory");
     NRI_RETURN_ON_FAILURE(this, IsViewTypeSupported(textureDesc, textureViewDescFixed.type), Result::INVALID_ARGUMENT, "'viewType' is not supported by the texture (type or usage)");
-
-    NRI_RETURN_ON_FAILURE(this, textureViewDescFixed.mipOffset + mipNum <= textureDesc.mipNum, Result::INVALID_ARGUMENT,
-        "'mipOffset=%u' + 'mipNum=%u' must be <= texture 'mipNum=%u'", textureViewDescFixed.mipOffset, mipNum, textureDesc.mipNum);
-
-    NRI_RETURN_ON_FAILURE(this, textureViewDescFixed.layerOffset + layerNum <= textureDesc.layerNum, Result::INVALID_ARGUMENT,
-        "'layerOffset=%u' + 'layerNum=%u' must be <= texture 'layerNum=%u'", textureViewDescFixed.layerOffset, layerNum, textureDesc.layerNum);
-
-    NRI_RETURN_ON_FAILURE(this, textureDesc.type != TextureType::TEXTURE_3D || textureViewDescFixed.layerOffset == 0, Result::INVALID_ARGUMENT,
-        "'layerOffset=%u' must be 0 for 'TEXTURE_3D'", textureViewDescFixed.layerOffset);
-
-    NRI_RETURN_ON_FAILURE(this, GetDesc().graphicsAPI != GraphicsAPI::D3D11 || textureViewDescFixed.type != TextureView::STORAGE_TEXTURE || textureViewDescFixed.layerOffset == 0, Result::INVALID_ARGUMENT,
-        "'layerOffset=%u' must be 0 for 'STORAGE_TEXTURE' on D3D11", textureViewDescFixed.layerOffset);
-
-    NRI_RETURN_ON_FAILURE(this, textureViewDescFixed.sliceOffset < depth && (textureViewDescFixed.sliceOffset + sliceNum) <= depth, Result::INVALID_ARGUMENT,
-        "'sliceOffset=%u' + 'sliceNum=%u' must be <= mip 'depth=%u'", textureViewDescFixed.sliceOffset, sliceNum, depth);
+    NRI_RETURN_ON_FAILURE(this, textureViewDescFixed.mipOffset + mipNum <= textureDesc.mipNum, Result::INVALID_ARGUMENT, "'mipOffset=%u' + 'mipNum=%u' must be <= texture 'mipNum=%u'", textureViewDescFixed.mipOffset, mipNum, textureDesc.mipNum);
+    NRI_RETURN_ON_FAILURE(this, textureViewDescFixed.layerOffset + layerNum <= textureDesc.layerNum, Result::INVALID_ARGUMENT, "'layerOffset=%u' + 'layerNum=%u' must be <= texture 'layerNum=%u'", textureViewDescFixed.layerOffset, layerNum, textureDesc.layerNum);
+    NRI_RETURN_ON_FAILURE(this, textureDesc.type != TextureType::TEXTURE_3D || textureViewDescFixed.layerOffset == 0, Result::INVALID_ARGUMENT, "'layerOffset=%u' must be 0 for 'TEXTURE_3D'", textureViewDescFixed.layerOffset);
+    NRI_RETURN_ON_FAILURE(this, GetDesc().graphicsAPI != GraphicsAPI::D3D11 || textureViewDescFixed.type != TextureView::STORAGE_TEXTURE || textureViewDescFixed.layerOffset == 0, Result::INVALID_ARGUMENT, "'layerOffset=%u' must be 0 for 'STORAGE_TEXTURE' on D3D11", textureViewDescFixed.layerOffset);
+    NRI_RETURN_ON_FAILURE(this, textureViewDescFixed.sliceOffset < depth && (textureViewDescFixed.sliceOffset + sliceNum) <= depth, Result::INVALID_ARGUMENT, "'sliceOffset=%u' + 'sliceNum=%u' must be <= mip 'depth=%u'", textureViewDescFixed.sliceOffset, sliceNum, depth);
 
     bool isAttachment = textureViewDescFixed.type == TextureView::COLOR_ATTACHMENT || textureViewDescFixed.type == TextureView::DEPTH_STENCIL_ATTACHMENT;
     if (GetDesc().graphicsAPI == GraphicsAPI::WGPU && isAttachment) {
@@ -602,7 +582,8 @@ NRI_INLINE Result DeviceVal::CreateDescriptor(const SamplerDesc& samplerDesc, De
     if (samplerDesc.filters.op != FilterOp::AVERAGE)
         NRI_RETURN_ON_FAILURE(this, GetDesc().features.filterOpMinMax, Result::INVALID_ARGUMENT, "'features.filterOpMinMax' is false");
 
-    if ((samplerDesc.addressModes.u != AddressMode::CLAMP_TO_BORDER && samplerDesc.addressModes.v != AddressMode::CLAMP_TO_BORDER && samplerDesc.addressModes.w != AddressMode::CLAMP_TO_BORDER) && (samplerDesc.borderColor.ui.x != 0 || samplerDesc.borderColor.ui.y != 0 || samplerDesc.borderColor.ui.z != 0 || samplerDesc.borderColor.ui.w != 0))
+    if ((samplerDesc.addressModes.u != AddressMode::CLAMP_TO_BORDER && samplerDesc.addressModes.v != AddressMode::CLAMP_TO_BORDER && samplerDesc.addressModes.w != AddressMode::CLAMP_TO_BORDER)
+        && (samplerDesc.borderColor.ui.x != 0 || samplerDesc.borderColor.ui.y != 0 || samplerDesc.borderColor.ui.z != 0 || samplerDesc.borderColor.ui.w != 0))
         NRI_REPORT_WARNING(this, "'borderColor' is provided, but 'CLAMP_TO_BORDER' is not requested");
 
     Descriptor* samplerImpl = nullptr;
@@ -629,7 +610,6 @@ NRI_INLINE Result DeviceVal::CreatePipelineLayout(const PipelineLayoutDesc& pipe
 
     NRI_RETURN_ON_FAILURE(this, pipelineLayoutDesc.descriptorSetNum == 0 || pipelineLayoutDesc.descriptorSets != nullptr, Result::INVALID_ARGUMENT, "'descriptorSets' is NULL");
     Scratch<uint32_t> spaces = NRI_ALLOCATE_SCRATCH(*this, uint32_t, pipelineLayoutDesc.descriptorSetNum);
-
     uint32_t rangeNum = 0;
     for (uint32_t i = 0; i < pipelineLayoutDesc.descriptorSetNum; i++) {
         const DescriptorSetDesc& descriptorSetDesc = pipelineLayoutDesc.descriptorSets[i];
@@ -649,7 +629,7 @@ NRI_INLINE Result DeviceVal::CreatePipelineLayout(const PipelineLayoutDesc& pipe
             NRI_RETURN_ON_FAILURE(this, !(range.flags & DescriptorRangeBits::VARIABLE_SIZED_ARRAY) || deviceDesc.tiers.bindless != 0, Result::INVALID_ARGUMENT, "'descriptorSets[%u].ranges[%u].flags' has 'VARIABLE_SIZED_ARRAY', but 'tiers.bindless' is 0", i, j);
             NRI_RETURN_ON_FAILURE(this, !(range.flags & DescriptorRangeBits::VARIABLE_SIZED_ARRAY) || deviceDesc.tiers.resourceBinding >= 2, Result::INVALID_ARGUMENT, "'descriptorSets[%u].ranges[%u].flags' has 'VARIABLE_SIZED_ARRAY', but 'tiers.resourceBinding' is less than 2", i, j);
             NRI_RETURN_ON_FAILURE(this, IsShaderStageMaskValid(range.shaderStages), Result::INVALID_ARGUMENT, "'descriptorSets[%u].ranges[%u].shaderStages' must be 'ALL' or a shader stage mask", i, j);
-            const StageBits shaderStages = GetEffectiveShaderStages(range.shaderStages, pipelineLayoutDesc.shaderStages);
+            StageBits shaderStages = GetEffectiveShaderStages(range.shaderStages, pipelineLayoutDesc.shaderStages);
             NRI_RETURN_ON_FAILURE(this, (shaderStages & pipelineLayoutDesc.shaderStages) == (uint32_t)shaderStages, Result::INVALID_ARGUMENT, "'descriptorSets[%u].ranges[%u].shaderStages' is not compatible with 'shaderStages'", i, j);
         }
 
@@ -760,9 +740,9 @@ static inline bool IsThreadGroupSizeValid(const DeviceDesc& deviceDesc, const Sh
     if (!maxDim || !isMetallib)
         return true;
 
-    const uint32_t x = shaderDesc.threadGroupSizeX;
-    const uint32_t y = shaderDesc.threadGroupSizeY;
-    const uint32_t z = shaderDesc.threadGroupSizeZ;
+    uint32_t x = shaderDesc.threadGroupSizeX;
+    uint32_t y = shaderDesc.threadGroupSizeY;
+    uint32_t z = shaderDesc.threadGroupSizeZ;
     if (!x || !y || !z)
         return false;
 
@@ -771,7 +751,7 @@ static inline bool IsThreadGroupSizeValid(const DeviceDesc& deviceDesc, const Sh
 
 // METAL: DXIL ("DXBC" container) requires Metal Shader Converter
 static inline bool IsShaderBytecodeSupported(const DeviceDesc& deviceDesc, const ShaderDesc& shaderDesc) {
-    const bool isDXIL = shaderDesc.size >= 4 && memcmp(shaderDesc.bytecode, "DXBC", 4) == 0;
+    bool isDXIL = shaderDesc.size >= 4 && memcmp(shaderDesc.bytecode, "DXBC", 4) == 0;
 
     return deviceDesc.graphicsAPI != GraphicsAPI::METAL || !isDXIL || deviceDesc.features.shaderBytecodeDXIL;
 }
@@ -797,18 +777,16 @@ static const char* GetMetalBundleError(GraphicsAPI graphicsAPI, const ShaderDesc
         return "'version' is unsupported";
 
     const StageBits stages = StageBits::VERTEX_SHADER | StageBits::FRAGMENT_SHADER | StageBits::COMPUTE_SHADER | StageBits::TASK_SHADER | StageBits::MESH_SHADER;
-
     if (!(shaderDesc.stage & stages))
         return "'stage' must be 'VERTEX_SHADER', 'FRAGMENT_SHADER', 'COMPUTE_SHADER', 'TASK_SHADER' or 'MESH_SHADER'";
 
     // Layout: header, metallib, reflection (with a zero terminator), non-overlapping and in this order
-    const uint64_t metallibEnd = header[2] + (uint64_t)header[3];
+    uint64_t metallibEnd = header[2] + (uint64_t)header[3];
 
     if (header[2] < sizeof(header) || header[2] % 8 || !header[3] || metallibEnd > shaderDesc.size)
         return "'metallibOffset' or 'metallibSize' is invalid";
 
-    const uint64_t reflectionEnd = header[4] + (uint64_t)header[5];
-
+    uint64_t reflectionEnd = header[4] + (uint64_t)header[5];
     if (header[4] < metallibEnd || !header[5] || reflectionEnd >= shaderDesc.size || ((const uint8_t*)shaderDesc.bytecode)[reflectionEnd])
         return "'reflectionOffset' or 'reflectionSize' is invalid";
 
@@ -850,7 +828,7 @@ NRI_INLINE Result DeviceVal::CreatePipeline(const GraphicsPipelineDesc& graphics
     }
 
     const PipelineLayoutVal& pipelineLayout = *(PipelineLayoutVal*)graphicsPipelineDesc.pipelineLayout;
-    const StageBits shaderStages = pipelineLayout.GetPipelineLayoutDesc().shaderStages;
+    StageBits shaderStages = pipelineLayout.GetPipelineLayoutDesc().shaderStages;
     bool hasEntryPoint = false;
     uint32_t uniqueShaderStages = 0;
     uint32_t bundleStages = 0;
@@ -877,8 +855,8 @@ NRI_INLINE Result DeviceVal::CreatePipeline(const GraphicsPipelineDesc& graphics
 
     // Metal converter bundles have no geometry / tessellation emulation, sample mask and input topology (see "NRIWrapperMetal.h")
     if (bundleStages) {
-        const bool hasEmulation = uniqueShaderStages & (uint32_t)(StageBits::GEOMETRY_SHADER | StageBits::TESSELLATION_SHADERS);
-        const bool hasSampleMask = graphicsPipelineDesc.multisample && graphicsPipelineDesc.multisample->sampleMask != ALL;
+        bool hasEmulation = uniqueShaderStages & (uint32_t)(StageBits::GEOMETRY_SHADER | StageBits::TESSELLATION_SHADERS);
+        bool hasSampleMask = graphicsPipelineDesc.multisample && graphicsPipelineDesc.multisample->sampleMask != ALL;
         NRI_RETURN_ON_FAILURE(this, !hasEmulation, Result::INVALID_ARGUMENT, "Metal converter bundles can't be used with geometry or tessellation shaders");
         NRI_RETURN_ON_FAILURE(this, !(bundleStages & (uint32_t)StageBits::FRAGMENT_SHADER) || !hasSampleMask, Result::INVALID_ARGUMENT, "a Metal converter bundle fragment shader requires 'sampleMask = ALL'");
         NRI_RETURN_ON_FAILURE(this, !(bundleStages & (uint32_t)StageBits::VERTEX_SHADER) || graphicsPipelineDesc.inputAssembly.topology != Topology::POINT_LIST, Result::INVALID_ARGUMENT, "a Metal converter bundle vertex shader can't be used with 'POINT_LIST'");
@@ -1034,7 +1012,7 @@ NRI_INLINE Result DeviceVal::CreateQueryPool(const QueryPoolDesc& queryPoolDesc,
 NRI_INLINE Result DeviceVal::CreateFence(const FenceDesc& fenceDesc, Fence*& fence) {
     NRI_RETURN_ON_FAILURE(this, !fenceDesc.shared || GetDesc().features.sharedFences, Result::UNSUPPORTED, "'shared' fences are not supported by the device");
 
-    const uint64_t initialValue = fenceDesc.initialValue;
+    uint64_t initialValue = fenceDesc.initialValue;
     Fence* fenceImpl = nullptr;
     Result result = m_iCoreImpl.CreateFence(m_Impl, fenceDesc, fenceImpl);
 
@@ -1124,16 +1102,11 @@ NRI_INLINE Result DeviceVal::CreateCommittedTexture(MemoryLocation memoryLocatio
     NRI_RETURN_ON_FAILURE(this, textureDesc.sharingMode < SharingMode::MAX_NUM, Result::INVALID_ARGUMENT, "'sharingMode' is invalid");
     NRI_RETURN_ON_FAILURE(this, textureDesc.width != 0, Result::INVALID_ARGUMENT, "'width' is 0");
     NRI_RETURN_ON_FAILURE(this, textureDesc.videoCodec < VideoCodec::MAX_NUM, Result::INVALID_ARGUMENT, "'videoCodec' is invalid");
-    NRI_RETURN_ON_FAILURE(this, !(textureDesc.usage & (TextureUsageBits::VIDEO_DECODE | TextureUsageBits::VIDEO_ENCODE)) || textureDesc.videoCodec != VideoCodec::NONE, Result::INVALID_ARGUMENT,
-        "'videoCodec' must not be 'NONE' for video textures");
-    NRI_RETURN_ON_FAILURE(this, !textureDesc.videoAV1FilmGrain || ((textureDesc.usage & TextureUsageBits::VIDEO_DECODE) && textureDesc.videoCodec == VideoCodec::AV1), Result::INVALID_ARGUMENT,
-        "'videoAV1FilmGrain' requires 'VIDEO_DECODE' and 'videoCodec = AV1'");
-    NRI_RETURN_ON_FAILURE(this, !(textureDesc.usage & TextureUsageBits::VIDEO_OUTPUT_ONLY) || ((textureDesc.usage & (TextureUsageBits::VIDEO_DECODE | TextureUsageBits::VIDEO_ENCODE)) && !(textureDesc.usage & TextureUsageBits::VIDEO_REFERENCE_ONLY)), Result::INVALID_ARGUMENT,
-        "'VIDEO_OUTPUT_ONLY' requires 'VIDEO_DECODE' or 'VIDEO_ENCODE' and is incompatible with 'VIDEO_REFERENCE_ONLY'");
-    NRI_RETURN_ON_FAILURE(this, !(textureDesc.usage & TextureUsageBits::HOST_TRANSFER) || (GetFormatSupport(textureDesc.format) & FormatSupportBits::HOST_COPY), Result::UNSUPPORTED,
-        "'format' does not support 'FormatSupportBits::HOST_COPY'");
-    NRI_RETURN_ON_FAILURE(this, !(textureDesc.usage & TextureUsageBits::HOST_TRANSFER) || textureDesc.sampleNum == 1, Result::INVALID_ARGUMENT,
-        "'TextureUsageBits::HOST_TRANSFER' is not supported for multisampled textures");
+    NRI_RETURN_ON_FAILURE(this, !(textureDesc.usage & (TextureUsageBits::VIDEO_DECODE | TextureUsageBits::VIDEO_ENCODE)) || textureDesc.videoCodec != VideoCodec::NONE, Result::INVALID_ARGUMENT, "'videoCodec' must not be 'NONE' for video textures");
+    NRI_RETURN_ON_FAILURE(this, !textureDesc.videoAV1FilmGrain || ((textureDesc.usage & TextureUsageBits::VIDEO_DECODE) && textureDesc.videoCodec == VideoCodec::AV1), Result::INVALID_ARGUMENT, "'videoAV1FilmGrain' requires 'VIDEO_DECODE' and 'videoCodec = AV1'");
+    NRI_RETURN_ON_FAILURE(this, !(textureDesc.usage & TextureUsageBits::VIDEO_OUTPUT_ONLY) || ((textureDesc.usage & (TextureUsageBits::VIDEO_DECODE | TextureUsageBits::VIDEO_ENCODE)) && !(textureDesc.usage & TextureUsageBits::VIDEO_REFERENCE_ONLY)), Result::INVALID_ARGUMENT, "'VIDEO_OUTPUT_ONLY' requires 'VIDEO_DECODE' or 'VIDEO_ENCODE' and is incompatible with 'VIDEO_REFERENCE_ONLY'");
+    NRI_RETURN_ON_FAILURE(this, !(textureDesc.usage & TextureUsageBits::HOST_TRANSFER) || (GetFormatSupport(textureDesc.format) & FormatSupportBits::HOST_COPY), Result::UNSUPPORTED, "'format' does not support 'FormatSupportBits::HOST_COPY'");
+    NRI_RETURN_ON_FAILURE(this, !(textureDesc.usage & TextureUsageBits::HOST_TRANSFER) || textureDesc.sampleNum == 1, Result::INVALID_ARGUMENT, "'TextureUsageBits::HOST_TRANSFER' is not supported for multisampled textures");
 
     Dim_t maxMipNum = GetMaxMipNum(textureDesc.width, textureDesc.height, textureDesc.depth);
     NRI_RETURN_ON_FAILURE(this, textureDesc.mipNum <= maxMipNum, Result::INVALID_ARGUMENT, "'mipNum=%u' can't be > %u", textureDesc.mipNum, maxMipNum);
@@ -1207,10 +1180,8 @@ NRI_INLINE Result DeviceVal::CreateCommittedAccelerationStructure(MemoryLocation
 
     Scratch<BottomLevelGeometryDesc> geometriesImplScratch = NRI_ALLOCATE_SCRATCH(*this, BottomLevelGeometryDesc, geometryNum);
     Scratch<BottomLevelTrianglesMicromapDesc> micromapsImplScratch = NRI_ALLOCATE_SCRATCH(*this, BottomLevelTrianglesMicromapDesc, micromapNum);
-
     BottomLevelGeometryDesc* geometriesImpl = geometriesImplScratch;
     BottomLevelTrianglesMicromapDesc* micromapsImpl = micromapsImplScratch;
-
     auto accelerationStructureDescImpl = accelerationStructureDesc;
     if (accelerationStructureDesc.type == AccelerationStructureType::BOTTOM_LEVEL) {
         accelerationStructureDescImpl.geometries = geometriesImplScratch;
@@ -1239,8 +1210,8 @@ NRI_INLINE Result DeviceVal::CreatePlacedBuffer(Memory* memory, uint64_t offset,
             MemoryDesc memoryDesc = {};
             m_iCoreImpl.GetBufferMemoryDesc2(m_Impl, bufferDesc, memoryVal.GetMemoryLocation(), memoryDesc);
 
-            const uint64_t rangeMax = offset + memoryDesc.size;
-            const bool memorySizeIsUnknown = memoryVal.GetSize() == 0;
+            uint64_t rangeMax = offset + memoryDesc.size;
+            bool memorySizeIsUnknown = memoryVal.GetSize() == 0;
 
             NRI_RETURN_ON_FAILURE(this, !memoryDesc.mustBeDedicated || offset == 0, Result::INVALID_ARGUMENT, "'offset' must be 0 for dedicated allocation");
             NRI_RETURN_ON_FAILURE(this, memoryDesc.alignment != 0, Result::INVALID_ARGUMENT, "'alignment' is 0");
@@ -1252,7 +1223,6 @@ NRI_INLINE Result DeviceVal::CreatePlacedBuffer(Memory* memory, uint64_t offset,
 
     // Create
     Memory* memoryImpl = NRI_GET_IMPL(Memory, memory);
-
     Buffer* bufferImpl = nullptr;
     Result result = m_iCoreImpl.CreatePlacedBuffer(m_Impl, memoryImpl, offset, bufferDesc, bufferImpl);
 
@@ -1279,16 +1249,11 @@ NRI_INLINE Result DeviceVal::CreatePlacedTexture(Memory* memory, uint64_t offset
     NRI_RETURN_ON_FAILURE(this, textureDesc.sharingMode < SharingMode::MAX_NUM, Result::INVALID_ARGUMENT, "'sharingMode' is invalid");
     NRI_RETURN_ON_FAILURE(this, textureDesc.width != 0, Result::INVALID_ARGUMENT, "'width' is 0");
     NRI_RETURN_ON_FAILURE(this, textureDesc.videoCodec < VideoCodec::MAX_NUM, Result::INVALID_ARGUMENT, "'videoCodec' is invalid");
-    NRI_RETURN_ON_FAILURE(this, !(textureDesc.usage & (TextureUsageBits::VIDEO_DECODE | TextureUsageBits::VIDEO_ENCODE)) || textureDesc.videoCodec != VideoCodec::NONE, Result::INVALID_ARGUMENT,
-        "'videoCodec' must not be 'NONE' for video textures");
-    NRI_RETURN_ON_FAILURE(this, !textureDesc.videoAV1FilmGrain || ((textureDesc.usage & TextureUsageBits::VIDEO_DECODE) && textureDesc.videoCodec == VideoCodec::AV1), Result::INVALID_ARGUMENT,
-        "'videoAV1FilmGrain' requires 'VIDEO_DECODE' and 'videoCodec = AV1'");
-    NRI_RETURN_ON_FAILURE(this, !(textureDesc.usage & TextureUsageBits::VIDEO_OUTPUT_ONLY) || ((textureDesc.usage & (TextureUsageBits::VIDEO_DECODE | TextureUsageBits::VIDEO_ENCODE)) && !(textureDesc.usage & TextureUsageBits::VIDEO_REFERENCE_ONLY)), Result::INVALID_ARGUMENT,
-        "'VIDEO_OUTPUT_ONLY' requires 'VIDEO_DECODE' or 'VIDEO_ENCODE' and is incompatible with 'VIDEO_REFERENCE_ONLY'");
-    NRI_RETURN_ON_FAILURE(this, !(textureDesc.usage & TextureUsageBits::HOST_TRANSFER) || (GetFormatSupport(textureDesc.format) & FormatSupportBits::HOST_COPY), Result::UNSUPPORTED,
-        "'format' does not support 'FormatSupportBits::HOST_COPY'");
-    NRI_RETURN_ON_FAILURE(this, !(textureDesc.usage & TextureUsageBits::HOST_TRANSFER) || textureDesc.sampleNum == 1, Result::INVALID_ARGUMENT,
-        "'TextureUsageBits::HOST_TRANSFER' is not supported for multisampled textures");
+    NRI_RETURN_ON_FAILURE(this, !(textureDesc.usage & (TextureUsageBits::VIDEO_DECODE | TextureUsageBits::VIDEO_ENCODE)) || textureDesc.videoCodec != VideoCodec::NONE, Result::INVALID_ARGUMENT, "'videoCodec' must not be 'NONE' for video textures");
+    NRI_RETURN_ON_FAILURE(this, !textureDesc.videoAV1FilmGrain || ((textureDesc.usage & TextureUsageBits::VIDEO_DECODE) && textureDesc.videoCodec == VideoCodec::AV1), Result::INVALID_ARGUMENT, "'videoAV1FilmGrain' requires 'VIDEO_DECODE' and 'videoCodec = AV1'");
+    NRI_RETURN_ON_FAILURE(this, !(textureDesc.usage & TextureUsageBits::VIDEO_OUTPUT_ONLY) || ((textureDesc.usage & (TextureUsageBits::VIDEO_DECODE | TextureUsageBits::VIDEO_ENCODE)) && !(textureDesc.usage & TextureUsageBits::VIDEO_REFERENCE_ONLY)), Result::INVALID_ARGUMENT, "'VIDEO_OUTPUT_ONLY' requires 'VIDEO_DECODE' or 'VIDEO_ENCODE' and is incompatible with 'VIDEO_REFERENCE_ONLY'");
+    NRI_RETURN_ON_FAILURE(this, !(textureDesc.usage & TextureUsageBits::HOST_TRANSFER) || (GetFormatSupport(textureDesc.format) & FormatSupportBits::HOST_COPY), Result::UNSUPPORTED, "'format' does not support 'FormatSupportBits::HOST_COPY'");
+    NRI_RETURN_ON_FAILURE(this, !(textureDesc.usage & TextureUsageBits::HOST_TRANSFER) || textureDesc.sampleNum == 1, Result::INVALID_ARGUMENT, "'TextureUsageBits::HOST_TRANSFER' is not supported for multisampled textures");
 
     Dim_t maxMipNum = GetMaxMipNum(textureDesc.width, textureDesc.height, textureDesc.depth);
     NRI_RETURN_ON_FAILURE(this, textureDesc.mipNum <= maxMipNum, Result::INVALID_ARGUMENT, "'mipNum=%u' can't be > %u", textureDesc.mipNum, maxMipNum);
@@ -1302,8 +1267,8 @@ NRI_INLINE Result DeviceVal::CreatePlacedTexture(Memory* memory, uint64_t offset
             MemoryDesc memoryDesc = {};
             m_iCoreImpl.GetTextureMemoryDesc2(m_Impl, textureDesc, memoryVal.GetMemoryLocation(), memoryDesc);
 
-            const uint64_t rangeMax = offset + memoryDesc.size;
-            const bool memorySizeIsUnknown = memoryVal.GetSize() == 0;
+            uint64_t rangeMax = offset + memoryDesc.size;
+            bool memorySizeIsUnknown = memoryVal.GetSize() == 0;
 
             NRI_RETURN_ON_FAILURE(this, !memoryDesc.mustBeDedicated || offset == 0, Result::INVALID_ARGUMENT, "'offset' must be 0 for dedicated allocation");
             NRI_RETURN_ON_FAILURE(this, memoryDesc.alignment != 0, Result::INVALID_ARGUMENT, "'alignment' is 0");
@@ -1315,7 +1280,6 @@ NRI_INLINE Result DeviceVal::CreatePlacedTexture(Memory* memory, uint64_t offset
 
     // Create
     Memory* memoryImpl = NRI_GET_IMPL(Memory, memory);
-
     Texture* textureImpl = nullptr;
     Result result = m_iCoreImpl.CreatePlacedTexture(m_Impl, memoryImpl, offset, textureDesc, textureImpl);
 
@@ -1346,8 +1310,8 @@ NRI_INLINE Result DeviceVal::CreatePlacedMicromap(Memory* memory, uint64_t offse
             MemoryDesc memoryDesc = {};
             m_iRayTracingImpl.GetMicromapMemoryDesc2(m_Impl, micromapDesc, memoryVal.GetMemoryLocation(), memoryDesc);
 
-            const uint64_t rangeMax = offset + memoryDesc.size;
-            const bool memorySizeIsUnknown = memoryVal.GetSize() == 0;
+            uint64_t rangeMax = offset + memoryDesc.size;
+            bool memorySizeIsUnknown = memoryVal.GetSize() == 0;
 
             NRI_RETURN_ON_FAILURE(this, !memoryDesc.mustBeDedicated || offset == 0, Result::INVALID_ARGUMENT, "'offset' must be 0 for dedicated allocation");
             NRI_RETURN_ON_FAILURE(this, memoryDesc.alignment != 0, Result::INVALID_ARGUMENT, "'alignment' is 0");
@@ -1359,7 +1323,6 @@ NRI_INLINE Result DeviceVal::CreatePlacedMicromap(Memory* memory, uint64_t offse
 
     // Create
     Memory* memoryImpl = NRI_GET_IMPL(Memory, memory);
-
     Micromap* micromapImpl = nullptr;
     Result result = m_iRayTracingImpl.CreatePlacedMicromap(m_Impl, memoryImpl, offset, micromapDesc, micromapImpl);
 
@@ -1412,10 +1375,8 @@ NRI_INLINE Result DeviceVal::CreatePlacedAccelerationStructure(Memory* memory, u
 
     Scratch<BottomLevelGeometryDesc> geometriesImplScratch = NRI_ALLOCATE_SCRATCH(*this, BottomLevelGeometryDesc, geometryNum);
     Scratch<BottomLevelTrianglesMicromapDesc> micromapsImplScratch = NRI_ALLOCATE_SCRATCH(*this, BottomLevelTrianglesMicromapDesc, micromapNum);
-
     BottomLevelGeometryDesc* geometriesImpl = geometriesImplScratch;
     BottomLevelTrianglesMicromapDesc* micromapsImpl = micromapsImplScratch;
-
     auto accelerationStructureDescImpl = accelerationStructureDesc;
     if (accelerationStructureDesc.type == AccelerationStructureType::BOTTOM_LEVEL) {
         accelerationStructureDescImpl.geometries = geometriesImplScratch;
@@ -1428,8 +1389,8 @@ NRI_INLINE Result DeviceVal::CreatePlacedAccelerationStructure(Memory* memory, u
             MemoryDesc memoryDesc = {};
             m_iRayTracingImpl.GetAccelerationStructureMemoryDesc2(m_Impl, accelerationStructureDescImpl, memoryVal.GetMemoryLocation(), memoryDesc);
 
-            const uint64_t rangeMax = offset + memoryDesc.size;
-            const bool memorySizeIsUnknown = memoryVal.GetSize() == 0;
+            uint64_t rangeMax = offset + memoryDesc.size;
+            bool memorySizeIsUnknown = memoryVal.GetSize() == 0;
 
             NRI_RETURN_ON_FAILURE(this, !memoryDesc.mustBeDedicated || offset == 0, Result::INVALID_ARGUMENT, "'offset' must be 0 for dedicated allocation");
             NRI_RETURN_ON_FAILURE(this, memoryDesc.alignment != 0, Result::INVALID_ARGUMENT, "'alignment' is 0");
@@ -1441,7 +1402,6 @@ NRI_INLINE Result DeviceVal::CreatePlacedAccelerationStructure(Memory* memory, u
 
     // Create
     Memory* memoryImpl = NRI_GET_IMPL(Memory, memory);
-
     AccelerationStructure* accelerationStructureImpl = nullptr;
     Result result = m_iRayTracingImpl.CreatePlacedAccelerationStructure(m_Impl, memoryImpl, offset, accelerationStructureDescImpl, accelerationStructureImpl);
 
@@ -1466,7 +1426,7 @@ NRI_INLINE Result DeviceVal::AllocateMemory(const AllocateMemoryDesc& allocateMe
     bool memoryTypeFound = false;
     {
         ExclusiveScope lock(m_Lock);
-        const auto it = m_MemoryTypeMap.find(allocateMemoryDesc.type);
+        auto it = m_MemoryTypeMap.find(allocateMemoryDesc.type);
         if (it != m_MemoryTypeMap.end()) {
             memoryLocation = it->second;
             memoryTypeFound = true;
@@ -1537,18 +1497,12 @@ NRI_INLINE void DeviceVal::CopyDescriptorRanges(const CopyDescriptorRangeDesc* c
 
         const DescriptorRangeDesc& dstRangeDesc = dstSetDesc.ranges[copyDescriptorSetDesc.dstRangeIndex];
         const DescriptorRangeDesc& srcRangeDesc = srcSetDesc.ranges[copyDescriptorSetDesc.srcRangeIndex];
-
         uint32_t descriptorNum = copyDescriptorSetDesc.descriptorNum;
-
         uint32_t dstDescriptorNum = dstSetVal.GetDescriptorNum(copyDescriptorSetDesc.dstRangeIndex);
-        NRI_RETURN_ON_FAILURE(this, copyDescriptorSetDesc.dstBaseDescriptor <= dstDescriptorNum && descriptorNum <= dstDescriptorNum - copyDescriptorSetDesc.dstBaseDescriptor, ReturnVoid(),
-            "'[%u].dstBaseDescriptor = %u + [%u].descriptorNum = %u' is greater than 'descriptorNum = %u' in the range (descriptorType=%s)",
-            i, copyDescriptorSetDesc.dstBaseDescriptor, i, descriptorNum, dstDescriptorNum, GetDescriptorTypeName(dstRangeDesc.descriptorType));
+        NRI_RETURN_ON_FAILURE(this, copyDescriptorSetDesc.dstBaseDescriptor <= dstDescriptorNum && descriptorNum <= dstDescriptorNum - copyDescriptorSetDesc.dstBaseDescriptor, ReturnVoid(), "'[%u].dstBaseDescriptor = %u + [%u].descriptorNum = %u' is greater than 'descriptorNum = %u' in the range (descriptorType=%s)", i, copyDescriptorSetDesc.dstBaseDescriptor, i, descriptorNum, dstDescriptorNum, GetDescriptorTypeName(dstRangeDesc.descriptorType));
 
         uint32_t srcDescriptorNum = srcSetVal.GetDescriptorNum(copyDescriptorSetDesc.srcRangeIndex);
-        NRI_RETURN_ON_FAILURE(this, copyDescriptorSetDesc.srcBaseDescriptor <= srcDescriptorNum && descriptorNum <= srcDescriptorNum - copyDescriptorSetDesc.srcBaseDescriptor, ReturnVoid(),
-            "'[%u].srcBaseDescriptor = %u + [%u].descriptorNum = %u' is greater than 'descriptorNum = %u' in the range (descriptorType=%s)",
-            i, copyDescriptorSetDesc.srcBaseDescriptor, i, descriptorNum, srcDescriptorNum, GetDescriptorTypeName(srcRangeDesc.descriptorType));
+        NRI_RETURN_ON_FAILURE(this, copyDescriptorSetDesc.srcBaseDescriptor <= srcDescriptorNum && descriptorNum <= srcDescriptorNum - copyDescriptorSetDesc.srcBaseDescriptor, ReturnVoid(), "'[%u].srcBaseDescriptor = %u + [%u].descriptorNum = %u' is greater than 'descriptorNum = %u' in the range (descriptorType=%s)", i, copyDescriptorSetDesc.srcBaseDescriptor, i, descriptorNum, srcDescriptorNum, GetDescriptorTypeName(srcRangeDesc.descriptorType));
 
         auto& copyDescriptorSetDescImpl = copyDescriptorSetDescsImpl[i];
         copyDescriptorSetDescImpl = copyDescriptorSetDesc;
@@ -1570,7 +1524,6 @@ NRI_INLINE void DeviceVal::UpdateDescriptorRanges(const UpdateDescriptorRangeDes
 
     Scratch<UpdateDescriptorRangeDesc> updateDescriptorRangeDescsImpl = NRI_ALLOCATE_SCRATCH(*this, UpdateDescriptorRangeDesc, updateDescriptorRangeDescNum);
     Scratch<Descriptor*> descriptorsImpl = NRI_ALLOCATE_SCRATCH(*this, Descriptor*, descriptorNum);
-
     size_t descriptorOffset = 0;
     for (uint32_t i = 0; i < updateDescriptorRangeDescNum; i++) {
         const UpdateDescriptorRangeDesc& updateDescriptorRangeDesc = updateDescriptorRangeDescs[i];
@@ -1587,9 +1540,7 @@ NRI_INLINE void DeviceVal::UpdateDescriptorRanges(const UpdateDescriptorRangeDes
 
         NRI_RETURN_ON_FAILURE(this, updateDescriptorRangeDesc.descriptorNum != 0, ReturnVoid(), "'[%u].descriptorNum' is 0", i);
         NRI_RETURN_ON_FAILURE(this, updateDescriptorRangeDesc.descriptors != nullptr, ReturnVoid(), "'[%u].descriptors' is NULL", i);
-        NRI_RETURN_ON_FAILURE(this, updateDescriptorRangeDesc.baseDescriptor <= rangeDescriptorNum && updateDescriptorRangeDesc.descriptorNum <= rangeDescriptorNum - updateDescriptorRangeDesc.baseDescriptor, ReturnVoid(),
-            "'[%u].baseDescriptor = %u + [%u].descriptorNum = %u' is greater than 'descriptorNum = %u' in the range (descriptorType=%s)",
-            i, updateDescriptorRangeDesc.baseDescriptor, i, updateDescriptorRangeDesc.descriptorNum, rangeDescriptorNum, GetDescriptorTypeName(rangeDesc.descriptorType));
+        NRI_RETURN_ON_FAILURE(this, updateDescriptorRangeDesc.baseDescriptor <= rangeDescriptorNum && updateDescriptorRangeDesc.descriptorNum <= rangeDescriptorNum - updateDescriptorRangeDesc.baseDescriptor, ReturnVoid(), "'[%u].baseDescriptor = %u + [%u].descriptorNum = %u' is greater than 'descriptorNum = %u' in the range (descriptorType=%s)", i, updateDescriptorRangeDesc.baseDescriptor, i, updateDescriptorRangeDesc.descriptorNum, rangeDescriptorNum, GetDescriptorTypeName(rangeDesc.descriptorType));
 
         auto& updateDescriptorRangeDescImpl = updateDescriptorRangeDescsImpl[i];
         updateDescriptorRangeDescImpl = updateDescriptorRangeDesc;
@@ -1597,7 +1548,6 @@ NRI_INLINE void DeviceVal::UpdateDescriptorRanges(const UpdateDescriptorRangeDes
         updateDescriptorRangeDescImpl.descriptors = descriptorsImpl + descriptorOffset;
 
         DescriptorType descriptorType = rangeDesc.descriptorType;
-
         Descriptor** descriptors = (Descriptor**)updateDescriptorRangeDescImpl.descriptors;
         for (uint32_t j = 0; j < updateDescriptorRangeDesc.descriptorNum; j++) {
             const DescriptorVal* descriptorVal = (DescriptorVal*)updateDescriptorRangeDesc.descriptors[j];
@@ -1628,7 +1578,6 @@ NRI_INLINE Result DeviceVal::CreateSwapChain(const SwapChainVKDesc& swapChainVKD
     swapChain = nullptr;
 
     NRI_RETURN_ON_FAILURE(this, m_IsExtSupported.swapChain, Result::UNSUPPORTED, "Swap chains are not supported");
-
     NRI_RETURN_ON_FAILURE(this, swapChainVKDesc.vkSwapChain != 0, Result::INVALID_ARGUMENT, "'vkSwapChain' is NULL");
     NRI_RETURN_ON_FAILURE(this, swapChainVKDesc.queue != nullptr, Result::INVALID_ARGUMENT, "'queue' is NULL");
     NRI_RETURN_ON_FAILURE(this, nriConvertVKFormatToNRI(swapChainVKDesc.vkFormat) != Format::UNKNOWN, Result::INVALID_ARGUMENT, "'vkFormat' is invalid");
@@ -1639,7 +1588,7 @@ NRI_INLINE Result DeviceVal::CreateSwapChain(const SwapChainVKDesc& swapChainVKD
     NRI_RETURN_ON_FAILURE(this, (swapChainVKDesc.flags & SwapChainBits::WAITABLE) == 0 || m_Desc.features.waitableSwapChain, Result::INVALID_ARGUMENT, "'features.waitableSwapChain' is false");
     NRI_RETURN_ON_FAILURE(this, (swapChainVKDesc.flags & SwapChainBits::ALLOW_LOW_LATENCY) == 0 || m_Desc.features.lowLatency, Result::INVALID_ARGUMENT, "'features.lowLatency' is false");
 
-    const QueueType queueType = ((const QueueVal*)swapChainVKDesc.queue)->GetType();
+    QueueType queueType = ((const QueueVal*)swapChainVKDesc.queue)->GetType();
     NRI_RETURN_ON_FAILURE(this, queueType == QueueType::GRAPHICS || queueType == QueueType::COMPUTE, Result::INVALID_ARGUMENT, "'queue' must be GRAPHICS or COMPUTE");
     NRI_RETURN_ON_FAILURE(this, queueType != QueueType::COMPUTE || m_Desc.features.presentFromCompute, Result::INVALID_ARGUMENT, "'features.presentFromCompute' is false");
 
@@ -1702,7 +1651,7 @@ NRI_INLINE Result DeviceVal::CreateBuffer(const BufferVKDesc& bufferVKDesc, Buff
     NRI_RETURN_ON_FAILURE(this, bufferVKDesc.size > 0, Result::INVALID_ARGUMENT, "'size' is 0");
 
     // Sparse: "VK_BUFFER_CREATE_SPARSE_RESIDENCY_BIT" (0x2) with "SPARSE_BINDING" (0x1) and "SPARSE_ALIASED" (0x4)
-    const bool isSparse = bufferVKDesc.vkBufferCreateFlags & 0x2;
+    bool isSparse = bufferVKDesc.vkBufferCreateFlags & 0x2;
     NRI_RETURN_ON_FAILURE(this, !isSparse || GetDesc().tiers.sparseResources, Result::UNSUPPORTED, "'tiers.sparseResources' is 0");
     NRI_RETURN_ON_FAILURE(this, !isSparse || (bufferVKDesc.vkBufferCreateFlags & 0x7) == 0x7, Result::INVALID_ARGUMENT, "'vkBufferCreateFlags' with sparse residency must have sparse binding and aliasing too");
 
@@ -1727,7 +1676,7 @@ NRI_INLINE Result DeviceVal::CreateTexture(const TextureVKDesc& textureVKDesc, T
     NRI_RETURN_ON_FAILURE(this, textureVKDesc.layerNum > 0, Result::INVALID_ARGUMENT, "'layerNum' is 0");
 
     // Sparse: "VK_IMAGE_CREATE_SPARSE_RESIDENCY_BIT" (0x2) with "SPARSE_BINDING" (0x1) and "SPARSE_ALIASED" (0x4), without "2D_ARRAY_COMPATIBLE" (0x20)
-    const bool isSparse = textureVKDesc.vkImageCreateFlags & 0x2;
+    bool isSparse = textureVKDesc.vkImageCreateFlags & 0x2;
     NRI_RETURN_ON_FAILURE(this, !isSparse || GetDesc().tiers.sparseResources, Result::UNSUPPORTED, "'tiers.sparseResources' is 0");
     NRI_RETURN_ON_FAILURE(this, !isSparse || ((textureVKDesc.vkImageCreateFlags & 0x27) == 0x7), Result::INVALID_ARGUMENT, "'vkImageCreateFlags' with sparse residency must have sparse binding and aliasing too, and no 2D array compatibility");
     NRI_RETURN_ON_FAILURE(this, textureVKDesc.mipNum > 0, Result::INVALID_ARGUMENT, "'mipNum' is 0");
@@ -1896,7 +1845,7 @@ NRI_INLINE Result DeviceVal::CreateSwapChain(const SwapChainD3D12Desc& swapChain
 NRI_INLINE Result DeviceVal::CreateCommandBuffer(const CommandBufferD3D12Desc& commandBufferD3D12Desc, CommandBuffer*& commandBuffer) {
     NRI_RETURN_ON_FAILURE(this, commandBufferD3D12Desc.d3d12CommandList != nullptr, Result::INVALID_ARGUMENT, "'d3d12CommandList' is NULL");
 
-    const QueueType queueType = GetQueueTypeD3D12(commandBufferD3D12Desc.d3d12CommandList->GetType());
+    QueueType queueType = GetQueueTypeD3D12(commandBufferD3D12Desc.d3d12CommandList->GetType());
     NRI_RETURN_ON_FAILURE(this, queueType != QueueType::MAX_NUM, Result::INVALID_ARGUMENT, "'d3d12CommandList' has an unsupported command list type");
 
     CommandBuffer* commandBufferImpl = nullptr;
@@ -1957,8 +1906,7 @@ NRI_INLINE Result DeviceVal::CreateMemory(const MemoryD3D12Desc& memoryD3D12Desc
 
     Memory* memoryImpl = nullptr;
     Result result = m_iWrapperD3D12Impl.CreateMemoryD3D12(m_Impl, memoryD3D12Desc, memoryImpl);
-
-    const uint64_t size = GetMemorySizeD3D12(memoryD3D12Desc);
+    uint64_t size = GetMemorySizeD3D12(memoryD3D12Desc);
 
     memory = nullptr;
     if (result == Result::SUCCESS)
@@ -2080,8 +2028,7 @@ NRI_INLINE Result DeviceVal::CreatePipeline(const RayTracingPipelineDesc& rayTra
         NRI_RETURN_ON_FAILURE(this, IsRayTracingShaderStageValid(shaderDesc.stage, StageBits::RAY_TRACING_SHADERS), Result::INVALID_ARGUMENT, "'shaderLibrary->shaders[%u].stage' must include only 1 ray tracing shader stage", i);
     }
 
-    const uint32_t generalStages = (uint32_t)(StageBits::RAYGEN_SHADER | StageBits::MISS_SHADER | StageBits::CALLABLE_SHADER);
-
+    uint32_t generalStages = (uint32_t)(StageBits::RAYGEN_SHADER | StageBits::MISS_SHADER | StageBits::CALLABLE_SHADER);
     for (uint32_t i = 0; i < rayTracingPipelineDesc.shaderGroupNum; i++) {
         uint32_t stages = 0;
         uint32_t shaderNum = 0;
@@ -2092,7 +2039,7 @@ NRI_INLINE Result DeviceVal::CreatePipeline(const RayTracingPipelineDesc& rayTra
 
             NRI_RETURN_ON_FAILURE(this, index <= shaderLibrary.shaderNum, Result::INVALID_ARGUMENT, "'shaderGroups[%u].shaderIndices' is out of range", i);
 
-            const uint32_t stage = (uint32_t)shaderLibrary.shaders[index - 1].stage;
+            uint32_t stage = (uint32_t)shaderLibrary.shaders[index - 1].stage;
             NRI_RETURN_ON_FAILURE(this, !(stages & stage), Result::INVALID_ARGUMENT, "'shaderGroups[%u]' has more than one shader of a stage", i);
             stages |= stage;
             shaderNum++;
@@ -2176,10 +2123,8 @@ NRI_INLINE Result DeviceVal::CreateAccelerationStructure(const AccelerationStruc
 
     Scratch<BottomLevelGeometryDesc> geometriesImplScratch = NRI_ALLOCATE_SCRATCH(*this, BottomLevelGeometryDesc, geometryNum);
     Scratch<BottomLevelTrianglesMicromapDesc> micromapsImplScratch = NRI_ALLOCATE_SCRATCH(*this, BottomLevelTrianglesMicromapDesc, micromapNum);
-
     BottomLevelGeometryDesc* geometriesImpl = geometriesImplScratch;
     BottomLevelTrianglesMicromapDesc* micromapsImpl = micromapsImplScratch;
-
     auto accelerationStructureDescImpl = accelerationStructureDesc;
     if (accelerationStructureDesc.type == AccelerationStructureType::BOTTOM_LEVEL) {
         accelerationStructureDescImpl.geometries = geometriesImplScratch;
@@ -2220,8 +2165,8 @@ NRI_INLINE Result DeviceVal::BindBufferMemory(const BindBufferMemoryDesc* bindBu
             MemoryDesc memoryDesc = {};
             m_iCoreImpl.GetBufferMemoryDesc(*bufferVal.GetImpl(), memoryVal.GetMemoryLocation(), memoryDesc);
 
-            const uint64_t rangeMax = bindBufferMemoryDesc.memoryOffset + memoryDesc.size;
-            const bool memorySizeIsUnknown = memoryVal.GetSize() == 0;
+            uint64_t rangeMax = bindBufferMemoryDesc.memoryOffset + memoryDesc.size;
+            bool memorySizeIsUnknown = memoryVal.GetSize() == 0;
 
             NRI_RETURN_ON_FAILURE(this, !memoryDesc.mustBeDedicated || bindBufferMemoryDesc.memoryOffset == 0, Result::INVALID_ARGUMENT, "'[%u].memoryOffset' must be 0 for dedicated allocation", i);
             NRI_RETURN_ON_FAILURE(this, memoryDesc.alignment != 0, Result::INVALID_ARGUMENT, "'[%u].alignment' is 0", i);
@@ -2265,8 +2210,8 @@ NRI_INLINE Result DeviceVal::BindTextureMemory(const BindTextureMemoryDesc* bind
             MemoryDesc memoryDesc = {};
             m_iCoreImpl.GetTextureMemoryDesc(*textureVal.GetImpl(), memoryVal.GetMemoryLocation(), memoryDesc);
 
-            const uint64_t rangeMax = bindTextureMemoryDesc.memoryOffset + memoryDesc.size;
-            const bool memorySizeIsUnknown = memoryVal.GetSize() == 0;
+            uint64_t rangeMax = bindTextureMemoryDesc.memoryOffset + memoryDesc.size;
+            bool memorySizeIsUnknown = memoryVal.GetSize() == 0;
 
             NRI_RETURN_ON_FAILURE(this, !memoryDesc.mustBeDedicated || bindTextureMemoryDesc.memoryOffset == 0, Result::INVALID_ARGUMENT, "'[%u].memoryOffset' must be 0 for dedicated allocation", i);
             NRI_RETURN_ON_FAILURE(this, memoryDesc.alignment != 0, Result::INVALID_ARGUMENT, "'[%u].alignment' is 0", i);
@@ -2309,8 +2254,8 @@ NRI_INLINE Result DeviceVal::BindMicromapMemory(const BindMicromapMemoryDesc* bi
             MemoryDesc memoryDesc = {};
             m_iRayTracingImpl.GetMicromapMemoryDesc(*micromapVal.GetImpl(), memoryVal.GetMemoryLocation(), memoryDesc);
 
-            const uint64_t rangeMax = bindMicromapMemoryDesc.memoryOffset + memoryDesc.size;
-            const bool memorySizeIsUnknown = memoryVal.GetSize() == 0;
+            uint64_t rangeMax = bindMicromapMemoryDesc.memoryOffset + memoryDesc.size;
+            bool memorySizeIsUnknown = memoryVal.GetSize() == 0;
 
             NRI_RETURN_ON_FAILURE(this, !memoryDesc.mustBeDedicated || bindMicromapMemoryDesc.memoryOffset == 0, Result::INVALID_ARGUMENT, "'[%u].memoryOffset' must be 0 for dedicated allocation", i);
             NRI_RETURN_ON_FAILURE(this, memoryDesc.alignment != 0, Result::INVALID_ARGUMENT, "'[%u].alignment' is 0", i);
@@ -2353,8 +2298,8 @@ NRI_INLINE Result DeviceVal::BindAccelerationStructureMemory(const BindAccelerat
             MemoryDesc memoryDesc = {};
             m_iRayTracingImpl.GetAccelerationStructureMemoryDesc(*accelerationStructureVal.GetImpl(), memoryVal.GetMemoryLocation(), memoryDesc);
 
-            const uint64_t rangeMax = srcDesc.memoryOffset + memoryDesc.size;
-            const bool memorySizeIsUnknown = memoryVal.GetSize() == 0;
+            uint64_t rangeMax = srcDesc.memoryOffset + memoryDesc.size;
+            bool memorySizeIsUnknown = memoryVal.GetSize() == 0;
 
             NRI_RETURN_ON_FAILURE(this, !memoryDesc.mustBeDedicated || srcDesc.memoryOffset == 0, Result::INVALID_ARGUMENT, "'[%u].memoryOffset' must be 0 for dedicated allocation", i);
             NRI_RETURN_ON_FAILURE(this, memoryDesc.alignment != 0, Result::INVALID_ARGUMENT, "'[%u].alignment' is 0", i);

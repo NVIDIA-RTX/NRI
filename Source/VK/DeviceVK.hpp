@@ -86,11 +86,10 @@ static inline uint32_t NextPow2(uint32_t n) {
 }
 
 static inline uint8_t GetMemoryTypeScore(MemoryLocation memoryLocation, VkMemoryPropertyFlags flags) {
-    const bool isDeviceLocal = flags & VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT;
-    const bool isHostVisible = flags & VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT;
-    const bool isHostCoherent = flags & VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
-    const bool isHostCached = flags & VK_MEMORY_PROPERTY_HOST_CACHED_BIT;
-
+    bool isDeviceLocal = flags & VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT;
+    bool isHostVisible = flags & VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT;
+    bool isHostCoherent = flags & VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
+    bool isHostCached = flags & VK_MEMORY_PROPERTY_HOST_CACHED_BIT;
     switch (memoryLocation) {
         case MemoryLocation::DEVICE:
             return !isHostVisible;
@@ -314,7 +313,7 @@ static VkBool32 VKAPI_PTR MessageCallback(VkDebugUtilsMessageSeverityFlagBitsEXT
         // Validation Information: [ WARNING-CreateInstance-status-message ] vkCreateInstance(): Khronos Validation Layer Active ...
         if (messageId == 601872502)
             return VK_FALSE;
-        // Validation Warning: [ VALIDATION-SETTINGS ] vkCreateInstance(): DebugPrintf logs to the Information message severity, enabling Information level logging otherwise the message will not be seen.
+        // Validation Warning: [ VALIDATION-SETTINGS ] vkCreateInstance(): DebugPrintf logs to the Information message severity, enabling Information level logging otherwise the message will not be seen
         if (messageId == 2132353751)
             return VK_FALSE;
         // Validation Warning: [ WARNING-DEBUG-PRINTF ] Internal Warning: Setting VkPhysicalDeviceVulkan12Properties::maxUpdateAfterBindDescriptorsInAllPools to 32
@@ -339,7 +338,7 @@ static VkBool32 VKAPI_PTR MessageCallback(VkDebugUtilsMessageSeverityFlagBitsEXT
 }
 
 static uint32_t GetVideoCodecNum(VkVideoCodecOperationFlagsKHR videoCodecOperations, bool decode) {
-    const VkVideoCodecOperationFlagsKHR mask = decode ? VIDEO_DECODE_CODEC_OPERATION_MASK : VIDEO_ENCODE_CODEC_OPERATION_MASK;
+    VkVideoCodecOperationFlagsKHR mask = decode ? VIDEO_DECODE_CODEC_OPERATION_MASK : VIDEO_ENCODE_CODEC_OPERATION_MASK;
     videoCodecOperations &= mask;
 
     uint32_t num = 0;
@@ -879,6 +878,7 @@ Result DeviceVK::Create(const DeviceCreationDesc& desc, const DeviceCreationVKDe
     // Queue family indices
     std::array<uint32_t, (size_t)QueueType::MAX_NUM> queueFamilyIndices = {};
     queueFamilyIndices.fill(INVALID_FAMILY_INDEX);
+
     if (isWrapper) {
         for (uint32_t i = 0; i < descVK.queueFamilyNum; i++) {
             const QueueFamilyVKDesc& queueFamilyVKDesc = descVK.queueFamilies[i];
@@ -893,7 +893,7 @@ Result DeviceVK::Create(const DeviceCreationDesc& desc, const DeviceCreationVKDe
         std::array<uint32_t, (size_t)QueueType::MAX_NUM> scores = {};
         for (uint32_t i = 0; i < familyNum; i++) {
             const VkQueueFamilyProperties& familyProps = familyProps2[i].queueFamilyProperties;
-            const VkVideoCodecOperationFlagsKHR videoCodecOperations = familyVideoProps[i].videoCodecOperations;
+            VkVideoCodecOperationFlagsKHR videoCodecOperations = familyVideoProps[i].videoCodecOperations;
 
             QueueFamilyProps props = {};
             props.queueCount = familyProps.queueCount;
@@ -940,9 +940,9 @@ Result DeviceVK::Create(const DeviceCreationDesc& desc, const DeviceCreationVKDe
     { // Video codec operations enabled on the device
         VkVideoCodecOperationFlagsKHR enabledDecodeCodecOperations = 0;
         VkVideoCodecOperationFlagsKHR enabledEncodeCodecOperations = 0;
-        const bool isVideoQueueEnabled = IsExtensionSupported(VK_KHR_VIDEO_QUEUE_EXTENSION_NAME, desiredDeviceExts);
-        const bool isVideoDecodeQueueEnabled = isVideoQueueEnabled && IsExtensionSupported(VK_KHR_VIDEO_DECODE_QUEUE_EXTENSION_NAME, desiredDeviceExts);
-        const bool isVideoEncodeQueueEnabled = isVideoQueueEnabled && IsExtensionSupported(VK_KHR_VIDEO_ENCODE_QUEUE_EXTENSION_NAME, desiredDeviceExts);
+        bool isVideoQueueEnabled = IsExtensionSupported(VK_KHR_VIDEO_QUEUE_EXTENSION_NAME, desiredDeviceExts);
+        bool isVideoDecodeQueueEnabled = isVideoQueueEnabled && IsExtensionSupported(VK_KHR_VIDEO_DECODE_QUEUE_EXTENSION_NAME, desiredDeviceExts);
+        bool isVideoEncodeQueueEnabled = isVideoQueueEnabled && IsExtensionSupported(VK_KHR_VIDEO_ENCODE_QUEUE_EXTENSION_NAME, desiredDeviceExts);
 
         if (isVideoDecodeQueueEnabled && IsExtensionSupported(VK_KHR_VIDEO_DECODE_H264_EXTENSION_NAME, desiredDeviceExts))
             enabledDecodeCodecOperations |= VK_VIDEO_CODEC_OPERATION_DECODE_H264_BIT_KHR;
@@ -1094,10 +1094,10 @@ Result DeviceVK::Create(const DeviceCreationDesc& desc, const DeviceCreationVKDe
     m_IsSupported.maintenance10 = Maintenance10Features.maintenance10;
     m_IsSupported.deviceAddress = features12.bufferDeviceAddress;
     m_IsSupported.dynamicRendering = features13.dynamicRendering;
-    m_IsSupported.storeOpNone = (m_MinorVersion >= 3 && !unknownFeatures) ||
-        IsExtensionSupported(VK_KHR_DYNAMIC_RENDERING_EXTENSION_NAME, desiredDeviceExts) ||
-        IsExtensionSupported(VK_KHR_LOAD_STORE_OP_NONE_EXTENSION_NAME, desiredDeviceExts) ||
-        IsExtensionSupported(VK_EXT_LOAD_STORE_OP_NONE_EXTENSION_NAME, desiredDeviceExts);
+    m_IsSupported.storeOpNone = (m_MinorVersion >= 3 && !unknownFeatures)
+        || IsExtensionSupported(VK_KHR_DYNAMIC_RENDERING_EXTENSION_NAME, desiredDeviceExts)
+        || IsExtensionSupported(VK_KHR_LOAD_STORE_OP_NONE_EXTENSION_NAME, desiredDeviceExts)
+        || IsExtensionSupported(VK_EXT_LOAD_STORE_OP_NONE_EXTENSION_NAME, desiredDeviceExts);
     m_IsSupported.copyCommands2 = (m_MinorVersion > 2 && !unknownFeatures) || IsExtensionSupported(VK_KHR_COPY_COMMANDS_2_EXTENSION_NAME, desiredDeviceExts);
     m_IsSupported.synchronization2 = features13.synchronization2;
     m_IsSupported.swapChainMutableFormat = IsExtensionSupported(VK_KHR_SWAPCHAIN_MUTABLE_FORMAT_EXTENSION_NAME, desiredDeviceExts);
@@ -1201,12 +1201,12 @@ Result DeviceVK::Create(const DeviceCreationDesc& desc, const DeviceCreationVKDe
 
     // Create queues
     memset(m_Desc.adapterDesc.queueNum, 0, sizeof(m_Desc.adapterDesc.queueNum)); // patch to reflect available queues
+
     if (isWrapper) {
         for (uint32_t i = 0; i < descVK.queueFamilyNum; i++) {
             const QueueFamilyVKDesc& queueFamilyVKDesc = descVK.queueFamilies[i];
             auto& queueFamily = m_QueueFamilies[(size_t)queueFamilyVKDesc.queueType];
             uint32_t queueFamilyIndex = queueFamilyIndices[(size_t)queueFamilyVKDesc.queueType];
-
             if (queueFamilyIndex != INVALID_FAMILY_INDEX) {
                 for (uint32_t j = 0; j < queueFamilyVKDesc.queueNum; j++) {
                     VkDeviceQueueInfo2 queueInfo = {VK_STRUCTURE_TYPE_DEVICE_QUEUE_INFO_2};
@@ -1232,7 +1232,6 @@ Result DeviceVK::Create(const DeviceCreationDesc& desc, const DeviceCreationVKDe
             const QueueFamilyDesc& queueFamilyDesc = desc.queueFamilies[i];
             auto& queueFamily = m_QueueFamilies[(size_t)queueFamilyDesc.queueType];
             uint32_t queueFamilyIndex = queueFamilyIndices[(size_t)queueFamilyDesc.queueType];
-
             if (queueFamilyIndex != INVALID_FAMILY_INDEX) {
                 for (uint32_t j = 0; j < queueFamilyDesc.queueNum; j++) {
                     VkDeviceQueueInfo2 queueInfo = {VK_STRUCTURE_TYPE_DEVICE_QUEUE_INFO_2};
@@ -1256,7 +1255,7 @@ Result DeviceVK::Create(const DeviceCreationDesc& desc, const DeviceCreationVKDe
     }
 
     { // Desc
-        // Device properties
+      // Device properties
         VkPhysicalDeviceProperties2 props = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2};
         PNEXTCHAIN_SET(props.pNext);
 
@@ -1394,7 +1393,7 @@ Result DeviceVK::Create(const DeviceCreationDesc& desc, const DeviceCreationVKDe
         // VUID-VkCopyBufferToImageInfo2-dstImage-07978: If "dstImage" has a depth/stencil format,
         //      "bufferOffset" must be a multiple of 4
         // Least Common Multiple stride across all formats except 12-byte formats: 1, 2, 4, 8, 16
-        // Per-format copy paths additionally align to the texel block size.
+        // Per-format copy paths additionally align to the texel block size
         constexpr uint32_t leastCommonMultipleStrideAccrossAllFormats = 16;
 
         m_Desc.memoryAlignment.uploadBufferTextureRow = (uint32_t)limits.optimalBufferCopyRowPitchAlignment;
@@ -1431,6 +1430,7 @@ Result DeviceVK::Create(const DeviceCreationDesc& desc, const DeviceCreationVKDe
             TextureVK tex(*this);
             tex.Create(texDesc);
             tex.GetMemoryDesc(MemoryLocation::DEVICE, memoryDesc);
+
             uint32_t textureAlignment = memoryDesc.alignment;
 
             // 4. Large MSAA texture
@@ -1443,6 +1443,7 @@ Result DeviceVK::Create(const DeviceCreationDesc& desc, const DeviceCreationVKDe
             TextureVK texMs(*this);
             texMs.Create(texDesc);
             texMs.GetMemoryDesc(MemoryLocation::DEVICE, memoryDesc);
+
             uint32_t multisampleTextureAlignment = memoryDesc.alignment;
 
             // Final
@@ -1456,10 +1457,10 @@ Result DeviceVK::Create(const DeviceCreationDesc& desc, const DeviceCreationVKDe
         m_Desc.pipelineLayout.rootSamplerMaxNum = props14.maxPushDescriptors;
 
         if (m_IsSupported.descriptorHeap) {
-            const uint64_t resourceStride = std::max(DescriptorHeapProps.imageDescriptorSize, DescriptorHeapProps.bufferDescriptorSize);
-            const uint64_t resourceSize = DescriptorHeapProps.maxResourceHeapSize - DescriptorHeapProps.minResourceHeapReservedRange;
-            const uint64_t samplerSize = DescriptorHeapProps.maxSamplerHeapSize - DescriptorHeapProps.minSamplerHeapReservedRangeWithEmbedded;
-            const uint64_t rootDescriptorMaxNum = DescriptorHeapProps.maxPushDataSize / sizeof(uint64_t);
+            uint64_t resourceStride = std::max(DescriptorHeapProps.imageDescriptorSize, DescriptorHeapProps.bufferDescriptorSize);
+            uint64_t resourceSize = DescriptorHeapProps.maxResourceHeapSize - DescriptorHeapProps.minResourceHeapReservedRange;
+            uint64_t samplerSize = DescriptorHeapProps.maxSamplerHeapSize - DescriptorHeapProps.minSamplerHeapReservedRangeWithEmbedded;
+            uint64_t rootDescriptorMaxNum = DescriptorHeapProps.maxPushDataSize / sizeof(uint64_t);
 
             m_Desc.descriptorHeap.resourceMaxNum = (uint32_t)std::min(resourceSize / resourceStride, (uint64_t)UINT32_MAX);
             m_Desc.descriptorHeap.samplerMaxNum = (uint32_t)std::min(samplerSize / DescriptorHeapProps.samplerDescriptorSize, (uint64_t)UINT32_MAX);
@@ -1552,7 +1553,7 @@ Result DeviceVK::Create(const DeviceCreationDesc& desc, const DeviceCreationVKDe
         m_Desc.shaderStage.mesh.outputPrimitiveMaxNum = MeshShaderProps.maxMeshOutputPrimitives;
         m_Desc.shaderStage.mesh.outputComponentMaxNum = MeshShaderProps.maxMeshOutputComponents;
 
-        const bool isShaderExecutionReorderingSupported = RayTracingPipelineFeatures.rayTracingPipeline && RayTracingInvocationReorderFeatures.rayTracingInvocationReorder;
+        bool isShaderExecutionReorderingSupported = RayTracingPipelineFeatures.rayTracingPipeline && RayTracingInvocationReorderFeatures.rayTracingInvocationReorder;
         m_Desc.shaderStage.rayTracing.shaderGroupIdentifierSize = RayTracingPipelineProps.shaderGroupHandleSize;
         m_Desc.shaderStage.rayTracing.shaderBindingTableMaxStride = RayTracingPipelineProps.maxShaderGroupStride;
         m_Desc.shaderStage.rayTracing.shaderBindingTableMaxHitGroupRecordIndex = isShaderExecutionReorderingSupported ? RayTracingInvocationReorderProps.maxShaderBindingTableRecordIndex : 0;
@@ -1661,7 +1662,13 @@ Result DeviceVK::Create(const DeviceCreationDesc& desc, const DeviceCreationVKDe
         // Require standard block shapes so NRI tiles match across backends
         const VkPhysicalDeviceSparseProperties& sparseProps = props.properties.sparseProperties;
 
-        if (!unknownFeatures && IsSparseBindingFamily(queueFamilyIndices[(size_t)QueueType::GRAPHICS]) && features.features.sparseBinding && features.features.sparseResidencyBuffer && features.features.sparseResidencyImage2D && features.features.sparseResidencyAliased && sparseProps.residencyStandard2DBlockShape)
+        if (!unknownFeatures
+            && IsSparseBindingFamily(queueFamilyIndices[(size_t)QueueType::GRAPHICS])
+            && features.features.sparseBinding
+            && features.features.sparseResidencyBuffer
+            && features.features.sparseResidencyImage2D
+            && features.features.sparseResidencyAliased
+            && sparseProps.residencyStandard2DBlockShape)
             m_Desc.tiers.sparseResources = 1;
 
         if ((m_Desc.tiers.sparseResources == 1) && sparseProps.residencyNonResidentStrict && features.features.shaderResourceResidency && features.features.shaderResourceMinLod)
@@ -1725,7 +1732,11 @@ Result DeviceVK::Create(const DeviceCreationDesc& desc, const DeviceCreationVKDe
         m_Desc.features.waitableSwapChain = m_Desc.features.swapChain != 0 && PresentId2Features.presentId2 != 0 && PresentWait2Features.presentWait2 != 0;
         m_Desc.features.resizableSwapChain = m_Desc.features.swapChain != 0 && m_IsSupported.swapChainMaintenance1 != 0;
         m_Desc.features.latestReadySwapChain = m_Desc.features.swapChain != 0 && m_IsSupported.fifoLatestReady != 0;
-        m_Desc.features.presentTiming = m_Desc.features.swapChain != 0 && PresentTimingFeatures.presentTiming != 0 && PresentId2Features.presentId2 != 0 && IsExtensionSupported(VK_KHR_CALIBRATED_TIMESTAMPS_EXTENSION_NAME, desiredDeviceExts) && m_CalibratedTimestampCPUTimeDomain != VK_TIME_DOMAIN_DEVICE_KHR;
+        m_Desc.features.presentTiming = m_Desc.features.swapChain != 0
+            && PresentTimingFeatures.presentTiming != 0
+            && PresentId2Features.presentId2 != 0
+            && IsExtensionSupported(VK_KHR_CALIBRATED_TIMESTAMPS_EXTENSION_NAME, desiredDeviceExts)
+            && m_CalibratedTimestampCPUTimeDomain != VK_TIME_DOMAIN_DEVICE_KHR;
         m_Desc.features.layerBasedMultiview = features11.multiview;
         m_Desc.features.textureCompressionBC = features.features.textureCompressionBC;
         m_Desc.features.textureCompressionETC2 = features.features.textureCompressionETC2;
@@ -1756,8 +1767,8 @@ Result DeviceVK::Create(const DeviceCreationDesc& desc, const DeviceCreationVKDe
                 return bits;
             };
 
-            const ResolveOpBits depthOps = m_IsSupported.maintenance10 ? toResolveOpBits(props12.supportedDepthResolveModes) : ResolveOpBits::NONE;
-            const ResolveOpBits stencilOps = m_IsSupported.maintenance10 ? (ResolveOpBits)(toResolveOpBits(props12.supportedStencilResolveModes) & ~ResolveOpBits::AVERAGE) : ResolveOpBits::NONE;
+            ResolveOpBits depthOps = m_IsSupported.maintenance10 ? toResolveOpBits(props12.supportedDepthResolveModes) : ResolveOpBits::NONE;
+            ResolveOpBits stencilOps = m_IsSupported.maintenance10 ? (ResolveOpBits)(toResolveOpBits(props12.supportedStencilResolveModes) & ~ResolveOpBits::AVERAGE) : ResolveOpBits::NONE;
 
             // Attachments: integer color formats require "SAMPLE_ZERO", which legacy render passes can't express
             m_Desc.resolve.attachment.color = ResolveOpBits::AVERAGE;
@@ -1766,7 +1777,7 @@ Result DeviceVK::Create(const DeviceCreationDesc& desc, const DeviceCreationVKDe
             m_Desc.resolve.attachment.stencil = stencilOps;
 
             // "CmdResolveTexture": resolve modes require "vkCmdResolveImage2" ("copyCommands2") and "maintenance10"
-            const bool isModeSupported = m_IsSupported.maintenance10 && m_IsSupported.copyCommands2;
+            bool isModeSupported = m_IsSupported.maintenance10 && m_IsSupported.copyCommands2;
             m_Desc.resolve.command.color = ResolveOpBits::AVERAGE;
             m_Desc.resolve.command.colorInteger = isModeSupported ? ResolveOpBits::SAMPLE_ZERO : ResolveOpBits::NONE;
             m_Desc.resolve.command.depth = isModeSupported ? depthOps : ResolveOpBits::NONE;
@@ -1783,7 +1794,7 @@ Result DeviceVK::Create(const DeviceCreationDesc& desc, const DeviceCreationVKDe
         m_Desc.features.geometryShader = features.features.geometryShader != 0;
         m_Desc.features.meshShader = MeshShaderFeatures.meshShader != 0 && MeshShaderFeatures.taskShader != 0;
 
-        // Remove unavailable shader stages from umbrella masks and explicit visibility masks.
+        // Remove unavailable shader stages from umbrella masks and explicit visibility masks
         if (!features.features.tessellationShader) {
             m_SupportedShaderStages &= ~StageBits::TESSELLATION_SHADERS;
             m_UnsupportedPipelineStages |= VK_PIPELINE_STAGE_2_TESSELLATION_CONTROL_SHADER_BIT | VK_PIPELINE_STAGE_2_TESSELLATION_EVALUATION_SHADER_BIT;
@@ -1834,19 +1845,20 @@ Result DeviceVK::Create(const DeviceCreationDesc& desc, const DeviceCreationVKDe
         m_Desc.features.nonConstantBufferRootDescriptorOffset = true;
         m_Desc.features.mutableDescriptorType = MutableDescriptorTypeFeatures.mutableDescriptorType;
         m_Desc.features.descriptorHeap = m_IsSupported.descriptorHeap;
-        m_Desc.features.video = m_IsSupported.videoMaintenance1 && (m_Desc.adapterDesc.queueNum[(size_t)QueueType::VIDEO_DECODE] != 0 || m_Desc.adapterDesc.queueNum[(size_t)QueueType::VIDEO_ENCODE] != 0);
+        m_Desc.features.video = m_IsSupported.videoMaintenance1
+            && (m_Desc.adapterDesc.queueNum[(size_t)QueueType::VIDEO_DECODE] != 0 || m_Desc.adapterDesc.queueNum[(size_t)QueueType::VIDEO_ENCODE] != 0);
         m_Desc.features.extendedDynamicState = ExtendedDynamicStateFeatures.extendedDynamicState;
         m_Desc.features.unifiedTextureLayouts = UnifiedImageLayoutsFeatures.unifiedImageLayouts;
         m_Desc.features.resourceAliasing = true;
         m_Desc.features.waveLaneNumControl = features13.subgroupSizeControl && (props13.requiredSubgroupSizeStages & VK_SHADER_STAGE_COMPUTE_BIT);
         m_Desc.features.instanceStepRate = features14.vertexAttributeInstanceRateDivisor && props14.supportsNonZeroFirstInstance;
 
-        const VkVideoCodecOperationFlagsKHR decodeCodecOperations = m_IsSupported.videoMaintenance1 ? GetVideoCodecOperations(true, false) : 0;
+        VkVideoCodecOperationFlagsKHR decodeCodecOperations = m_IsSupported.videoMaintenance1 ? GetVideoCodecOperations(true, false) : 0;
         m_Desc.videoFeatures.decode.H264 = (decodeCodecOperations & VK_VIDEO_CODEC_OPERATION_DECODE_H264_BIT_KHR) != 0;
         m_Desc.videoFeatures.decode.H265 = (decodeCodecOperations & VK_VIDEO_CODEC_OPERATION_DECODE_H265_BIT_KHR) != 0;
         m_Desc.videoFeatures.decode.AV1 = (decodeCodecOperations & VK_VIDEO_CODEC_OPERATION_DECODE_AV1_BIT_KHR) != 0;
 
-        const VkVideoCodecOperationFlagsKHR encodeCodecOperations = m_IsSupported.videoMaintenance1 ? GetVideoCodecOperations(false, true) : 0;
+        VkVideoCodecOperationFlagsKHR encodeCodecOperations = m_IsSupported.videoMaintenance1 ? GetVideoCodecOperations(false, true) : 0;
         m_Desc.videoFeatures.encode.H264 = (encodeCodecOperations & VK_VIDEO_CODEC_OPERATION_ENCODE_H264_BIT_KHR) != 0;
         m_Desc.videoFeatures.encode.H265 = (encodeCodecOperations & VK_VIDEO_CODEC_OPERATION_ENCODE_H265_BIT_KHR) != 0;
         m_Desc.videoFeatures.encode.AV1 = (encodeCodecOperations & VK_VIDEO_CODEC_OPERATION_ENCODE_AV1_BIT_KHR) != 0;
@@ -1933,8 +1945,7 @@ void DeviceVK::FillCreateInfo(const BufferDesc& bufferDesc, VkBufferCreateInfo& 
 
 void DeviceVK::FillCreateInfo(const TextureDesc& textureDesc, VkImageCreateInfo& info) const {
     const FormatProps& formatProps = GetFormatProps(textureDesc.format);
-    const bool hasVideoUsage = (textureDesc.usage & (TextureUsageBits::VIDEO_DECODE | TextureUsageBits::VIDEO_ENCODE | TextureUsageBits::VIDEO_REFERENCE_ONLY)) != 0;
-
+    bool hasVideoUsage = (textureDesc.usage & (TextureUsageBits::VIDEO_DECODE | TextureUsageBits::VIDEO_ENCODE | TextureUsageBits::VIDEO_REFERENCE_ONLY)) != 0;
     VkImageCreateFlags flags = hasVideoUsage ? 0 : VK_IMAGE_CREATE_MUTABLE_FORMAT_BIT // typeless (basic)
             | VK_IMAGE_CREATE_EXTENDED_USAGE_BIT                                      // typeless (advanced)
             | VK_IMAGE_CREATE_ALIAS_BIT;                                              // matches https://learn.microsoft.com/en-us/windows/win32/direct3d12/memory-aliasing-and-data-inheritance#data-inheritance
@@ -1954,7 +1965,7 @@ void DeviceVK::FillCreateInfo(const TextureDesc& textureDesc, VkImageCreateInfo&
     if (textureDesc.usage & TextureUsageBits::SPARSE)
         flags |= VK_IMAGE_CREATE_SPARSE_BINDING_BIT | VK_IMAGE_CREATE_SPARSE_RESIDENCY_BIT | VK_IMAGE_CREATE_SPARSE_ALIASED_BIT;
 
-    const VkImageUsageFlags usage = GetImageUsageFlags(textureDesc.usage);
+    VkImageUsageFlags usage = GetImageUsageFlags(textureDesc.usage);
     bool hasVideoDpbUsage = (usage & (VK_IMAGE_USAGE_VIDEO_DECODE_DPB_BIT_KHR | VK_IMAGE_USAGE_VIDEO_ENCODE_DPB_BIT_KHR)) != 0;
     if (hasVideoUsage && !hasVideoDpbUsage)
         flags |= VK_IMAGE_CREATE_VIDEO_PROFILE_INDEPENDENT_BIT_KHR;
@@ -2046,6 +2057,7 @@ void DeviceVK::GetMemoryDesc2(const BufferDesc& bufferDesc, MemoryLocation memor
     FillCreateInfo(bufferDesc, createInfo);
 
     VkMemoryDedicatedRequirements dedicatedRequirements = {VK_STRUCTURE_TYPE_MEMORY_DEDICATED_REQUIREMENTS};
+    const auto& vk = GetDispatchTable();
 
     VkMemoryRequirements2 requirements = {VK_STRUCTURE_TYPE_MEMORY_REQUIREMENTS_2};
     requirements.pNext = &dedicatedRequirements;
@@ -2053,7 +2065,6 @@ void DeviceVK::GetMemoryDesc2(const BufferDesc& bufferDesc, MemoryLocation memor
     VkDeviceBufferMemoryRequirements bufferMemoryRequirements = {VK_STRUCTURE_TYPE_DEVICE_BUFFER_MEMORY_REQUIREMENTS};
     bufferMemoryRequirements.pCreateInfo = &createInfo;
 
-    const auto& vk = GetDispatchTable();
     vk.GetDeviceBufferMemoryRequirements(m_Device, &bufferMemoryRequirements, &requirements);
 
     if (bufferDesc.usage & BufferUsageBits::SCRATCH) {
@@ -2112,14 +2123,14 @@ void DeviceVK::GetMemoryDesc2(const MicromapDesc& micromapDesc, MemoryLocation m
 bool DeviceVK::GetMemoryDesc(MemoryLocation memoryLocation, const VkMemoryRequirements& memoryRequirements, const VkMemoryDedicatedRequirements& memoryDedicatedRequirements, MemoryDesc& memoryDesc) const {
     memoryDesc = {};
 
-    const VkMemoryPropertyFlags requiredFlags = memoryLocation == MemoryLocation::DEVICE ? VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT : VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT;
+    VkMemoryPropertyFlags requiredFlags = memoryLocation == MemoryLocation::DEVICE ? VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT : VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT;
     uint32_t memoryTypeIndex = UINT32_MAX;
     uint8_t bestScore = 0;
     for (uint32_t i = 0; i < m_MemoryProps.memoryTypeCount; i++) {
         if (!(memoryRequirements.memoryTypeBits & (1u << i)))
             continue;
 
-        const VkMemoryPropertyFlags flags = m_MemoryProps.memoryTypes[i].propertyFlags;
+        VkMemoryPropertyFlags flags = m_MemoryProps.memoryTypes[i].propertyFlags;
         if ((flags & requiredFlags) != requiredFlags)
             continue;
 
@@ -2127,7 +2138,7 @@ bool DeviceVK::GetMemoryDesc(MemoryLocation memoryLocation, const VkMemoryRequir
         if (flags & (VK_MEMORY_PROPERTY_DEVICE_COHERENT_BIT_AMD | VK_MEMORY_PROPERTY_PROTECTED_BIT))
             continue;
 
-        const uint8_t score = GetMemoryTypeScore(memoryLocation, flags);
+        uint8_t score = GetMemoryTypeScore(memoryLocation, flags);
         if (memoryTypeIndex == UINT32_MAX || score > bestScore) {
             memoryTypeIndex = i;
             bestScore = score;
@@ -2182,7 +2193,6 @@ void DeviceVK::GetAccelerationStructureBuildSizesInfo(const AccelerationStructur
 
         for (uint32_t i = 0; i < geometryNum; i++) {
             const BottomLevelGeometryDesc& geometryDesc = accelerationStructureDesc.geometries[i];
-
             if (geometryDesc.type == BottomLevelGeometryType::TRIANGLES && geometryDesc.triangles.micromap)
                 micromapNum++;
         }
@@ -2199,7 +2209,6 @@ void DeviceVK::GetAccelerationStructureBuildSizesInfo(const AccelerationStructur
 
         for (uint32_t i = 0; i < geometryNum; i++) {
             const BottomLevelGeometryDesc& in = accelerationStructureDesc.geometries[i];
-
             if (in.type == BottomLevelGeometryType::TRIANGLES) {
                 uint32_t triangleNum = (in.triangles.indexNum ? in.triangles.indexNum : in.triangles.vertexNum) / 3;
                 primitiveNums[i] = triangleNum;
@@ -2324,7 +2333,6 @@ void DeviceVK::SetDebugNameToTrivialObject(VkObjectType objectType, uint64_t han
         return;
 
     VkDebugUtilsObjectNameInfoEXT objectNameInfo = {VK_STRUCTURE_TYPE_DEBUG_UTILS_OBJECT_NAME_INFO_EXT, nullptr, objectType, (uint64_t)handle, name};
-
     VkResult vkResult = m_VK.SetDebugUtilsObjectNameEXT(m_Device, &objectNameInfo);
     NRI_RETURN_VOID_ON_BAD_VKRESULT(this, vkResult, "vkSetDebugUtilsObjectNameEXT");
 }
@@ -3027,6 +3035,7 @@ NRI_INLINE VkRenderPass DeviceVK::GetOrCreateRenderPass(const RenderPassDesc& de
     subpass.pDepthStencilAttachment = depthStencil.attachment == VK_ATTACHMENT_UNUSED ? nullptr : &depthStencil;
 
     PNEXTCHAIN_DECLARE(subpass.pNext);
+
     if (desc.hasDepthResolve || desc.hasStencilResolve)
         PNEXTCHAIN_APPEND_STRUCT(depthStencilResolveInfo);
 
@@ -3077,6 +3086,7 @@ NRI_INLINE VkRenderPass DeviceVK::GetOrCreateRenderPass(const RenderPassDesc& de
     if (vkResult < 0) {
         Result result = GetResultFromVkResult(vkResult);
         ReportMessage(Message::ERROR, result, __FILE__, __LINE__, "vkCreateRenderPass2(): failed, result = 0x%08X (%d)!", vkResult, vkResult);
+
         return VK_NULL_HANDLE;
     }
 
@@ -3108,6 +3118,7 @@ NRI_INLINE VkFramebuffer DeviceVK::GetOrCreateFramebuffer(const FramebufferDesc&
     if (vkResult < 0) {
         Result result = GetResultFromVkResult(vkResult);
         ReportMessage(Message::ERROR, result, __FILE__, __LINE__, "vkCreateFramebuffer(): failed, result = 0x%08X (%d)!", vkResult, vkResult);
+
         return VK_NULL_HANDLE;
     }
 
@@ -3465,10 +3476,8 @@ HostCopyLayoutVK DeviceVK::GetHostCopyLayout(const TextureVK& texture, const Tex
     uint32_t rowBlockNum = (width + formatProps.blockWidth - 1) / formatProps.blockWidth;
     uint32_t rowNum = (height + formatProps.blockHeight - 1) / formatProps.blockHeight;
     uint32_t rowSize = rowBlockNum * formatProps.stride;
-
     uint32_t rowPitchAlignment = std::lcm(GetDesc().memoryAlignment.uploadBufferTextureRow, formatProps.stride);
     uint32_t rowPitch = ((rowSize + rowPitchAlignment - 1) / rowPitchAlignment) * rowPitchAlignment;
-
     uint64_t offsetAlignment = std::lcm((uint64_t)GetDesc().memoryAlignment.uploadBufferTextureSlice, (uint64_t)formatProps.stride);
     offset = ((offset + offsetAlignment - 1) / offsetAlignment) * offsetAlignment;
 
@@ -3508,7 +3517,6 @@ Result DeviceVK::UploadHostMemoryToTexture(QueueVK& queue, const UploadHostMemor
             uint32_t end = i;
             for (; end < copyDescNum && copyDescs[sortedIndices[end]].dstTexture == copyDescs[copyIndex].dstTexture; end++) {
                 const UploadHostMemoryToTextureDesc& copyDesc = copyDescs[sortedIndices[end]];
-
                 uint32_t width = copyDesc.dstRegion.width == WHOLE_SIZE ? texture.GetSize(0, copyDesc.dstRegion.mipOffset) : copyDesc.dstRegion.width;
                 uint32_t rowSize = ((width + formatProps.blockWidth - 1) / formatProps.blockWidth) * formatProps.stride;
                 uint32_t rowPitch = copyDesc.srcRowPitch ? copyDesc.srcRowPitch : rowSize;
@@ -3556,7 +3564,6 @@ Result DeviceVK::UploadHostMemoryToTexture(QueueVK& queue, const UploadHostMemor
         return result;
 
     Scratch<HostCopyLayoutVK> layouts = NRI_ALLOCATE_SCRATCH(*this, HostCopyLayoutVK, copyDescNum);
-
     uint64_t stagingSize = 0;
     for (uint32_t i = 0; i < copyDescNum; i++)
         layouts[i] = GetHostCopyLayout(*(TextureVK*)copyDescs[i].dstTexture, copyDescs[i].dstRegion, stagingSize);
@@ -3604,7 +3611,9 @@ Result DeviceVK::UploadHostMemoryToTexture(QueueVK& queue, const UploadHostMemor
             const UploadHostMemoryToTextureDesc& copyDesc = copyDescs[sortedIndices[i]];
             if (i) {
                 const UploadHostMemoryToTextureDesc& previousCopyDesc = copyDescs[sortedIndices[i - 1]];
-                if (copyDesc.dstTexture == previousCopyDesc.dstTexture && copyDesc.dstRegion.layerOffset == previousCopyDesc.dstRegion.layerOffset && copyDesc.dstRegion.mipOffset == previousCopyDesc.dstRegion.mipOffset)
+                if (copyDesc.dstTexture == previousCopyDesc.dstTexture
+                    && copyDesc.dstRegion.layerOffset == previousCopyDesc.dstRegion.layerOffset
+                    && copyDesc.dstRegion.mipOffset == previousCopyDesc.dstRegion.mipOffset)
                     continue;
             }
 
@@ -3634,7 +3643,6 @@ Result DeviceVK::UploadHostMemoryToTexture(QueueVK& queue, const UploadHostMemor
 
         Scratch<VkBufferImageCopy2> regions = NRI_ALLOCATE_SCRATCH(*this, VkBufferImageCopy2, copyDescNum);
         Scratch<VkBufferImageCopy> legacyRegions = NRI_ALLOCATE_SCRATCH(*this, VkBufferImageCopy, m_IsSupported.copyCommands2 ? 0 : copyDescNum);
-
         VkCommandBuffer commandBufferHandle = commandBuffer;
         for (uint32_t begin = 0; begin < copyDescNum;) {
             uint32_t firstCopyIndex = sortedIndices[begin];
@@ -3691,7 +3699,6 @@ Result DeviceVK::ReadbackTextureToHostMemory(QueueVK& queue, const ReadbackTextu
     const DispatchTable& vk = GetDispatchTable();
     if (m_IsSupported.hostImageCopy) {
         Scratch<VkImageToMemoryCopy> regions = NRI_ALLOCATE_SCRATCH(*this, VkImageToMemoryCopy, copyDescNum);
-
         for (uint32_t i = 0; i < copyDescNum;) {
             const TextureVK& texture = *(TextureVK*)copyDescs[i].srcTexture;
             const TextureDesc& textureDesc = texture.GetDesc();
@@ -3756,7 +3763,6 @@ Result DeviceVK::ReadbackTextureToHostMemory(QueueVK& queue, const ReadbackTextu
         return result;
 
     Scratch<HostCopyLayoutVK> layouts = NRI_ALLOCATE_SCRATCH(*this, HostCopyLayoutVK, copyDescNum);
-
     uint64_t stagingSize = 0;
     for (uint32_t i = 0; i < copyDescNum; i++)
         layouts[i] = GetHostCopyLayout(*(TextureVK*)copyDescs[i].srcTexture, copyDescs[i].srcRegion, stagingSize);
@@ -3789,7 +3795,9 @@ Result DeviceVK::ReadbackTextureToHostMemory(QueueVK& queue, const ReadbackTextu
             const ReadbackTextureToHostMemoryDesc& copyDesc = copyDescs[sortedIndices[i]];
             if (i) {
                 const ReadbackTextureToHostMemoryDesc& previousCopyDesc = copyDescs[sortedIndices[i - 1]];
-                if (copyDesc.srcTexture == previousCopyDesc.srcTexture && copyDesc.srcRegion.layerOffset == previousCopyDesc.srcRegion.layerOffset && copyDesc.srcRegion.mipOffset == previousCopyDesc.srcRegion.mipOffset)
+                if (copyDesc.srcTexture == previousCopyDesc.srcTexture
+                    && copyDesc.srcRegion.layerOffset == previousCopyDesc.srcRegion.layerOffset
+                    && copyDesc.srcRegion.mipOffset == previousCopyDesc.srcRegion.mipOffset)
                     continue;
             }
 
@@ -3812,7 +3820,6 @@ Result DeviceVK::ReadbackTextureToHostMemory(QueueVK& queue, const ReadbackTextu
 
         Scratch<VkBufferImageCopy2> regions = NRI_ALLOCATE_SCRATCH(*this, VkBufferImageCopy2, copyDescNum);
         Scratch<VkBufferImageCopy> legacyRegions = NRI_ALLOCATE_SCRATCH(*this, VkBufferImageCopy, m_IsSupported.copyCommands2 ? 0 : copyDescNum);
-
         VkCommandBuffer commandBufferHandle = commandBuffer;
         for (uint32_t begin = 0; begin < copyDescNum;) {
             uint32_t firstCopyIndex = sortedIndices[begin];
@@ -3918,12 +3925,12 @@ NRI_INLINE void DeviceVK::CopyDescriptorRanges(const CopyDescriptorRangeDesc* co
     Scratch<VkCopyDescriptorSet> copies = NRI_ALLOCATE_SCRATCH(*this, VkCopyDescriptorSet, copyDescriptorRangeDescNum);
     for (uint32_t i = 0; i < copyDescriptorRangeDescNum; i++) {
         const CopyDescriptorRangeDesc& copyDescriptorSetDesc = copyDescriptorRangeDescs[i];
-
         const DescriptorSetVK& dst = *(DescriptorSetVK*)copyDescriptorSetDesc.dstDescriptorSet;
         const DescriptorSetVK& src = *(DescriptorSetVK*)copyDescriptorSetDesc.srcDescriptorSet;
-
         const DescriptorRangeDesc& dstRangeDesc = dst.GetDesc()->ranges[copyDescriptorSetDesc.dstRangeIndex];
         const DescriptorRangeDesc& srcRangeDesc = src.GetDesc()->ranges[copyDescriptorSetDesc.srcRangeIndex];
+        bool isSrcArray = srcRangeDesc.flags & (DescriptorRangeBits::ARRAY | DescriptorRangeBits::VARIABLE_SIZED_ARRAY);
+        bool isDstArray = dstRangeDesc.flags & (DescriptorRangeBits::ARRAY | DescriptorRangeBits::VARIABLE_SIZED_ARRAY);
 
         VkCopyDescriptorSet& copy = copies[i];
         copy = {VK_STRUCTURE_TYPE_COPY_DESCRIPTOR_SET};
@@ -3933,13 +3940,11 @@ NRI_INLINE void DeviceVK::CopyDescriptorRanges(const CopyDescriptorRangeDesc* co
         copy.dstBinding = dstRangeDesc.baseRegisterIndex;
         copy.descriptorCount = copyDescriptorSetDesc.descriptorNum;
 
-        bool isSrcArray = srcRangeDesc.flags & (DescriptorRangeBits::ARRAY | DescriptorRangeBits::VARIABLE_SIZED_ARRAY);
         if (isSrcArray)
             copy.srcArrayElement = copyDescriptorSetDesc.srcBaseDescriptor;
         else
             copy.srcBinding += copyDescriptorSetDesc.srcBaseDescriptor;
 
-        bool isDstArray = dstRangeDesc.flags & (DescriptorRangeBits::ARRAY | DescriptorRangeBits::VARIABLE_SIZED_ARRAY);
         if (isDstArray)
             copy.dstArrayElement = copyDescriptorSetDesc.dstBaseDescriptor;
         else
@@ -3955,10 +3960,8 @@ NRI_INLINE void DeviceVK::UpdateDescriptorRanges(const UpdateDescriptorRangeDesc
     size_t scratchSize = scratchOffset;
     for (uint32_t i = 0; i < updateDescriptorRangeDescNum; i++) {
         const UpdateDescriptorRangeDesc& updateDescriptorRangeDesc = updateDescriptorRangeDescs[i];
-
         const DescriptorVK& descriptor0 = *(DescriptorVK*)updateDescriptorRangeDesc.descriptors[0];
         DescriptorType descriptorType = descriptor0.GetType();
-
         switch (descriptorType) {
             case DescriptorType::SAMPLER:
             case DescriptorType::TEXTURE:
@@ -3991,7 +3994,6 @@ NRI_INLINE void DeviceVK::UpdateDescriptorRanges(const UpdateDescriptorRangeDesc
         const UpdateDescriptorRangeDesc& updateDescriptorRangeDesc = updateDescriptorRangeDescs[i];
         const DescriptorSetVK& dst = *(DescriptorSetVK*)updateDescriptorRangeDesc.descriptorSet;
         const DescriptorRangeDesc& rangeDesc = dst.GetDesc()->ranges[updateDescriptorRangeDesc.rangeIndex];
-
         DescriptorType descriptorType = rangeDesc.descriptorType; // this may be MUTABLE
         if (descriptorType == DescriptorType::MUTABLE) {
             const DescriptorVK& descriptor0 = *(DescriptorVK*)updateDescriptorRangeDesc.descriptors[0];
@@ -3999,13 +4001,14 @@ NRI_INLINE void DeviceVK::UpdateDescriptorRanges(const UpdateDescriptorRangeDesc
         }
 
         VkWriteDescriptorSet& write = *(VkWriteDescriptorSet*)(writes + i * sizeof(VkWriteDescriptorSet)); // must be first and consecutive in "scratch"
+        bool isArray = rangeDesc.flags & (DescriptorRangeBits::ARRAY | DescriptorRangeBits::VARIABLE_SIZED_ARRAY);
+
         write = {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
         write.dstSet = dst.GetHandle();
         write.dstBinding = rangeDesc.baseRegisterIndex;
         write.descriptorCount = updateDescriptorRangeDesc.descriptorNum;
         write.descriptorType = GetDescriptorType(descriptorType);
 
-        bool isArray = rangeDesc.flags & (DescriptorRangeBits::ARRAY | DescriptorRangeBits::VARIABLE_SIZED_ARRAY);
         if (isArray)
             write.dstArrayElement = updateDescriptorRangeDesc.baseDescriptor;
         else
@@ -4021,10 +4024,8 @@ NRI_INLINE Result DeviceVK::BindBufferMemory(const BindBufferMemoryDesc* bindBuf
     Scratch<VkBindBufferMemoryInfo> infos = NRI_ALLOCATE_SCRATCH(*this, VkBindBufferMemoryInfo, bindBufferMemoryDescNum);
     for (uint32_t i = 0; i < bindBufferMemoryDescNum; i++) {
         const BindBufferMemoryDesc& bindBufferMemoryDesc = bindBufferMemoryDescs[i];
-
         BufferVK& bufferVK = *(BufferVK*)bindBufferMemoryDesc.buffer;
         MemoryVK& memoryVK = *(MemoryVK*)bindBufferMemoryDesc.memory;
-
         MemoryTypeInfo memoryTypeInfo = Unpack(memoryVK.GetType());
         if (memoryTypeInfo.mustBeDedicated) {
             Result result = memoryVK.CreateDedicated(&bufferVK, nullptr);
@@ -4044,7 +4045,6 @@ NRI_INLINE Result DeviceVK::BindBufferMemory(const BindBufferMemoryDesc* bindBuf
 
     for (uint32_t i = 0; i < bindBufferMemoryDescNum; i++) {
         const BindBufferMemoryDesc& bindBufferMemoryDesc = bindBufferMemoryDescs[i];
-
         BufferVK& bufferVK = *(BufferVK*)bindBufferMemoryDesc.buffer;
         MemoryVK& memoryVK = *(MemoryVK*)bindBufferMemoryDesc.memory;
 
@@ -4058,10 +4058,8 @@ NRI_INLINE Result DeviceVK::BindTextureMemory(const BindTextureMemoryDesc* bindT
     Scratch<VkBindImageMemoryInfo> infos = NRI_ALLOCATE_SCRATCH(*this, VkBindImageMemoryInfo, bindTextureMemoryDescNum);
     for (uint32_t i = 0; i < bindTextureMemoryDescNum; i++) {
         const BindTextureMemoryDesc& bindTextureMemoryDesc = bindTextureMemoryDescs[i];
-
         MemoryVK& memoryVK = *(MemoryVK*)bindTextureMemoryDesc.memory;
         TextureVK& textureVK = *(TextureVK*)bindTextureMemoryDesc.texture;
-
         MemoryTypeInfo memoryTypeInfo = Unpack(memoryVK.GetType());
         if (memoryTypeInfo.mustBeDedicated) {
             Result result = memoryVK.CreateDedicated(nullptr, &textureVK);
@@ -4087,7 +4085,6 @@ NRI_INLINE Result DeviceVK::BindAccelerationStructureMemory(const BindAccelerati
     for (uint32_t i = 0; i < bindAccelerationStructureMemoryDescNum; i++) {
         const BindAccelerationStructureMemoryDesc& bindAccelerationStructureMemoryDesc = bindAccelerationStructureMemoryDescs[i];
         AccelerationStructureVK& accelerationStructureVK = *(AccelerationStructureVK*)bindAccelerationStructureMemoryDesc.accelerationStructure;
-
         BindBufferMemoryDesc& desc = bufferMemoryBindingDescs[i];
 
         desc = {};
@@ -4113,7 +4110,6 @@ NRI_INLINE Result DeviceVK::BindMicromapMemory(const BindMicromapMemoryDesc* bin
     for (uint32_t i = 0; i < bindMicromapMemoryDescNum; i++) {
         const BindMicromapMemoryDesc& bindMicromapMemoryDesc = bindMicromapMemoryDescs[i];
         MicromapVK& micromapVK = *(MicromapVK*)bindMicromapMemoryDesc.micromap;
-
         BindBufferMemoryDesc& desc = bindBufferMemoryDescs[i];
 
         desc = {};
@@ -4161,7 +4157,7 @@ NRI_INLINE FormatSupportBits DeviceVK::GetFormatSupport(Format format) const {
 
     const FormatProps& formatProps = GetFormatProps(format);
     if (!formatProps.isDepth && !formatProps.isStencil) {
-        const VkFormatFeatureFlags2 hostCopyFeatures = m_IsSupported.hostImageCopy
+        VkFormatFeatureFlags2 hostCopyFeatures = m_IsSupported.hostImageCopy
             ? VK_FORMAT_FEATURE_2_HOST_IMAGE_TRANSFER_BIT_EXT
             : (VK_FORMAT_FEATURE_2_TRANSFER_SRC_BIT | VK_FORMAT_FEATURE_2_TRANSFER_DST_BIT);
         UPDATE_TEXTURE_SUPPORT_BITS(hostCopyFeatures, FormatSupportBits::HOST_COPY);
@@ -4245,7 +4241,6 @@ bool DeviceVK::IsSparseTextureSupported(const TextureDesc& textureDesc) const {
 
     VkImageFormatProperties2 imageProps = {VK_STRUCTURE_TYPE_IMAGE_FORMAT_PROPERTIES_2};
     VkResult vkResult = m_VK.GetPhysicalDeviceImageFormatProperties2(m_PhysicalDevice, &imageInfo, &imageProps);
-
     const VkImageFormatProperties& limits = imageProps.imageFormatProperties;
 
     if (vkResult != VK_SUCCESS || !(limits.sampleCounts & VK_SAMPLE_COUNT_1_BIT))

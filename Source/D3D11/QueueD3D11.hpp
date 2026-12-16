@@ -45,13 +45,12 @@ NRI_INLINE Result QueueD3D11::BindSparseMemory(const BindSparseMemoryDesc& bindS
     }
 
     // The shared pool lets consecutive bindings of one resource use one native call
-    const uint32_t bindingNum = std::max(bindSparseMemoryDesc.bufferNum, bindSparseMemoryDesc.textureNum);
+    uint32_t bindingNum = std::max(bindSparseMemoryDesc.bufferNum, bindSparseMemoryDesc.textureNum);
     Scratch<D3D11_TILED_RESOURCE_COORDINATE> coordinates = NRI_ALLOCATE_SCRATCH(m_Device, D3D11_TILED_RESOURCE_COORDINATE, bindingNum);
     Scratch<D3D11_TILE_REGION_SIZE> regionSizes = NRI_ALLOCATE_SCRATCH(m_Device, D3D11_TILE_REGION_SIZE, bindingNum);
     Scratch<UINT> rangeFlags = NRI_ALLOCATE_SCRATCH(m_Device, UINT, bindingNum);
     Scratch<UINT> poolRangeStartOffsets = NRI_ALLOCATE_SCRATCH(m_Device, UINT, bindingNum);
     Scratch<UINT> rangeTileCounts = NRI_ALLOCATE_SCRATCH(m_Device, UINT, bindingNum);
-
     uint32_t runNum = 0;
 
     for (uint32_t i = 0; i < bindSparseMemoryDesc.bufferNum; i++) {
@@ -62,7 +61,7 @@ NRI_INLINE Result QueueD3D11::BindSparseMemory(const BindSparseMemoryDesc& bindS
         coordinate = {};
         coordinate.X = (UINT)(bindingDesc.offset / SPARSE_TILE_SIZE);
 
-        const uint64_t size = bindingDesc.size == WHOLE_SIZE ? buffer.GetDesc().size - bindingDesc.offset : bindingDesc.size;
+        uint64_t size = bindingDesc.size == WHOLE_SIZE ? buffer.GetDesc().size - bindingDesc.offset : bindingDesc.size;
 
         D3D11_TILE_REGION_SIZE& regionSize = regionSizes[runNum];
         regionSize = {};
@@ -73,7 +72,6 @@ NRI_INLINE Result QueueD3D11::BindSparseMemory(const BindSparseMemoryDesc& bindS
         runNum++;
 
         const BindSparseBufferMemoryDesc* next = i + 1 < bindSparseMemoryDesc.bufferNum ? &bindSparseMemoryDesc.buffers[i + 1] : nullptr;
-
         if (!next || next->buffer != bindingDesc.buffer) {
             HRESULT hr = context->UpdateTileMappings(buffer, runNum, coordinates, regionSizes, m_Device.GetSparseTilePool(), runNum, rangeFlags, poolRangeStartOffsets, rangeTileCounts, 0);
             NRI_RETURN_ON_BAD_HRESULT(&m_Device, hr, "ID3D11DeviceContext2::UpdateTileMappings");
@@ -86,7 +84,6 @@ NRI_INLINE Result QueueD3D11::BindSparseMemory(const BindSparseMemoryDesc& bindS
         const BindSparseTextureMemoryDesc& bindingDesc = bindSparseMemoryDesc.textures[i];
         const TextureRegionDesc& region = bindingDesc.region;
         const TextureD3D11& texture = *(TextureD3D11*)bindingDesc.texture;
-
         const TextureSparseDesc& textureSparseDesc = texture.GetSparseDesc();
 
         D3D11_TILED_RESOURCE_COORDINATE& coordinate = coordinates[runNum];
@@ -121,7 +118,6 @@ NRI_INLINE Result QueueD3D11::BindSparseMemory(const BindSparseMemoryDesc& bindS
         runNum++;
 
         const BindSparseTextureMemoryDesc* next = i + 1 < bindSparseMemoryDesc.textureNum ? &bindSparseMemoryDesc.textures[i + 1] : nullptr;
-
         if (!next || next->texture != bindingDesc.texture) {
             HRESULT hr = context->UpdateTileMappings(texture, runNum, coordinates, regionSizes, m_Device.GetSparseTilePool(), runNum, rangeFlags, poolRangeStartOffsets, rangeTileCounts, 0);
             NRI_RETURN_ON_BAD_HRESULT(&m_Device, hr, "ID3D11DeviceContext2::UpdateTileMappings");

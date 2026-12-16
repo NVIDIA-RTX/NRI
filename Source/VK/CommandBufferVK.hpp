@@ -121,7 +121,6 @@ static inline void NormalizeInputAttachmentRanges(Vector<InputAttachmentRange>& 
 
 static inline VkImageSubresourceRange GetSubresourceRange(const TextureVK& textureVK, const VkImageSubresourceRange& range) {
     const TextureDesc& textureDesc = textureVK.GetDesc();
-
     VkImageSubresourceRange out = range;
     if (out.levelCount == VK_REMAINING_MIP_LEVELS)
         out.levelCount = textureDesc.mipNum - out.baseMipLevel;
@@ -155,7 +154,6 @@ static inline void AppendInputAttachmentRange(Vector<InputAttachmentRange>& rang
 static inline void AppendSubtractedInputAttachmentRanges(Vector<InputAttachmentRange>& ranges, VkImage image, const InputAttachmentRange& oldRange, const VkImageSubresourceRange& range) {
     VkImageAspectFlags removedAspects = oldRange.aspects & range.aspectMask;
     VkImageAspectFlags remainingAspects = oldRange.aspects & ~range.aspectMask;
-
     if (remainingAspects)
         AppendInputAttachmentRange(ranges, image, remainingAspects, oldRange.mipOffset, oldRange.mipNum, oldRange.layerOffset, oldRange.layerNum);
 
@@ -218,6 +216,7 @@ static inline bool HasInputAttachmentRange(const Vector<InputAttachmentRange>& r
 static inline void AddInputAttachmentRange(Vector<InputAttachmentRange>& ranges, VkImage image, const VkImageSubresourceRange& range) {
     if (ranges.empty()) {
         AppendInputAttachmentRange(ranges, image, range.aspectMask, range.baseMipLevel, range.levelCount, range.baseArrayLayer, range.layerCount);
+
         return;
     }
 
@@ -253,6 +252,7 @@ static inline void RemoveInputAttachmentRange(Vector<InputAttachmentRange>& rang
 static inline void FillRenderingAttachmentInfo(VkRenderingAttachmentInfo& attachmentInfo, const AttachmentDesc& attachmentDesc, bool storeOpNoneSupported, Dim_t& renderWidth, Dim_t& renderHeight, Dim_t& layerNum) {
     const DescriptorVK& descriptorVK = *(DescriptorVK*)attachmentDesc.descriptor;
     const TexViewDescVK& texViewDesc = descriptorVK.GetTexViewDesc();
+    const TextureDesc& textureDesc = texViewDesc.texture->GetDesc();
 
     attachmentInfo = {VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO};
     attachmentInfo.imageView = descriptorVK.GetImageView();
@@ -270,7 +270,6 @@ static inline void FillRenderingAttachmentInfo(VkRenderingAttachmentInfo& attach
     }
 
     // Default input-attachment views use local-read layouts unless resolving requires the attachment layout
-    const TextureDesc& textureDesc = texViewDesc.texture->GetDesc();
     if ((textureDesc.usage & TextureUsageBits::INPUT_ATTACHMENT) && !texViewDesc.hasExplicitLayout && !attachmentDesc.resolveDst)
         attachmentInfo.imageLayout = VK_IMAGE_LAYOUT_RENDERING_LOCAL_READ;
 
@@ -315,7 +314,6 @@ static inline RenderPassAttachmentDesc GetRenderPassResolveAttachmentDesc(const 
 
 static inline void UpdateRenderingExtent(const DescriptorVK& descriptorVK, Dim_t& renderWidth, Dim_t& renderHeight, Dim_t& layerNum) {
     const TexViewDescVK& texViewDesc = descriptorVK.GetTexViewDesc();
-
     Dim_t w = texViewDesc.texture->GetSize(0, texViewDesc.mipOffset);
     Dim_t h = texViewDesc.texture->GetSize(1, texViewDesc.mipOffset);
 
@@ -465,8 +463,7 @@ CommandBufferVK::~CommandBufferVK() {
 }
 
 Result CommandBufferVK::Create(VkCommandPool commandPool, QueueType type) {
-    const VkCommandBufferAllocateInfo info = {VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO, nullptr, commandPool, VK_COMMAND_BUFFER_LEVEL_PRIMARY, 1};
-
+    VkCommandBufferAllocateInfo info = {VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO, nullptr, commandPool, VK_COMMAND_BUFFER_LEVEL_PRIMARY, 1};
     const auto& vk = m_Device.GetDispatchTable();
     VkResult vkResult = vk.AllocateCommandBuffers(m_Device, &info, &m_Handle);
     NRI_RETURN_ON_BAD_VKRESULT(&m_Device, vkResult, "vkAllocateCommandBuffers");
@@ -516,7 +513,6 @@ NRI_INLINE Result CommandBufferVK::End() {
 NRI_INLINE void CommandBufferVK::DecodeVideo(const VideoDecodeDesc& videoDecodeDesc) {
     VideoSessionVK& session = *(VideoSessionVK*)videoDecodeDesc.session;
     VideoSessionParametersVK& parameters = *(VideoSessionParametersVK*)videoDecodeDesc.parameters;
-
     BufferVK& bitstream = *(BufferVK*)videoDecodeDesc.bitstream.buffer;
 
     // WORKAROUND: see "PersistVideoStorage"
@@ -544,6 +540,7 @@ NRI_INLINE void CommandBufferVK::DecodeVideo(const VideoDecodeDesc& videoDecodeD
         VkVideoReferenceSlotInfoKHR setupReferenceSlot = {VK_STRUCTURE_TYPE_VIDEO_REFERENCE_SLOT_INFO_KHR};
         VkVideoDecodeInfoKHR decodeInfo = {VK_STRUCTURE_TYPE_VIDEO_DECODE_INFO_KHR};
     };
+
     CodecStorage& codec = *new (AllocateVideoStorage(sizeof(CodecStorage), alignof(CodecStorage))) CodecStorage();
     VkVideoDecodeH264PictureInfoKHR& h264Picture = codec.h264Picture;
     StdVideoDecodeH264PictureInfo& h264StdPicture = codec.h264StdPicture;
@@ -567,10 +564,9 @@ NRI_INLINE void CommandBufferVK::DecodeVideo(const VideoDecodeDesc& videoDecodeD
     StdVideoAV1FilmGrain& av1FilmGrain = codec.av1FilmGrain;
     VkVideoReferenceSlotInfoKHR& setupReferenceSlot = codec.setupReferenceSlot;
     VkVideoDecodeInfoKHR& decodeInfo = codec.decodeInfo;
-
-    const uint32_t h264ReferenceNum = session.GetDesc().codec == VideoCodec::H264 ? videoDecodeDesc.referenceNum : 0;
-    const uint32_t h265ReferenceNum = session.GetDesc().codec == VideoCodec::H265 ? videoDecodeDesc.referenceNum : 0;
-    const uint32_t av1ReferenceNum = session.GetDesc().codec == VideoCodec::AV1 ? videoDecodeDesc.referenceNum : 0;
+    uint32_t h264ReferenceNum = session.GetDesc().codec == VideoCodec::H264 ? videoDecodeDesc.referenceNum : 0;
+    uint32_t h265ReferenceNum = session.GetDesc().codec == VideoCodec::H265 ? videoDecodeDesc.referenceNum : 0;
+    uint32_t av1ReferenceNum = session.GetDesc().codec == VideoCodec::AV1 ? videoDecodeDesc.referenceNum : 0;
     VkVideoReferenceSlotInfoKHR* referenceSlots = PersistVideoStorageArray<VkVideoReferenceSlotInfoKHR>(videoDecodeDesc.referenceNum + 1);
     StdVideoDecodeH264ReferenceInfo* h264StdReferences = PersistVideoStorageArray<StdVideoDecodeH264ReferenceInfo>(h264ReferenceNum);
     VkVideoDecodeH264DpbSlotInfoKHR* h264References = PersistVideoStorageArray<VkVideoDecodeH264DpbSlotInfoKHR>(h264ReferenceNum);
@@ -638,8 +634,8 @@ NRI_INLINE void CommandBufferVK::DecodeVideo(const VideoDecodeDesc& videoDecodeD
     uint32_t* h264SliceOffsets = PersistVideoStorageArray<uint32_t>(videoDecodeDesc.h264PictureDesc ? std::max(videoDecodeDesc.h264PictureDesc->sliceOffsetNum, 1u) : 0);
     uint32_t* h265SliceSegmentOffsets = PersistVideoStorageArray<uint32_t>(videoDecodeDesc.h265PictureDesc ? std::max(videoDecodeDesc.h265PictureDesc->sliceSegmentOffsetNum, 1u) : 0);
     const VideoAV1TileLayoutDesc* av1TileLayout = videoDecodeDesc.av1PictureDesc ? videoDecodeDesc.av1PictureDesc->tileLayout : nullptr;
-    const uint32_t av1TileColumnNum = av1TileLayout ? std::max<uint32_t>(av1TileLayout->columnNum, 1) : 1;
-    const uint32_t av1TileRowNum = av1TileLayout ? std::max<uint32_t>(av1TileLayout->rowNum, 1) : 1;
+    uint32_t av1TileColumnNum = av1TileLayout ? std::max<uint32_t>(av1TileLayout->columnNum, 1) : 1;
+    uint32_t av1TileRowNum = av1TileLayout ? std::max<uint32_t>(av1TileLayout->rowNum, 1) : 1;
     uint16_t* av1MiColStarts = PersistVideoStorageArray<uint16_t>(videoDecodeDesc.av1PictureDesc ? av1TileColumnNum + 1 : 0);
     uint16_t* av1MiRowStarts = PersistVideoStorageArray<uint16_t>(videoDecodeDesc.av1PictureDesc ? av1TileRowNum + 1 : 0);
     uint16_t* av1WidthInSbsMinus1 = PersistVideoStorageArray<uint16_t>(videoDecodeDesc.av1PictureDesc ? av1TileColumnNum : 0);
@@ -739,18 +735,20 @@ NRI_INLINE void CommandBufferVK::DecodeVideo(const VideoDecodeDesc& videoDecodeD
         for (int32_t& slotIndex : av1Picture.referenceNameSlotIndices)
             slotIndex = -1;
 
-        const VideoAV1PictureBits pictureFlags = desc.flags == VideoAV1PictureBits::NONE ? video::av1::GetDefaultPictureFlags() : desc.flags;
+        VideoAV1PictureBits pictureFlags = desc.flags == VideoAV1PictureBits::NONE ? video::av1::GetDefaultPictureFlags() : desc.flags;
         VideoDecodeAV1ReferenceMappingVK referenceMapping = {};
-        const bool isReferenceMappingValid = BuildVideoDecodeAV1ReferenceMapping(desc, referenceMapping);
+        bool isReferenceMappingValid = BuildVideoDecodeAV1ReferenceMapping(desc, referenceMapping);
         NRI_CHECK(isReferenceMappingValid, "AV1 reference mapping is invalid after NRI validation");
         MaybeUnused(isReferenceMappingValid);
 
         FillVideoDecodeAV1PictureInfo(av1StdPicture, desc, pictureFlags);
+
         for (uint32_t i = 0; i < VK_MAX_VIDEO_AV1_REFERENCES_PER_FRAME_KHR; i++)
             av1Picture.referenceNameSlotIndices[i] = referenceMapping.referenceNameSlotIndices[i];
 
         FillVideoAV1DefaultTileInfo(av1TileInfo, av1MiColStarts, av1MiRowStarts, av1WidthInSbsMinus1, av1HeightInSbsMinus1,
             session.GetDesc().width, session.GetDesc().height);
+
         if (desc.tileLayout) {
             const VideoAV1TileLayoutDesc& tileLayout = *desc.tileLayout;
             av1TileInfo.flags.uniform_tile_spacing_flag = tileLayout.uniformSpacing != 0;
@@ -760,9 +758,9 @@ NRI_INLINE void CommandBufferVK::DecodeVideo(const VideoDecodeDesc& videoDecodeD
             av1TileInfo.tile_size_bytes_minus_1 = tileLayout.tileSizeBytesMinus1;
 
             // Copied, the command buffer outlives "desc". Missing arrays (uniform spacing) are derived from the frame size
-            const uint32_t sbShift = parameters.GetAV1SequenceHeader().flags.use_128x128_superblock ? 5 : 4;
-            const uint32_t miCols = 2 * ((session.GetDesc().width + 7) >> 3);
-            const uint32_t miRows = 2 * ((session.GetDesc().height + 7) >> 3);
+            uint32_t sbShift = parameters.GetAV1SequenceHeader().flags.use_128x128_superblock ? 5 : 4;
+            uint32_t miCols = 2 * ((session.GetDesc().width + 7) >> 3);
+            uint32_t miRows = 2 * ((session.GetDesc().height + 7) >> 3);
             FillVideoAV1UniformTileSizes(miCols, sbShift, av1TileColumnNum, av1MiColStarts, av1WidthInSbsMinus1);
             FillVideoAV1UniformTileSizes(miRows, sbShift, av1TileRowNum, av1MiRowStarts, av1HeightInSbsMinus1);
 
@@ -778,12 +776,14 @@ NRI_INLINE void CommandBufferVK::DecodeVideo(const VideoDecodeDesc& videoDecodeD
         FillVideoDecodeAV1Quantization(av1Quantization, desc);
         FillVideoDecodeAV1LoopFilter(av1LoopFilter, desc);
         FillVideoDecodeAV1Cdef(av1Cdef, desc);
+
         if (desc.segmentation) {
             std::memcpy(av1Segmentation.FeatureEnabled, desc.segmentation->featureEnabled, sizeof(av1Segmentation.FeatureEnabled));
             std::memcpy(av1Segmentation.FeatureData, desc.segmentation->featureData, sizeof(av1Segmentation.FeatureData));
         }
         FillVideoDecodeAV1LoopRestoration(av1LoopRestoration, desc);
         FillVideoDecodeAV1GlobalMotion(av1GlobalMotion, desc);
+
         if (desc.filmGrain)
             FillVideoDecodeAV1FilmGrain(av1FilmGrain, *desc.filmGrain);
         av1StdPicture.pTileInfo = &av1TileInfo;
@@ -812,15 +812,15 @@ NRI_INLINE void CommandBufferVK::DecodeVideo(const VideoDecodeDesc& videoDecodeD
 
     VideoPictureVK& dstPicture = *(VideoPictureVK*)videoDecodeDesc.dstPicture;
     VideoPictureVK& setupPicture = videoDecodeDesc.setupPicture ? *(VideoPictureVK*)videoDecodeDesc.setupPicture : dstPicture;
-    const bool hasDpbSlots = session.GetDesc().maxReferenceNum != 0;
+    bool hasDpbSlots = session.GetDesc().maxReferenceNum != 0;
 
     setupReferenceSlot.pNext = setupReferenceInfo;
-    const uint32_t setupReferenceSlotIndex = video::GetDecodeSetupSlot(videoDecodeDesc);
+    uint32_t setupReferenceSlotIndex = video::GetDecodeSetupSlot(videoDecodeDesc);
     setupReferenceSlot.slotIndex = hasDpbSlots ? (int32_t)setupReferenceSlotIndex : -1;
     setupReferenceSlot.pPictureResource = &setupPicture.GetResource();
 
     VkVideoBeginCodingInfoKHR beginInfo = {VK_STRUCTURE_TYPE_VIDEO_BEGIN_CODING_INFO_KHR};
-    const VkVideoSessionParametersKHR sessionParameters = session.UseInlineSessionParameters() ? VK_NULL_HANDLE : parameters.GetHandle();
+    VkVideoSessionParametersKHR sessionParameters = session.UseInlineSessionParameters() ? VK_NULL_HANDLE : parameters.GetHandle();
     beginInfo.videoSession = session.GetHandle();
     beginInfo.videoSessionParameters = sessionParameters;
     beginInfo.referenceSlotCount = videoDecodeDesc.referenceNum;
@@ -842,8 +842,9 @@ NRI_INLINE void CommandBufferVK::DecodeVideo(const VideoDecodeDesc& videoDecodeD
 
     const auto& vk = m_Device.GetDispatchTable();
     VkVideoEndCodingInfoKHR endInfo = {VK_STRUCTURE_TYPE_VIDEO_END_CODING_INFO_KHR};
-    const bool needsSessionReset = !session.IsResetRecorded();
+    bool needsSessionReset = !session.IsResetRecorded();
     vk.CmdBeginVideoCodingKHR(m_Handle, &beginInfo);
+
     if (needsSessionReset) {
         VkVideoCodingControlInfoKHR controlInfo = {VK_STRUCTURE_TYPE_VIDEO_CODING_CONTROL_INFO_KHR};
         controlInfo.flags = VK_VIDEO_CODING_CONTROL_RESET_BIT_KHR;
@@ -964,7 +965,7 @@ NRI_INLINE void CommandBufferVK::EncodeVideo(const VideoEncodeDesc& videoEncodeD
                 uint8_t l1DefaultActiveMinus1 = 0;
                 parameters.GetH264ReferenceIndexDefaults(h264StdPicture.pic_parameter_set_id, l0DefaultActiveMinus1, l1DefaultActiveMinus1);
 
-                const bool isL1Active = pictureDesc.frameType == VideoFrameType::B;
+                bool isL1Active = pictureDesc.frameType == VideoFrameType::B;
                 h264SliceHeader.flags.num_ref_idx_active_override_flag = h264ReferenceLists.num_ref_idx_l0_active_minus1 != l0DefaultActiveMinus1
                     || (isL1Active && h264ReferenceLists.num_ref_idx_l1_active_minus1 != l1DefaultActiveMinus1);
             }
@@ -1021,8 +1022,8 @@ NRI_INLINE void CommandBufferVK::EncodeVideo(const VideoEncodeDesc& videoEncodeD
                     return;
                 }
 
-                const uint32_t list0ReferenceNum = h265Lists.list0Num;
-                const uint32_t list1ReferenceNum = h265Lists.list1Num;
+                uint32_t list0ReferenceNum = h265Lists.list0Num;
+                uint32_t list1ReferenceNum = h265Lists.list1Num;
                 if (pictureDesc.frameType == VideoFrameType::B) {
                     if (list0ReferenceNum > session.GetH265MaxBPictureL0ReferenceCount()) {
                         NRI_REPORT_ERROR(&m_Device, "H.265 B-frame List0 reference count exceeds Vulkan device limit");
@@ -1036,13 +1037,13 @@ NRI_INLINE void CommandBufferVK::EncodeVideo(const VideoEncodeDesc& videoEncodeD
                 h265ReferenceLists.num_ref_idx_l0_active_minus1 = (uint8_t)(list0ReferenceNum - 1);
                 h265ReferenceLists.num_ref_idx_l1_active_minus1 = list1ReferenceNum ? (uint8_t)(list1ReferenceNum - 1) : 0;
                 for (uint32_t i = 0; i < list0ReferenceNum; i++) {
-                    const uint32_t referenceIndex = h265Lists.list0[i];
+                    uint32_t referenceIndex = h265Lists.list0[i];
                     h265ReferenceLists.RefPicList0[i] = (uint8_t)videoEncodeDesc.references[referenceIndex].slot;
                     h265ReferenceLists.list_entry_l0[i] = (uint8_t)GetVideoEncodeH265List0Entry(h265Lists, referenceIndex);
                     h265ReferenceLists.flags.ref_pic_list_modification_flag_l0 |= h265ReferenceLists.list_entry_l0[i] != i;
                 }
                 for (uint32_t i = 0; i < list1ReferenceNum; i++) {
-                    const uint32_t referenceIndex = h265Lists.list1[i];
+                    uint32_t referenceIndex = h265Lists.list1[i];
                     h265ReferenceLists.RefPicList1[i] = (uint8_t)videoEncodeDesc.references[referenceIndex].slot;
                     h265ReferenceLists.list_entry_l1[i] = (uint8_t)GetVideoEncodeH265List1Entry(h265Lists, referenceIndex);
                     h265ReferenceLists.flags.ref_pic_list_modification_flag_l1 |= h265ReferenceLists.list_entry_l1[i] != i;
@@ -1051,21 +1052,21 @@ NRI_INLINE void CommandBufferVK::EncodeVideo(const VideoEncodeDesc& videoEncodeD
                 h265ShortTermRefPicSet.num_negative_pics = (uint8_t)h265Lists.negativeNum;
                 h265ShortTermRefPicSet.used_by_curr_pic_s0_flag = (uint16_t)((1u << h265Lists.negativeNum) - 1u);
                 for (uint32_t i = 0; i < h265Lists.negativeNum; i++) {
-                    const uint32_t referenceIndex = h265Lists.negative[i];
+                    uint32_t referenceIndex = h265Lists.negative[i];
                     const VideoH265ReferenceDesc* referenceDesc = video::h265::GetReferenceDesc(videoEncodeDesc.references, videoEncodeDesc.h265ReferenceDescs, videoEncodeDesc.referenceNum, referenceIndex);
-                    const int32_t referencePoc = referenceDesc->pictureOrderCount;
-                    const int32_t previousPoc = i ? video::h265::GetReferenceDesc(videoEncodeDesc.references, videoEncodeDesc.h265ReferenceDescs, videoEncodeDesc.referenceNum, h265Lists.negative[i - 1])->pictureOrderCount : pictureDesc.pictureOrderCount;
-                    const int32_t deltaPoc = std::max(1, previousPoc - referencePoc);
+                    int32_t referencePoc = referenceDesc->pictureOrderCount;
+                    int32_t previousPoc = i ? video::h265::GetReferenceDesc(videoEncodeDesc.references, videoEncodeDesc.h265ReferenceDescs, videoEncodeDesc.referenceNum, h265Lists.negative[i - 1])->pictureOrderCount : pictureDesc.pictureOrderCount;
+                    int32_t deltaPoc = std::max(1, previousPoc - referencePoc);
                     h265ShortTermRefPicSet.delta_poc_s0_minus1[i] = (uint16_t)(deltaPoc - 1);
                 }
                 h265ShortTermRefPicSet.num_positive_pics = (uint8_t)h265Lists.positiveNum;
                 h265ShortTermRefPicSet.used_by_curr_pic_s1_flag = (uint16_t)((1u << h265Lists.positiveNum) - 1u);
                 for (uint32_t i = 0; i < h265Lists.positiveNum; i++) {
-                    const uint32_t referenceIndex = h265Lists.positive[i];
+                    uint32_t referenceIndex = h265Lists.positive[i];
                     const VideoH265ReferenceDesc* referenceDesc = video::h265::GetReferenceDesc(videoEncodeDesc.references, videoEncodeDesc.h265ReferenceDescs, videoEncodeDesc.referenceNum, referenceIndex);
-                    const int32_t referencePoc = referenceDesc->pictureOrderCount;
-                    const int32_t previousPoc = i ? video::h265::GetReferenceDesc(videoEncodeDesc.references, videoEncodeDesc.h265ReferenceDescs, videoEncodeDesc.referenceNum, h265Lists.positive[i - 1])->pictureOrderCount : pictureDesc.pictureOrderCount;
-                    const int32_t deltaPoc = std::max(1, referencePoc - previousPoc);
+                    int32_t referencePoc = referenceDesc->pictureOrderCount;
+                    int32_t previousPoc = i ? video::h265::GetReferenceDesc(videoEncodeDesc.references, videoEncodeDesc.h265ReferenceDescs, videoEncodeDesc.referenceNum, h265Lists.positive[i - 1])->pictureOrderCount : pictureDesc.pictureOrderCount;
+                    int32_t deltaPoc = std::max(1, referencePoc - previousPoc);
                     h265ShortTermRefPicSet.delta_poc_s1_minus1[i] = (uint16_t)(deltaPoc - 1);
                 }
                 h265StdPicture.pShortTermRefPicSet = &h265ShortTermRefPicSet;
@@ -1078,7 +1079,7 @@ NRI_INLINE void CommandBufferVK::EncodeVideo(const VideoEncodeDesc& videoEncodeD
                 uint8_t l1DefaultActiveMinus1 = 0;
                 parameters.GetH265ReferenceIndexDefaults(h265StdPicture.pps_seq_parameter_set_id, h265StdPicture.pps_pic_parameter_set_id, l0DefaultActiveMinus1, l1DefaultActiveMinus1);
 
-                const bool isL1Active = pictureDesc.frameType == VideoFrameType::B;
+                bool isL1Active = pictureDesc.frameType == VideoFrameType::B;
                 h265SliceHeader.flags.num_ref_idx_active_override_flag = h265ReferenceLists.num_ref_idx_l0_active_minus1 != l0DefaultActiveMinus1
                     || (isL1Active && h265ReferenceLists.num_ref_idx_l1_active_minus1 != l1DefaultActiveMinus1);
             }
@@ -1170,8 +1171,8 @@ NRI_INLINE void CommandBufferVK::EncodeVideo(const VideoEncodeDesc& videoEncodeD
                     av1Picture.referenceNameSlotIndices[i] = referenceMapping.referenceNameSlotIndices[i];
                     av1StdPicture.ref_frame_idx[i] = referenceMapping.refFrameIndices[i];
                 }
-                const uint8_t primaryReferenceIndex = video::av1::GetReferenceNameIndex(av1PictureDesc->primaryReferenceName);
-                const int8_t primaryRefFrameIndex = primaryReferenceIndex < VK_MAX_VIDEO_AV1_REFERENCES_PER_FRAME_KHR ? referenceMapping.refFrameIndices[primaryReferenceIndex] : -1;
+                uint8_t primaryReferenceIndex = video::av1::GetReferenceNameIndex(av1PictureDesc->primaryReferenceName);
+                int8_t primaryRefFrameIndex = primaryReferenceIndex < VK_MAX_VIDEO_AV1_REFERENCES_PER_FRAME_KHR ? referenceMapping.refFrameIndices[primaryReferenceIndex] : -1;
                 if (primaryRefFrameIndex >= 0) {
                     for (int8_t& refFrameIndex : av1StdPicture.ref_frame_idx) {
                         if (refFrameIndex < 0)
@@ -1228,16 +1229,16 @@ NRI_INLINE void CommandBufferVK::EncodeVideo(const VideoEncodeDesc& videoEncodeD
                     av1TileInfo.pWidthInSbsMinus1 = encodeAv1TileLayout->widthInSuperblocksMinus1;
                     av1TileInfo.pHeightInSbsMinus1 = encodeAv1TileLayout->heightInSuperblocksMinus1;
 
-                    const uint32_t superblockSize = parameters.GetAV1SequenceHeader().flags.use_128x128_superblock ? 128 : 64;
+                    uint32_t superblockSize = parameters.GetAV1SequenceHeader().flags.use_128x128_superblock ? 128 : 64;
                     for (uint32_t i = 0; i < encodeAv1TileLayout->columnNum; i++) {
-                        const uint32_t tileWidth = uint32_t(encodeAv1TileLayout->widthInSuperblocksMinus1[i] + 1) * superblockSize;
+                        uint32_t tileWidth = uint32_t(encodeAv1TileLayout->widthInSuperblocksMinus1[i] + 1) * superblockSize;
                         if (!IsVideoEncodeAV1TileWidthSupported(tileWidth, session.GetAV1MinTileSize(), session.GetAV1MaxTileSize())) {
                             NRI_REPORT_ERROR(&m_Device, "'av1PictureDesc->tileLayout->widthInSuperblocksMinus1[%u]' is outside Vulkan AV1 encode tile size limits", i);
                             return;
                         }
                     }
                     for (uint32_t i = 0; i < encodeAv1TileLayout->rowNum; i++) {
-                        const uint32_t tileHeight = uint32_t(encodeAv1TileLayout->heightInSuperblocksMinus1[i] + 1) * superblockSize;
+                        uint32_t tileHeight = uint32_t(encodeAv1TileLayout->heightInSuperblocksMinus1[i] + 1) * superblockSize;
                         if (!IsVideoEncodeAV1TileHeightSupported(tileHeight, session.GetAV1MinTileSize(), session.GetAV1MaxTileSize())) {
                             NRI_REPORT_ERROR(&m_Device, "'av1PictureDesc->tileLayout->heightInSuperblocksMinus1[%u]' is outside Vulkan AV1 encode tile size limits", i);
                             return;
@@ -1261,7 +1262,7 @@ NRI_INLINE void CommandBufferVK::EncodeVideo(const VideoEncodeDesc& videoEncodeD
             av1StdPicture.pCDEF = &av1Cdef;
             av1StdPicture.pGlobalMotion = &av1GlobalMotion;
             av1StdPicture.pExtensionHeader = &av1ExtensionHeader;
-            const bool hasActiveAv1References = videoEncodeDesc.referenceNum != 0;
+            bool hasActiveAv1References = videoEncodeDesc.referenceNum != 0;
             av1Picture.predictionMode = hasActiveAv1References
                 ? (pictureDesc.frameType == VideoFrameType::B ? VK_VIDEO_ENCODE_AV1_PREDICTION_MODE_BIDIRECTIONAL_COMPOUND_KHR : VK_VIDEO_ENCODE_AV1_PREDICTION_MODE_SINGLE_REFERENCE_KHR)
                 : VK_VIDEO_ENCODE_AV1_PREDICTION_MODE_INTRA_ONLY_KHR;
@@ -1293,7 +1294,8 @@ NRI_INLINE void CommandBufferVK::EncodeVideo(const VideoEncodeDesc& videoEncodeD
                     return;
                 }
             }
-            if (rateControlDesc.mode == VideoEncodeRateControlMode::CQP && (av1Quantization.base_q_idx < session.GetAV1MinQIndex() || av1Quantization.base_q_idx > session.GetAV1MaxQIndex())) {
+            if (rateControlDesc.mode == VideoEncodeRateControlMode::CQP
+                && (av1Quantization.base_q_idx < session.GetAV1MinQIndex() || av1Quantization.base_q_idx > session.GetAV1MaxQIndex())) {
                 NRI_REPORT_ERROR(&m_Device, "Vulkan AV1 encode Q index %u is outside supported range %u..%u", av1Quantization.base_q_idx, session.GetAV1MinQIndex(), session.GetAV1MaxQIndex());
                 return;
             }
@@ -1314,9 +1316,9 @@ NRI_INLINE void CommandBufferVK::EncodeVideo(const VideoEncodeDesc& videoEncodeD
     }
 
     Scratch<VkVideoReferenceSlotInfoKHR> referenceSlots = NRI_ALLOCATE_SCRATCH(m_Device, VkVideoReferenceSlotInfoKHR, videoEncodeDesc.referenceNum + 1);
-    const uint32_t h264ReferenceNum = session.GetDesc().codec == VideoCodec::H264 ? videoEncodeDesc.referenceNum : 0;
-    const uint32_t h265ReferenceNum = session.GetDesc().codec == VideoCodec::H265 ? videoEncodeDesc.referenceNum : 0;
-    const uint32_t av1ReferenceNum = session.GetDesc().codec == VideoCodec::AV1 ? videoEncodeDesc.referenceNum : 0;
+    uint32_t h264ReferenceNum = session.GetDesc().codec == VideoCodec::H264 ? videoEncodeDesc.referenceNum : 0;
+    uint32_t h265ReferenceNum = session.GetDesc().codec == VideoCodec::H265 ? videoEncodeDesc.referenceNum : 0;
+    uint32_t av1ReferenceNum = session.GetDesc().codec == VideoCodec::AV1 ? videoEncodeDesc.referenceNum : 0;
     Scratch<StdVideoEncodeH264ReferenceInfo> h264StdReferences = NRI_ALLOCATE_SCRATCH(m_Device, StdVideoEncodeH264ReferenceInfo, h264ReferenceNum);
     Scratch<VkVideoEncodeH264DpbSlotInfoKHR> h264References = NRI_ALLOCATE_SCRATCH(m_Device, VkVideoEncodeH264DpbSlotInfoKHR, h264ReferenceNum);
     Scratch<StdVideoEncodeH265ReferenceInfo> h265StdReferences = NRI_ALLOCATE_SCRATCH(m_Device, StdVideoEncodeH265ReferenceInfo, h265ReferenceNum);
@@ -1368,7 +1370,7 @@ NRI_INLINE void CommandBufferVK::EncodeVideo(const VideoEncodeDesc& videoEncodeD
     }
 
     // The setup slot is required by the session even if the picture is not used as a reference (non-reference pictures write a slot that is never referenced)
-    const bool hasSetupReferenceSlot = videoEncodeDesc.reconstructedPicture != nullptr && session.GetDesc().maxReferenceNum != 0;
+    bool hasSetupReferenceSlot = videoEncodeDesc.reconstructedPicture != nullptr && session.GetDesc().maxReferenceNum != 0;
     VkVideoReferenceSlotInfoKHR setupReferenceSlot = {VK_STRUCTURE_TYPE_VIDEO_REFERENCE_SLOT_INFO_KHR};
 
     if (hasSetupReferenceSlot) {
@@ -1386,11 +1388,11 @@ NRI_INLINE void CommandBufferVK::EncodeVideo(const VideoEncodeDesc& videoEncodeD
         setupReferenceSlot.pPictureResource = &reconstructedPicture.GetResource();
     }
 
+    BufferVK& dstBitstream = *(BufferVK*)videoEncodeDesc.dstBitstream.buffer;
+    VideoPictureVK& srcPicture = *(VideoPictureVK*)videoEncodeDesc.srcPicture;
+
     VkVideoEncodeInfoKHR encodeInfo = {VK_STRUCTURE_TYPE_VIDEO_ENCODE_INFO_KHR};
     encodeInfo.pNext = codecPictureInfo;
-    BufferVK& dstBitstream = *(BufferVK*)videoEncodeDesc.dstBitstream.buffer;
-
-    VideoPictureVK& srcPicture = *(VideoPictureVK*)videoEncodeDesc.srcPicture;
     encodeInfo.dstBuffer = dstBitstream.GetHandle();
     encodeInfo.dstBufferOffset = videoEncodeDesc.dstBitstream.offset;
     encodeInfo.dstBufferRange = videoEncodeDesc.dstBitstream.size;
@@ -1405,8 +1407,8 @@ NRI_INLINE void CommandBufferVK::EncodeVideo(const VideoEncodeDesc& videoEncodeD
     }
 
     // The rate control state is tracked per session: "VkVideoBeginCodingInfoKHR" must describe the current state, and changes are applied via "vkCmdControlVideoCodingKHR"
-    const bool needsSessionReset = !session.IsResetRecorded();
-    const bool needsRateControlUpdate = !needsSessionReset && !IsVideoEncodeRateControlEqual(session.GetRateControl(), rateControlDesc);
+    bool needsSessionReset = !session.IsResetRecorded();
+    bool needsRateControlUpdate = !needsSessionReset && !IsVideoEncodeRateControlEqual(session.GetRateControl(), rateControlDesc);
 
     VideoEncodeRateControlVK rateControl = {};
     FillVideoEncodeRateControl(rateControl, rateControlDesc, session.GetDesc(), session.GetEncodeQpMin(), session.GetEncodeQpMax());
@@ -1417,7 +1419,7 @@ NRI_INLINE void CommandBufferVK::EncodeVideo(const VideoEncodeDesc& videoEncodeD
         FillVideoEncodeRateControl(currentRateControl, session.GetRateControl(), session.GetDesc(), session.GetEncodeQpMin(), session.GetEncodeQpMax());
 
     // A begin scope with a CBR/VBR state needs the GOP remaining frames, if required
-    const bool requiresAV1GopRemainingFrames = session.GetDesc().codec == VideoCodec::AV1 && session.DoesAV1RequireGopRemainingFrames();
+    bool requiresAV1GopRemainingFrames = session.GetDesc().codec == VideoCodec::AV1 && session.DoesAV1RequireGopRemainingFrames();
     auto chainAV1GopRemainingFrameInfo = [&](VkVideoEncodeAV1GopRemainingFrameInfoKHR& info, const VideoEncodeRateControlVK& state, VideoEncodeRateControlMode mode) -> const void* {
         if (!requiresAV1GopRemainingFrames || mode == VideoEncodeRateControlMode::CQP)
             return &state.info;
@@ -1475,7 +1477,7 @@ NRI_INLINE void CommandBufferVK::EncodeVideo(const VideoEncodeDesc& videoEncodeD
         VkVideoBeginCodingInfoKHR controlBeginInfo = beginInfo;
         controlBeginInfo.pNext = needsSessionReset ? nullptr : chainAV1GopRemainingFrameInfo(controlAV1GopRemainingFrameInfo, currentRateControl, session.GetRateControl().mode);
 
-        const bool setsQualityLevel = needsSessionReset && session.GetDesc().codec == VideoCodec::AV1;
+        bool setsQualityLevel = needsSessionReset && session.GetDesc().codec == VideoCodec::AV1;
 
         VkVideoCodingControlInfoKHR controlInfo = {VK_STRUCTURE_TYPE_VIDEO_CODING_CONTROL_INFO_KHR};
         controlInfo.flags = VK_VIDEO_CODING_CONTROL_ENCODE_RATE_CONTROL_BIT_KHR;
@@ -1514,14 +1516,14 @@ NRI_INLINE void CommandBufferVK::ResolveVideoEncodeFeedback(VideoSession& videoS
         return;
 
     BufferVK& feedbackBuffer = (BufferVK&)resolvedMetadata;
-    const uint32_t encodeFeedbackQueryIndex = session.FindEncodeFeedbackQuery(&feedbackBuffer, resolvedMetadataOffset);
+    uint32_t encodeFeedbackQueryIndex = session.FindEncodeFeedbackQuery(&feedbackBuffer, resolvedMetadataOffset);
     if (encodeFeedbackQueryIndex == UINT32_MAX) {
         NRI_REPORT_ERROR(&m_Device, "No unresolved Vulkan video encode feedback query is available for this resolved metadata range");
         return;
     }
 
     const auto& vk = m_Device.GetDispatchTable();
-    const uint64_t queryIndexOffset = resolvedMetadataOffset + sizeof(VideoEncodeFeedback);
+    uint64_t queryIndexOffset = resolvedMetadataOffset + sizeof(VideoEncodeFeedback);
 
     // WORKAROUND: no "vkCmdCopyQueryPoolResults" for encode feedback queries. NVIDIA (610.57) never completes the copy
     // ("WAIT_BIT" hangs, otherwise "DEVICE_LOST"). Only the query index is recorded, the results are read on the host in "GetEncodeFeedback"
@@ -1590,7 +1592,6 @@ NRI_INLINE void CommandBufferVK::SetDepthBounds(float boundsMin, float boundsMax
 
 NRI_INLINE void CommandBufferVK::SetStencilReference(uint8_t frontRef, uint8_t backRef) {
     const auto& vk = m_Device.GetDispatchTable();
-
     if (frontRef == backRef)
         vk.CmdSetStencilReference(m_Handle, VK_STENCIL_FACE_FRONT_AND_BACK, frontRef);
     else {
@@ -1646,7 +1647,6 @@ NRI_INLINE void CommandBufferVK::ClearAttachments(const ClearAttachmentDesc* cle
 
     for (uint32_t i = 0; i < clearAttachmentDescNum; i++) {
         const ClearAttachmentDesc& clearAttachmentDesc = clearAttachmentDescs[i];
-
         VkImageAspectFlags aspectMask = 0;
         if (clearAttachmentDesc.planes & PlaneBits::COLOR)
             aspectMask |= VK_IMAGE_ASPECT_COLOR_BIT;
@@ -1697,9 +1697,7 @@ NRI_INLINE void CommandBufferVK::ClearAttachments(const ClearAttachmentDesc* cle
 
 NRI_INLINE void CommandBufferVK::ClearStorage(const ClearStorageDesc& clearStorageDesc) {
     const DescriptorVK& descriptorVK = *(DescriptorVK*)clearStorageDesc.descriptor;
-
     const auto& vk = m_Device.GetDispatchTable();
-
     DescriptorType descriptorType = descriptorVK.GetType();
     switch (descriptorType) {
         case DescriptorType::STORAGE_TEXTURE: {
@@ -1870,6 +1868,7 @@ NRI_INLINE void CommandBufferVK::BeginRendering(const RenderingDesc& renderingDe
 
             if (renderingDesc.depth.descriptor && stencil.GetImageView() != ((DescriptorVK*)renderingDesc.depth.descriptor)->GetImageView()) {
                 m_Device.ReportMessage(Message::ERROR, Result::UNSUPPORTED, __FILE__, __LINE__, "CmdBeginRendering(): legacy render passes require matching depth and stencil descriptors");
+
                 return;
             }
 
@@ -1901,6 +1900,7 @@ NRI_INLINE void CommandBufferVK::BeginRendering(const RenderingDesc& renderingDe
                 && ((DescriptorVK*)renderingDesc.depth.resolveDst)->GetImageView() != ((DescriptorVK*)renderingDesc.stencil.resolveDst)->GetImageView();
             if (hasSeparateDepthStencilResolve) {
                 m_Device.ReportMessage(Message::ERROR, Result::UNSUPPORTED, __FILE__, __LINE__, "CmdBeginRendering(): legacy render passes require matching depth and stencil resolve descriptors");
+
                 return;
             }
 
@@ -1988,7 +1988,6 @@ NRI_INLINE void CommandBufferVK::EndRendering() {
 NRI_INLINE void CommandBufferVK::SetVertexBuffers(uint32_t baseSlot, const VertexBufferDesc* vertexBufferDescs, uint32_t vertexBufferNum) {
     Scratch<uint8_t> scratch = NRI_ALLOCATE_SCRATCH(m_Device, uint8_t, vertexBufferNum * (sizeof(VkBuffer) + sizeof(VkDeviceSize) * 3));
     uint8_t* ptr = scratch;
-
     VkBuffer* handles = (VkBuffer*)ptr;
     ptr += vertexBufferNum * sizeof(VkBuffer);
 
@@ -2002,7 +2001,6 @@ NRI_INLINE void CommandBufferVK::SetVertexBuffers(uint32_t baseSlot, const Verte
 
     for (uint32_t i = 0; i < vertexBufferNum; i++) {
         const VertexBufferDesc& vertexBufferDesc = vertexBufferDescs[i];
-
         const BufferVK* bufferVK = (BufferVK*)vertexBufferDesc.buffer;
         if (bufferVK) {
             handles[i] = bufferVK->GetHandle();
@@ -2026,7 +2024,6 @@ NRI_INLINE void CommandBufferVK::SetVertexBuffers(uint32_t baseSlot, const Verte
 
 NRI_INLINE void CommandBufferVK::SetIndexBuffer(const Buffer& buffer, uint64_t offset, IndexType indexType) {
     const BufferVK& bufferVK = (BufferVK&)buffer;
-
     const auto& vk = m_Device.GetDispatchTable();
     if (m_Device.m_IsSupported.maintenance5) {
         uint64_t size = bufferVK.GetDesc().size - offset;
@@ -2042,7 +2039,6 @@ NRI_INLINE void CommandBufferVK::SetPipelineLayout(BindPoint bindPoint, const Pi
     if (!m_PipelineLayout->IsDescriptorHeap()) {
         // Push immutable samplers
         const auto& bindingInfo = m_PipelineLayout->GetBindingInfo();
-
         for (uint32_t i = bindingInfo.rootSamplerBindingOffset; i < (uint32_t)bindingInfo.pushDescriptors.size(); i++) {
             // https://registry.khronos.org/vulkan/specs/latest/html/vkspec.html#descriptorsets-push-descriptors
             VkDescriptorImageInfo imageInfo = {};
@@ -2076,12 +2072,9 @@ NRI_INLINE void CommandBufferVK::SetPipeline(const Pipeline& pipeline) {
 NRI_INLINE void CommandBufferVK::SetDescriptorSet(const SetDescriptorSetDesc& setDescriptorSetDesc) {
     const DescriptorSetVK& descriptorSetVK = *(DescriptorSetVK*)setDescriptorSetDesc.descriptorSet;
     VkDescriptorSet vkDescriptorSet = descriptorSetVK.GetHandle();
-
     const auto& bindingInfo = m_PipelineLayout->GetBindingInfo();
     uint32_t registerSpace = bindingInfo.sets[setDescriptorSetDesc.setIndex].registerSpace;
-
     BindPoint bindPoint = setDescriptorSetDesc.bindPoint == BindPoint::INHERIT ? m_PipelineBindPoint : setDescriptorSetDesc.bindPoint;
-
     const auto& vk = m_Device.GetDispatchTable();
 #if 0 // TODO: NV driver can crash if VVL is enabled...
     if (m_Device.m_IsSupported.maintenance6) {
@@ -2120,7 +2113,6 @@ NRI_INLINE void CommandBufferVK::SetRootConstants(const SetRootConstantsDesc& se
     const auto& bindingInfo = m_PipelineLayout->GetBindingInfo();
     const PushConstantBindingDesc& pushConstantBindingDesc = bindingInfo.pushConstants[setRootConstantsDesc.rootConstantIndex];
     uint32_t offset = (uint32_t)(pushConstantBindingDesc.offset + setRootConstantsDesc.offset);
-
     const auto& vk = m_Device.GetDispatchTable();
     if (m_PipelineLayout->IsDescriptorHeap()) {
         VkPushDataInfoEXT info = {VK_STRUCTURE_TYPE_PUSH_DATA_INFO_EXT};
@@ -2146,7 +2138,7 @@ NRI_INLINE void CommandBufferVK::SetRootDescriptor(const SetRootDescriptorDesc& 
 
     if (m_PipelineLayout->IsDescriptorHeap()) {
         const auto& bindingInfo = m_PipelineLayout->GetBindingInfo();
-        const uint64_t address = descriptorVK.GetDeviceAddress() + setRootDescriptorDesc.offset;
+        uint64_t address = descriptorVK.GetDeviceAddress() + setRootDescriptorDesc.offset;
 
         VkPushDataInfoEXT info = {VK_STRUCTURE_TYPE_PUSH_DATA_INFO_EXT};
         info.offset = bindingInfo.pushDescriptors[setRootDescriptorDesc.rootDescriptorIndex];
@@ -2160,7 +2152,6 @@ NRI_INLINE void CommandBufferVK::SetRootDescriptor(const SetRootDescriptorDesc& 
     }
 
     VkAccelerationStructureKHR accelerationStructure = descriptorVK.GetAccelerationStructure();
-
     const auto& bindingInfo = m_PipelineLayout->GetBindingInfo();
 
     VkDescriptorBufferInfo bufferInfo = descriptorVK.GetBufferInfo();
@@ -2215,7 +2206,6 @@ NRI_INLINE void CommandBufferVK::DrawIndexed(const DrawIndexedDesc& drawIndexedD
 NRI_INLINE void CommandBufferVK::DrawIndirect(const Buffer& buffer, uint64_t offset, uint32_t drawNum, uint32_t stride, const Buffer* countBuffer, uint64_t countBufferOffset) {
     const BufferVK& bufferVK = (BufferVK&)buffer;
     const auto& vk = m_Device.GetDispatchTable();
-
     if (countBuffer) {
         const BufferVK& countBufferVK = *(BufferVK*)countBuffer;
         vk.CmdDrawIndirectCount(m_Handle, bufferVK.GetHandle(), offset, countBufferVK.GetHandle(), countBufferOffset, drawNum, stride);
@@ -2226,7 +2216,6 @@ NRI_INLINE void CommandBufferVK::DrawIndirect(const Buffer& buffer, uint64_t off
 NRI_INLINE void CommandBufferVK::DrawIndexedIndirect(const Buffer& buffer, uint64_t offset, uint32_t drawNum, uint32_t stride, const Buffer* countBuffer, uint64_t countBufferOffset) {
     const BufferVK& bufferVK = (BufferVK&)buffer;
     const auto& vk = m_Device.GetDispatchTable();
-
     if (countBuffer) {
         const BufferVK& countBufferVK = *(BufferVK*)countBuffer;
         vk.CmdDrawIndexedIndirectCount(m_Handle, bufferVK.GetHandle(), offset, countBufferVK.GetHandle(), countBufferOffset, drawNum, stride);
@@ -2238,7 +2227,6 @@ NRI_INLINE void CommandBufferVK::CopyBuffer(Buffer& dstBuffer, uint64_t dstOffse
     const BufferVK& src = (BufferVK&)srcBuffer;
     const BufferVK& dstBufferVK = (BufferVK&)dstBuffer;
     const auto& vk = m_Device.GetDispatchTable();
-
     if (m_Device.m_IsSupported.copyCommands2) {
         VkBufferCopy2 region = {VK_STRUCTURE_TYPE_BUFFER_COPY_2};
         region.srcOffset = srcOffset;
@@ -2267,18 +2255,17 @@ NRI_INLINE void CommandBufferVK::CopyTexture(Texture& dstTexture, const TextureR
     const TextureVK& dst = (TextureVK&)dstTexture;
     const TextureDesc& dstDesc = dst.GetDesc();
     const TextureDesc& srcDesc = src.GetDesc();
-
     bool isWholeResource = !dstRegion && !srcRegion;
-    const VkImageAspectFlags srcAspects = GetImageAspectFlags(PlaneBits::ALL, srcDesc.format);
-    const VkImageAspectFlags dstAspects = GetImageAspectFlags(PlaneBits::ALL, dstDesc.format);
-    const uint32_t planeNum = (srcAspects & VK_IMAGE_ASPECT_PLANE_1_BIT) ? 2 : 1;
+    VkImageAspectFlags srcAspects = GetImageAspectFlags(PlaneBits::ALL, srcDesc.format);
+    VkImageAspectFlags dstAspects = GetImageAspectFlags(PlaneBits::ALL, dstDesc.format);
+    uint32_t planeNum = (srcAspects & VK_IMAGE_ASPECT_PLANE_1_BIT) ? 2 : 1;
     uint32_t regionNum = isWholeResource ? dstDesc.mipNum * planeNum : 1;
     Scratch<VkImageCopy2> regions = NRI_ALLOCATE_SCRATCH(m_Device, VkImageCopy2, regionNum);
 
     if (isWholeResource) {
         for (Dim_t i = 0; i < dstDesc.mipNum; i++) {
             for (uint32_t plane = 0; plane < planeNum; plane++) {
-                const VkImageAspectFlags planeAspect = VK_IMAGE_ASPECT_PLANE_0_BIT << plane;
+                VkImageAspectFlags planeAspect = VK_IMAGE_ASPECT_PLANE_0_BIT << plane;
                 VkImageCopy2& region = regions[i * planeNum + plane];
                 region = {VK_STRUCTURE_TYPE_IMAGE_COPY_2};
                 region.srcSubresource = {planeNum > 1 ? planeAspect : srcAspects, i, 0, srcDesc.layerNum};
@@ -2301,6 +2288,7 @@ NRI_INLINE void CommandBufferVK::CopyTexture(Texture& dstTexture, const TextureR
 
         VkImageAspectFlags srcAspectFlags = GetImageAspectFlags(srcRegion->planes, srcDesc.format);
         VkImageAspectFlags dstAspectFlags = GetImageAspectFlags(dstRegion->planes, dstDesc.format);
+        uint32_t planeDivisor = GetPlaneDivisor(srcDesc.format, srcRegion->planes);
 
         regions[0] = {VK_STRUCTURE_TYPE_IMAGE_COPY_2};
         regions[0].srcSubresource = {
@@ -2325,7 +2313,6 @@ NRI_INLINE void CommandBufferVK::CopyTexture(Texture& dstTexture, const TextureR
             (int32_t)dstRegion->y,
             (int32_t)dstRegion->z,
         };
-        const uint32_t planeDivisor = GetPlaneDivisor(srcDesc.format, srcRegion->planes);
         regions[0].extent = {
             (srcRegion->width == WHOLE_SIZE) ? (src.GetSize(0, srcRegion->mipOffset) + planeDivisor - 1) / planeDivisor : srcRegion->width,
             (srcRegion->height == WHOLE_SIZE) ? (src.GetSize(1, srcRegion->mipOffset) + planeDivisor - 1) / planeDivisor : srcRegion->height,
@@ -2363,7 +2350,6 @@ NRI_INLINE void CommandBufferVK::ResolveTexture(Texture& dstTexture, const Textu
     const TextureVK& dst = (TextureVK&)dstTexture;
     const TextureDesc& dstDesc = dst.GetDesc();
     const TextureDesc& srcDesc = src.GetDesc();
-
     bool isWholeResource = !dstRegion && !srcRegion;
     uint32_t regionNum = isWholeResource ? dstDesc.mipNum : 1;
     Scratch<VkImageResolve2> regions = NRI_ALLOCATE_SCRATCH(m_Device, VkImageResolve2, dstDesc.mipNum);
@@ -2466,14 +2452,12 @@ NRI_INLINE void CommandBufferVK::UploadBufferToTexture(Texture& dstTexture, cons
     uint32_t planeBlockWidth = 0;
     uint32_t planeBlockHeight = 0;
     GetPlaneLayout(dstDesc.format, dstRegion.planes, planeStride, planeBlockWidth, planeBlockHeight);
-    const uint32_t planeDivisor = GetPlaneDivisor(dstDesc.format, dstRegion.planes);
 
+    uint32_t planeDivisor = GetPlaneDivisor(dstDesc.format, dstRegion.planes);
     uint32_t rowBlockNum = srcDataLayout.rowPitch / planeStride;
     uint32_t bufferRowLength = rowBlockNum * planeBlockWidth;
-
     uint32_t sliceRowNum = srcDataLayout.slicePitch / srcDataLayout.rowPitch;
     uint32_t bufferImageHeight = sliceRowNum * planeBlockHeight;
-
     VkImageAspectFlags dstAspectFlags = GetImageAspectFlags(dstRegion.planes, dstDesc.format);
 
     VkBufferImageCopy2 region = {VK_STRUCTURE_TYPE_BUFFER_IMAGE_COPY_2};
@@ -2528,14 +2512,12 @@ NRI_INLINE void CommandBufferVK::ReadbackTextureToBuffer(Buffer& dstBuffer, cons
     uint32_t planeBlockWidth = 0;
     uint32_t planeBlockHeight = 0;
     GetPlaneLayout(srcDesc.format, srcRegion.planes, planeStride, planeBlockWidth, planeBlockHeight);
-    const uint32_t planeDivisor = GetPlaneDivisor(srcDesc.format, srcRegion.planes);
 
+    uint32_t planeDivisor = GetPlaneDivisor(srcDesc.format, srcRegion.planes);
     uint32_t rowBlockNum = dstDataLayout.rowPitch / planeStride;
     uint32_t bufferRowLength = rowBlockNum * planeBlockWidth;
-
     uint32_t sliceRowNum = dstDataLayout.slicePitch / dstDataLayout.rowPitch;
     uint32_t bufferImageHeight = sliceRowNum * planeBlockHeight;
-
     VkImageAspectFlags srcAspectFlags = GetImageAspectFlags(srcRegion.planes, srcDesc.format);
 
     VkBufferImageCopy2 region = {VK_STRUCTURE_TYPE_BUFFER_IMAGE_COPY_2};
@@ -2606,7 +2588,7 @@ NRI_INLINE void CommandBufferVK::DispatchIndirect(const Buffer& buffer, uint64_t
 }
 
 NRI_INLINE void CommandBufferVK::Barrier(const BarrierDesc& barrierDesc) {
-    const VkPipelineStageFlags2 unsupportedStages = m_Device.GetUnsupportedPipelineStages();
+    VkPipelineStageFlags2 unsupportedStages = m_Device.GetUnsupportedPipelineStages();
 
     // Global
     Scratch<VkMemoryBarrier2> memoryBarriers = NRI_ALLOCATE_SCRATCH(m_Device, VkMemoryBarrier2, barrierDesc.globalNum);
@@ -2626,7 +2608,7 @@ NRI_INLINE void CommandBufferVK::Barrier(const BarrierDesc& barrierDesc) {
     for (uint32_t i = 0; i < barrierDesc.bufferNum; i++) {
         const BufferBarrierDesc& in = barrierDesc.buffers[i];
         const BufferVK& bufferVK = *(const BufferVK*)in.buffer;
-        const bool isConcurrent = bufferVK.IsConcurrent();
+        bool isConcurrent = bufferVK.IsConcurrent();
 
         VkBufferMemoryBarrier2& out = bufferBarriers[i];
         out = {VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER_2};
@@ -2647,8 +2629,7 @@ NRI_INLINE void CommandBufferVK::Barrier(const BarrierDesc& barrierDesc) {
     for (uint32_t i = 0; i < barrierDesc.textureNum; i++) {
         const TextureBarrierDesc& in = barrierDesc.textures[i];
         const TextureVK& textureVK = *(TextureVK*)in.texture;
-        const bool isConcurrent = textureVK.IsConcurrent();
-
+        bool isConcurrent = textureVK.IsConcurrent();
         VkImageAspectFlags aspectFlags = GetImageAspectFlags(in.planes, textureVK.GetDesc().format);
 
         VkImageMemoryBarrier2& out = textureBarriers[i];
@@ -2670,7 +2651,7 @@ NRI_INLINE void CommandBufferVK::Barrier(const BarrierDesc& barrierDesc) {
             (in.layerNum == REMAINING) ? VK_REMAINING_ARRAY_LAYERS : in.layerNum,
         };
 
-        // Legacy render passes need input attachment references before vkCmdBeginRenderPass.
+        // Legacy render passes need input attachment references before vkCmdBeginRenderPass
         if (!m_Device.m_IsSupported.dynamicRendering) {
             VkImageSubresourceRange range = GetSubresourceRange(textureVK, out.subresourceRange);
             if (in.after.layout == Layout::INPUT_ATTACHMENT)
@@ -2687,7 +2668,6 @@ NRI_INLINE void CommandBufferVK::Barrier(const BarrierDesc& barrierDesc) {
     if (!m_Device.m_IsSupported.synchronization2) {
         VkPipelineStageFlags srcStages = 0;
         VkPipelineStageFlags dstStages = 0;
-
         Scratch<VkMemoryBarrier> memoryBarriers1 = NRI_ALLOCATE_SCRATCH(m_Device, VkMemoryBarrier, barrierDesc.globalNum);
         for (uint32_t i = 0; i < barrierDesc.globalNum; i++) {
             const VkMemoryBarrier2& in = memoryBarriers[i];
@@ -2720,7 +2700,7 @@ NRI_INLINE void CommandBufferVK::Barrier(const BarrierDesc& barrierDesc) {
         if (!dstStages)
             dstStages = VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT;
 
-        const VkDependencyFlags dependencyFlags = isRegionLocal ? VK_DEPENDENCY_BY_REGION_BIT : 0;
+        VkDependencyFlags dependencyFlags = isRegionLocal ? VK_DEPENDENCY_BY_REGION_BIT : 0;
 
         const auto& vk = m_Device.GetDispatchTable();
         vk.CmdPipelineBarrier(m_Handle, srcStages, dstStages, dependencyFlags, barrierDesc.globalNum, memoryBarriers1, barrierDesc.bufferNum, bufferBarriers1, barrierDesc.textureNum, textureBarriers1);
@@ -2753,7 +2733,6 @@ NRI_INLINE void CommandBufferVK::BeginQuery(QueryPool& queryPool, uint32_t offse
 NRI_INLINE void CommandBufferVK::EndQuery(QueryPool& queryPool, uint32_t offset) {
     QueryPoolVK& queryPoolVK = (QueryPoolVK&)queryPool;
     const auto& vk = m_Device.GetDispatchTable();
-
     if (queryPoolVK.GetType() == VK_QUERY_TYPE_TIMESTAMP) {
         // TODO: https://registry.khronos.org/vulkan/specs/latest/man/html/vkCmdWriteTimestamp.html
         // https://docs.vulkan.org/samples/latest/samples/api/timestamp_queries/README.html
@@ -2822,10 +2801,8 @@ NRI_INLINE void CommandBufferVK::BuildTopLevelAccelerationStructures(const Build
     Scratch<const VkAccelerationStructureBuildRangeInfoKHR*> pRanges = NRI_ALLOCATE_SCRATCH(m_Device, const VkAccelerationStructureBuildRangeInfoKHR*, buildTopLevelAccelerationStructureDescNum);
     Scratch<VkAccelerationStructureGeometryKHR> geometries = NRI_ALLOCATE_SCRATCH(m_Device, VkAccelerationStructureGeometryKHR, buildTopLevelAccelerationStructureDescNum);
     Scratch<VkAccelerationStructureBuildRangeInfoKHR> ranges = NRI_ALLOCATE_SCRATCH(m_Device, VkAccelerationStructureBuildRangeInfoKHR, buildTopLevelAccelerationStructureDescNum);
-
     for (uint32_t i = 0; i < buildTopLevelAccelerationStructureDescNum; i++) {
         const BuildTopLevelAccelerationStructureDesc& in = buildTopLevelAccelerationStructureDescs[i];
-
         AccelerationStructureVK* dst = (AccelerationStructureVK*)in.dst;
         AccelerationStructureVK* src = (AccelerationStructureVK*)in.src;
         BufferVK* scratchBuffer = (BufferVK*)in.scratchBuffer;
@@ -2876,7 +2853,6 @@ NRI_INLINE void CommandBufferVK::BuildBottomLevelAccelerationStructures(const Bu
 
         for (uint32_t j = 0; j < desc.geometryNum; j++) {
             const BottomLevelGeometryDesc& geometry = desc.geometries[j];
-
             if (geometry.type == BottomLevelGeometryType::TRIANGLES && geometry.triangles.micromap)
                 micromapTotalNum++;
         }
@@ -2890,11 +2866,9 @@ NRI_INLINE void CommandBufferVK::BuildBottomLevelAccelerationStructures(const Bu
     Scratch<VkAccelerationStructureGeometryKHR> geometriesScratch = NRI_ALLOCATE_SCRATCH(m_Device, VkAccelerationStructureGeometryKHR, geometryTotalNum);
     Scratch<VkAccelerationStructureBuildRangeInfoKHR> rangesScratch = NRI_ALLOCATE_SCRATCH(m_Device, VkAccelerationStructureBuildRangeInfoKHR, geometryTotalNum);
     Scratch<VkAccelerationStructureTrianglesOpacityMicromapEXT> trianglesMicromapsScratch = NRI_ALLOCATE_SCRATCH(m_Device, VkAccelerationStructureTrianglesOpacityMicromapEXT, micromapTotalNum);
-
     VkAccelerationStructureBuildRangeInfoKHR* ranges = rangesScratch;
     VkAccelerationStructureGeometryKHR* geometries = geometriesScratch;
     VkAccelerationStructureTrianglesOpacityMicromapEXT* trianglesMicromaps = trianglesMicromapsScratch;
-
     for (uint32_t i = 0; i < buildBottomLevelAccelerationStructureDescNum; i++) {
         const BuildBottomLevelAccelerationStructureDesc& in = buildBottomLevelAccelerationStructureDescs[i];
 
@@ -2906,7 +2880,6 @@ NRI_INLINE void CommandBufferVK::BuildBottomLevelAccelerationStructures(const Bu
         // Fill info
         AccelerationStructureVK* dst = (AccelerationStructureVK*)in.dst;
         AccelerationStructureVK* src = (AccelerationStructureVK*)in.src;
-
         BufferVK* scratchBuffer = (BufferVK*)in.scratchBuffer;
 
         VkAccelerationStructureBuildGeometryInfoKHR& info = infos[i];
@@ -2941,7 +2914,6 @@ NRI_INLINE void CommandBufferVK::BuildMicromaps(const BuildMicromapDesc* buildMi
     Scratch<VkMicromapBuildInfoEXT> infos = NRI_ALLOCATE_SCRATCH(m_Device, VkMicromapBuildInfoEXT, buildMicromapDescNum);
     for (uint32_t i = 0; i < buildMicromapDescNum; i++) {
         const BuildMicromapDesc& in = buildMicromapDescs[i];
-
         MicromapVK* dst = (MicromapVK*)in.dst;
         BufferVK* scratchBuffer = (BufferVK*)in.scratchBuffer;
         BufferVK* triangleBuffer = (BufferVK*)in.triangleBuffer;
@@ -3057,7 +3029,6 @@ NRI_INLINE void CommandBufferVK::DrawMeshTasksIndirect(const Buffer& buffer, uin
 
     const BufferVK& bufferVK = (BufferVK&)buffer;
     const auto& vk = m_Device.GetDispatchTable();
-
     if (countBuffer) {
         const BufferVK& countBufferVK = *(BufferVK*)countBuffer;
         vk.CmdDrawMeshTasksIndirectCountEXT(m_Handle, bufferVK.GetHandle(), offset, countBufferVK.GetHandle(), countBufferOffset, drawNum, stride);

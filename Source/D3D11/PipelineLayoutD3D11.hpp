@@ -183,10 +183,8 @@ void PipelineLayoutD3D11::SetDescriptorSet(BindPoint bindPoint, BindingState& cu
     bool isGraphics = bindPoint == BindPoint::GRAPHICS;
     const BindingSet& bindingSet = m_BindingSets[setIndex];
     bool isStorageRebindNeededInGraphics = false;
-
     Scratch<uint8_t> scratch = NRI_ALLOCATE_SCRATCH(m_Device, uint8_t, bindingSet.descriptorNum * (sizeof(void*) + sizeof(uint32_t) * 2));
     uint8_t* ptr = scratch;
-
     void** descriptors = (void**)ptr;
     ptr += bindingSet.descriptorNum * sizeof(void*);
 
@@ -194,13 +192,10 @@ void PipelineLayoutD3D11::SetDescriptorSet(BindPoint bindPoint, BindingState& cu
     ptr += bindingSet.descriptorNum * sizeof(uint32_t);
 
     uint32_t* rootConstantNum = (uint32_t*)ptr;
-
     for (uint32_t j = bindingSet.startRange; j < bindingSet.endRange; j++) {
         const BindingRange& bindingRange = m_BindingRanges[j];
-
         uint32_t hasNonZeroOffset = 0;
         uint32_t descriptorIndex = bindingRange.descriptorOffset;
-
         for (uint32_t i = 0; i < bindingRange.descriptorNum; i++) {
             if (descriptorSet)
                 descriptor = descriptorSet->GetDescriptor(descriptorIndex++);
@@ -210,7 +205,6 @@ void PipelineLayoutD3D11::SetDescriptorSet(BindPoint bindPoint, BindingState& cu
 
                 if (bindingRange.descriptorType == DescriptorTypeDX11::CONSTANT) {
                     const SubresourceInfo& subresourceInfo = descriptor->GetSubresourceInfo();
-
                     uint32_t offset = (uint32_t)((subresourceInfo.buffer.byteOffset + bufferOffset) >> 4);
                     hasNonZeroOffset |= offset;
 

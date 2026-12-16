@@ -178,7 +178,6 @@ Result DeviceWGPU::Create(const DeviceCreationDesc& desc) {
     for (uint32_t i = 0; i < desc.queueFamilyNum; i++) {
         const QueueFamilyDesc& queueFamilyDesc = desc.queueFamilies[i];
         Vector<QueueWGPU*>& queueFamily = m_QueueFamilies[(uint32_t)queueFamilyDesc.queueType];
-
         for (uint32_t j = 0; j < queueFamilyDesc.queueNum; j++) {
             QueueWGPU* queue = nullptr;
             result = CreateImplementation<QueueWGPU>(queue, queueFamilyDesc.queueType, j);
@@ -654,7 +653,6 @@ Result DeviceWGPU::ReadbackTextureToHostMemory(const ReadbackTextureToHostMemory
         return result;
 
     Scratch<HostCopyLayoutWGPU> layouts = NRI_ALLOCATE_SCRATCH(*this, HostCopyLayoutWGPU, copyDescNum);
-
     uint64_t stagingSize = 0;
     for (uint32_t i = 0; i < copyDescNum; i++)
         layouts[i] = GetHostCopyLayout(*(TextureWGPU*)copyDescs[i].srcTexture, copyDescs[i].srcRegion, stagingSize, true);

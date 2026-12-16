@@ -30,6 +30,7 @@ Result QueryPoolWGPU::Create(const QueryPoolDesc& queryPoolDesc) {
     }
 
     m_QuerySet = wgpuDeviceCreateQuerySet(m_Device, &desc);
+
     return m_QuerySet ? Result::SUCCESS : Result::FAILURE;
 }
 

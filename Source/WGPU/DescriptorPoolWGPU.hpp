@@ -17,9 +17,8 @@ Result DescriptorPoolWGPU::AllocateDescriptorSets(const PipelineLayout& pipeline
     MaybeUnused(variableDescriptorNum);
 
     const DescriptorSetMappingWGPU& mapping = ((PipelineLayoutWGPU&)pipelineLayout).GetDescriptorSetMapping(setIndex);
-    const bool isCopySource = (m_Desc.flags & DescriptorPoolBits::COPY_SOURCE) != 0;
-    const size_t descriptorSetOffset = m_DescriptorSets.size();
-
+    bool isCopySource = (m_Desc.flags & DescriptorPoolBits::COPY_SOURCE) != 0;
+    size_t descriptorSetOffset = m_DescriptorSets.size();
     for (uint32_t i = 0; i < instanceNum; i++) {
         DescriptorSetWGPU* descriptorSet = Allocate<DescriptorSetWGPU>(m_Device.GetAllocationCallbacks(), m_Device, mapping, isCopySource);
         if (!descriptorSet) {

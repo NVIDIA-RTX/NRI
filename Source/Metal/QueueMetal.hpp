@@ -39,7 +39,6 @@ QueueMetal::~QueueMetal() {
     }
 
     NS::Error* error = m_Error.load();
-
     if (error)
         error->release();
 
@@ -107,8 +106,8 @@ Result QueueMetal::Commit(const MTL4::CommandBuffer* const* commandBuffers, uint
     options->addFeedbackHandler([this](MTL4::CommitFeedback* result) {
         if (NS::Error* error = result->error()) {
             error->retain();
-            NS::Error* expected = nullptr;
 
+            NS::Error* expected = nullptr;
             if (!m_Error.compare_exchange_strong(expected, error))
                 error->release();
         }
@@ -188,18 +187,17 @@ NRI_INLINE void QueueMetal::GetCalibratedTimestamps(uint64_t& timestampGPU, uint
     MTL::Timestamp gpu = 0;
     m_Device.GetNativeObject()->sampleTimestamps(&cpu, &gpu);
 
-    const uint64_t frequency = m_Device.GetDesc().other.timestampFrequencyHz;
+    uint64_t frequency = m_Device.GetDesc().other.timestampFrequencyHz;
     timestampGPU = uint64_t((unsigned __int128)gpu * frequency / 1000000000ull);
     timestampCPU = cpu;
 }
 
 Result QueueMetal::WaitForSignal(uint64_t value, uint64_t commitNum) {
-    const bool isCompleted = m_IdleEvent->waitUntilSignaledValue(value, NRI_TIMEOUT_FENCE);
+    bool isCompleted = m_IdleEvent->waitUntilSignaledValue(value, NRI_TIMEOUT_FENCE);
 
     // Commit errors are reported by feedback handlers, which are called asynchronously after completion
     if (isCompleted) {
-        const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(NRI_TIMEOUT_FENCE);
-
+        auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(NRI_TIMEOUT_FENCE);
         while (m_FeedbackNum.load(std::memory_order_acquire) < commitNum && std::chrono::steady_clock::now() < deadline)
             std::this_thread::sleep_for(std::chrono::microseconds(10));
     }
@@ -317,13 +315,11 @@ NRI_INLINE Result QueueMetal::UploadHostMemoryToTexture(const UploadHostMemoryTo
         return result;
 
     uint8_t* stagingData = (uint8_t*)m_TransferBuffer->contents();
-
     for (uint32_t i = 0; i < copyDescNum; i++) {
         const UploadHostMemoryToTextureDesc& copyDesc = copyDescs[i];
         const HostTextureCopyLayoutMetal& layout = layouts[i];
         uint32_t srcRowPitch = copyDesc.srcRowPitch ? copyDesc.srcRowPitch : layout.rowSize;
         uint32_t srcSlicePitch = copyDesc.srcSlicePitch ? copyDesc.srcSlicePitch : srcRowPitch * layout.rowNum;
-
         for (uint32_t z = 0; z < layout.depth; z++) {
             for (uint32_t y = 0; y < layout.rowNum; y++)
                 memcpy(stagingData + layout.offset + uint64_t(z) * layout.slicePitch + uint64_t(y) * layout.rowPitch, (const uint8_t*)copyDesc.srcData + uint64_t(z) * srcSlicePitch + uint64_t(y) * srcRowPitch, layout.rowSize);
@@ -373,13 +369,11 @@ NRI_INLINE Result QueueMetal::ReadbackTextureToHostMemory(const ReadbackTextureT
 
     if (result == Result::SUCCESS) {
         const uint8_t* stagingData = (const uint8_t*)m_TransferBuffer->contents();
-
         for (uint32_t i = 0; i < copyDescNum; i++) {
             const ReadbackTextureToHostMemoryDesc& copyDesc = copyDescs[i];
             const HostTextureCopyLayoutMetal& layout = layouts[i];
             uint32_t dstRowPitch = copyDesc.dstRowPitch ? copyDesc.dstRowPitch : layout.rowSize;
             uint32_t dstSlicePitch = copyDesc.dstSlicePitch ? copyDesc.dstSlicePitch : dstRowPitch * layout.rowNum;
-
             for (uint32_t z = 0; z < layout.depth; z++) {
                 for (uint32_t y = 0; y < layout.rowNum; y++)
                     memcpy((uint8_t*)copyDesc.dstData + uint64_t(z) * dstSlicePitch + uint64_t(y) * dstRowPitch, stagingData + layout.offset + uint64_t(z) * layout.slicePitch + uint64_t(y) * layout.rowPitch, layout.rowSize);

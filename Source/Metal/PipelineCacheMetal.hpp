@@ -24,8 +24,7 @@ constexpr char TEMP_FILE_NAME[] = "nri-cache-XXXXXX";
 
 // Reserves a unique file in the user's temporary directory
 static inline bool CreateTempFile(char (&path)[PATH_MAX], const void* data, size_t size) {
-    const size_t length = confstr(_CS_DARWIN_USER_TEMP_DIR, path, sizeof(path));
-
+    size_t length = confstr(_CS_DARWIN_USER_TEMP_DIR, path, sizeof(path));
     if (!length || (length + sizeof(TEMP_FILE_NAME)) > sizeof(path)) {
         path[0] = 0;
 
@@ -33,7 +32,8 @@ static inline bool CreateTempFile(char (&path)[PATH_MAX], const void* data, size
     }
 
     strcat(path, TEMP_FILE_NAME);
-    const int fd = mkstemp(path);
+
+    int fd = mkstemp(path);
 
     if (fd == -1) {
         path[0] = 0;
@@ -49,7 +49,7 @@ static inline bool CreateTempFile(char (&path)[PATH_MAX], const void* data, size
         return false;
     }
 
-    const bool written = !size || fwrite(data, 1, size, file) == size;
+    bool written = !size || fwrite(data, 1, size, file) == size;
 
     return !fclose(file) && written;
 }
@@ -166,9 +166,12 @@ Result PipelineCacheMetal::Create(const PipelineCacheDesc& desc) {
     memcpy(&header, desc.data, sizeof(header));
 
     const uint8_t* archives = (const uint8_t*)desc.data + sizeof(header);
-    const size_t dataSize = desc.size - sizeof(header);
-
-    if (header.magic != PIPELINE_CACHE_MAGIC || header.version != PIPELINE_CACHE_VERSION || header.archiveSize > dataSize || header.convertedShaderSize != (dataSize - header.archiveSize) || header.hash != Fnv1a64(FNV_INIT, archives, dataSize))
+    size_t dataSize = desc.size - sizeof(header);
+    if (header.magic != PIPELINE_CACHE_MAGIC
+        || header.version != PIPELINE_CACHE_VERSION
+        || header.archiveSize > dataSize
+        || header.convertedShaderSize != (dataSize - header.archiveSize)
+        || header.hash != Fnv1a64(FNV_INIT, archives, dataSize))
         return Result::OUT_OF_DATE;
 
     for (size_t offset = 0; offset < header.archiveSize;) {
@@ -187,7 +190,6 @@ Result PipelineCacheMetal::Create(const PipelineCacheDesc& desc) {
     }
 
     const uint8_t* convertedShaders = archives + header.archiveSize;
-
     for (size_t offset = 0; offset < header.convertedShaderSize;) {
         ConvertedShaderEntryMetal entry = {};
 
@@ -244,7 +246,6 @@ T* PipelineCacheMetal::FindPipeline(Lookup lookup) const {
     for (MTL4::Archive* archive : m_Archives) {
         NS::Error* lookupError = nullptr;
         T* pipeline = lookup(archive, &lookupError);
-
         if (pipeline)
             return pipeline;
     }
@@ -292,7 +293,7 @@ bool PipelineCacheMetal::CapturePendingPipelines() const {
 bool PipelineCacheMetal::FindConvertedShader(uint64_t key, const uint8_t*& data, size_t& size) const {
     ExclusiveScope lock(m_ConvertedShaderLock);
 
-    const auto it = m_ConvertedShaders.find(key);
+    auto it = m_ConvertedShaders.find(key);
 
     if (it == m_ConvertedShaders.end())
         return false;
@@ -353,7 +354,6 @@ NRI_INLINE Result PipelineCacheMetal::GetData(void* dst, uint64_t& size) const {
         if (CapturePendingPipelines()) {
             ArchiveFileMetal file = {};
             NS::Error* error = nullptr;
-
             if (!CreateTempFile(file.path, nullptr, 0) || !m_Serializer->serializeAsArchiveAndFlushToURL(GetFileUrl(file.path), &error)) {
                 if (file.path[0])
                     unlink(file.path);
@@ -393,9 +393,8 @@ NRI_INLINE Result PipelineCacheMetal::GetData(void* dst, uint64_t& size) const {
 
         if (archives && dataSize && size >= dataSize) {
             uint8_t* convertedShaders = archives + archiveSize;
-
             for (const auto& it : m_ConvertedShaders) {
-                const ConvertedShaderEntryMetal entry = {it.first, it.second.size()};
+                ConvertedShaderEntryMetal entry = {it.first, it.second.size()};
                 memcpy(convertedShaders, &entry, sizeof(entry));
                 memcpy(convertedShaders + sizeof(entry), it.second.data(), it.second.size());
                 convertedShaders += sizeof(entry) + it.second.size();
@@ -411,11 +410,11 @@ NRI_INLINE Result PipelineCacheMetal::GetData(void* dst, uint64_t& size) const {
         if (!file)
             return Result::FAILURE;
 
-        const bool isRead = !fseek(file, 0, SEEK_END) && ftell(file) >= 0;
-        const uint64_t fileSize = isRead ? (uint64_t)ftell(file) : 0;
+        bool isRead = !fseek(file, 0, SEEK_END) && ftell(file) >= 0;
+        uint64_t fileSize = isRead ? (uint64_t)ftell(file) : 0;
         rewind(file);
 
-        const bool isCopied = isRead && (offset + sizeof(fileSize) + fileSize) <= archiveSize && fread(archives + offset + sizeof(fileSize), 1, fileSize, file) == fileSize;
+        bool isCopied = isRead && (offset + sizeof(fileSize) + fileSize) <= archiveSize && fread(archives + offset + sizeof(fileSize), 1, fileSize, file) == fileSize;
         fclose(file);
 
         if (!isCopied)

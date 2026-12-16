@@ -119,7 +119,7 @@ static inline bool IsDrawParametersEmulationEnabled(GraphicsAPI graphicsAPI, con
 // Integer and stencil samples can't be averaged in any API
 static inline bool IsAverageResolvable(Format format, PlaneBits planes = PlaneBits::ALL) {
     const FormatProps& formatProps = GetFormatProps(format);
-    const bool isIntegerColor = formatProps.isInteger && !formatProps.isDepth && !formatProps.isStencil;
+    bool isIntegerColor = formatProps.isInteger && !formatProps.isDepth && !formatProps.isStencil;
 
     return !isIntegerColor && (!formatProps.isStencil || (planes != PlaneBits::ALL && !(planes & PlaneBits::STENCIL)));
 }
@@ -167,7 +167,7 @@ static inline PlaneBits GetRegionPlanes(Format format, const TextureRegionDesc* 
 
 // Explicit planes must exist in the format ("NONE" is not allowed)
 static inline bool AreRegionPlanesValid(Format format, PlaneBits planes) {
-    const PlaneBits formatPlanes = GetFormatPlanes(format);
+    PlaneBits formatPlanes = GetFormatPlanes(format);
 
     return planes != PlaneBits::NONE && (planes & formatPlanes) == (uint8_t)planes;
 }
@@ -177,10 +177,8 @@ static bool ValidateBufferBarrierDesc(const DeviceVal& device, uint32_t i, const
 
     const BufferVal& bufferVal = *(const BufferVal*)bufferBarrier.buffer;
 
-    NRI_RETURN_ON_FAILURE(&device, IsAccessMaskSupported(bufferVal.GetDesc(), bufferBarrier.before.access), false,
-        "'barrierDesc.buffers[%u].before.access' is not supported by the usage mask of the buffer ('%s')", i, bufferVal.GetDebugName());
-    NRI_RETURN_ON_FAILURE(&device, IsAccessMaskSupported(bufferVal.GetDesc(), bufferBarrier.after.access), false,
-        "'barrierDesc.buffers[%u].after.access' is not supported by the usage mask of the buffer ('%s')", i, bufferVal.GetDebugName());
+    NRI_RETURN_ON_FAILURE(&device, IsAccessMaskSupported(bufferVal.GetDesc(), bufferBarrier.before.access), false, "'barrierDesc.buffers[%u].before.access' is not supported by the usage mask of the buffer ('%s')", i, bufferVal.GetDebugName());
+    NRI_RETURN_ON_FAILURE(&device, IsAccessMaskSupported(bufferVal.GetDesc(), bufferBarrier.after.access), false, "'barrierDesc.buffers[%u].after.access' is not supported by the usage mask of the buffer ('%s')", i, bufferVal.GetDebugName());
 
     return true;
 }
@@ -190,12 +188,9 @@ static bool ValidateHostTextureState(const DeviceVal& device, uint32_t i, const 
     if (!(state.access & hostAccess))
         return true;
 
-    NRI_RETURN_ON_FAILURE(&device, state.access == AccessBits::HOST_READ || state.access == AccessBits::HOST_WRITE, false,
-        "'barrierDesc.textures[%u].%s.access' must be 'AccessBits::HOST_READ' or 'AccessBits::HOST_WRITE'", i, stateName);
-    NRI_RETURN_ON_FAILURE(&device, state.layout == Layout::GENERAL, false,
-        "'barrierDesc.textures[%u].%s.layout' must be 'Layout::GENERAL' for host access", i, stateName);
-    NRI_RETURN_ON_FAILURE(&device, state.stages == StageBits::HOST, false,
-        "'barrierDesc.textures[%u].%s.stages' must be 'StageBits::HOST' for host access", i, stateName);
+    NRI_RETURN_ON_FAILURE(&device, state.access == AccessBits::HOST_READ || state.access == AccessBits::HOST_WRITE, false, "'barrierDesc.textures[%u].%s.access' must be 'AccessBits::HOST_READ' or 'AccessBits::HOST_WRITE'", i, stateName);
+    NRI_RETURN_ON_FAILURE(&device, state.layout == Layout::GENERAL, false, "'barrierDesc.textures[%u].%s.layout' must be 'Layout::GENERAL' for host access", i, stateName);
+    NRI_RETURN_ON_FAILURE(&device, state.stages == StageBits::HOST, false, "'barrierDesc.textures[%u].%s.stages' must be 'StageBits::HOST' for host access", i, stateName);
 
     return true;
 }
@@ -207,46 +202,34 @@ static inline bool ValidateResolveAttachmentState(const DeviceVal& device, uint3
     if (!source && !destination)
         return true;
 
-    NRI_RETURN_ON_FAILURE(&device, textureDesc.sharingMode != SharingMode::SIMULTANEOUS, false,
-        "'barrierDesc.textures[%u].%s' attachment resolves do not support 'SharingMode::SIMULTANEOUS'", i, stateName);
-    NRI_RETURN_ON_FAILURE(&device, source != destination && !(state.access & (AccessBits::RESOLVE_SOURCE | AccessBits::RESOLVE_DESTINATION)), false,
-        "'barrierDesc.textures[%u].%s.access' mixes incompatible resolve accesses", i, stateName);
-    NRI_RETURN_ON_FAILURE(&device, state.stages == StageBits::ALL || (state.stages != StageBits::NONE && (state.stages & StageBits::RESOLVE_ATTACHMENT)), false,
-        "'barrierDesc.textures[%u].%s.stages' must include 'RESOLVE_ATTACHMENT'", i, stateName);
+    NRI_RETURN_ON_FAILURE(&device, textureDesc.sharingMode != SharingMode::SIMULTANEOUS, false, "'barrierDesc.textures[%u].%s' attachment resolves do not support 'SharingMode::SIMULTANEOUS'", i, stateName);
+    NRI_RETURN_ON_FAILURE(&device, source != destination && !(state.access & (AccessBits::RESOLVE_SOURCE | AccessBits::RESOLVE_DESTINATION)), false, "'barrierDesc.textures[%u].%s.access' mixes incompatible resolve accesses", i, stateName);
+    NRI_RETURN_ON_FAILURE(&device, state.stages == StageBits::ALL || (state.stages != StageBits::NONE && (state.stages & StageBits::RESOLVE_ATTACHMENT)), false, "'barrierDesc.textures[%u].%s.stages' must include 'RESOLVE_ATTACHMENT'", i, stateName);
 
     const FormatProps& formatProps = GetFormatProps(textureDesc.format);
     bool depthStencil = formatProps.isDepth || formatProps.isStencil;
     bool attachmentLayout = depthStencil
         ? (state.layout == Layout::DEPTH_STENCIL_ATTACHMENT || state.layout == Layout::DEPTH_STENCIL_READONLY
-            || state.layout == Layout::DEPTH_READONLY_STENCIL_ATTACHMENT || state.layout == Layout::DEPTH_ATTACHMENT_STENCIL_READONLY)
+              || state.layout == Layout::DEPTH_READONLY_STENCIL_ATTACHMENT || state.layout == Layout::DEPTH_ATTACHMENT_STENCIL_READONLY)
         : state.layout == Layout::COLOR_ATTACHMENT;
-    NRI_RETURN_ON_FAILURE(&device, attachmentLayout, false,
-        "'barrierDesc.textures[%u].%s.layout' must be a color or depth-stencil attachment layout compatible with the format", i, stateName);
+    NRI_RETURN_ON_FAILURE(&device, attachmentLayout, false, "'barrierDesc.textures[%u].%s.layout' must be a color or depth-stencil attachment layout compatible with the format", i, stateName);
 
     if (destination && depthStencil) {
         bool depth = formatProps.isDepth && (planes == PlaneBits::ALL || (planes & PlaneBits::DEPTH));
         bool stencil = formatProps.isStencil && (planes == PlaneBits::ALL || (planes & PlaneBits::STENCIL));
-        NRI_RETURN_ON_FAILURE(&device, (!depth || !IsDepthReadOnly(state.layout)) && (!stencil || !IsStencilReadOnly(state.layout)), false,
-            "'barrierDesc.textures[%u].%s.layout' must make the attachment resolve destination planes writable", i, stateName);
+        NRI_RETURN_ON_FAILURE(&device, (!depth || !IsDepthReadOnly(state.layout)) && (!stencil || !IsStencilReadOnly(state.layout)), false, "'barrierDesc.textures[%u].%s.layout' must make the attachment resolve destination planes writable", i, stateName);
     }
 
     return true;
 }
 
 static inline bool ValidateResolveAttachmentDesc(const DeviceVal& device, const DescriptorVal& source, const DescriptorVal& destination, PlaneBits planes) {
-    NRI_RETURN_ON_FAILURE(&device, source.GetSharingMode() != SharingMode::SIMULTANEOUS && destination.GetSharingMode() != SharingMode::SIMULTANEOUS, false,
-        "attachment resolves do not support 'SharingMode::SIMULTANEOUS'");
-    NRI_RETURN_ON_FAILURE(&device, source.GetLayout() != Layout::GENERAL && source.GetLayout() != Layout::INPUT_ATTACHMENT
-        && destination.GetLayout() != Layout::GENERAL && destination.GetLayout() != Layout::INPUT_ATTACHMENT, false,
-        "attachment resolves require color or depth-stencil attachment view layouts");
-    NRI_RETURN_ON_FAILURE(&device, source.GetSampleNum() > 1 && destination.GetSampleNum() == 1, false,
-        "attachment resolves require a multisampled source and a single-sample destination");
-    NRI_RETURN_ON_FAILURE(&device, source.GetFormat() == destination.GetFormat(), false,
-        "attachment resolve source and destination formats must match");
-    NRI_RETURN_ON_FAILURE(&device, !(planes & PlaneBits::DEPTH) || !IsDepthReadOnly(destination.GetLayout()), false,
-        "attachment resolve destination depth must be writable");
-    NRI_RETURN_ON_FAILURE(&device, !(planes & PlaneBits::STENCIL) || !IsStencilReadOnly(destination.GetLayout()), false,
-        "attachment resolve destination stencil must be writable");
+    NRI_RETURN_ON_FAILURE(&device, source.GetSharingMode() != SharingMode::SIMULTANEOUS && destination.GetSharingMode() != SharingMode::SIMULTANEOUS, false, "attachment resolves do not support 'SharingMode::SIMULTANEOUS'");
+    NRI_RETURN_ON_FAILURE(&device, source.GetLayout() != Layout::GENERAL && source.GetLayout() != Layout::INPUT_ATTACHMENT && destination.GetLayout() != Layout::GENERAL && destination.GetLayout() != Layout::INPUT_ATTACHMENT, false, "attachment resolves require color or depth-stencil attachment view layouts");
+    NRI_RETURN_ON_FAILURE(&device, source.GetSampleNum() > 1 && destination.GetSampleNum() == 1, false, "attachment resolves require a multisampled source and a single-sample destination");
+    NRI_RETURN_ON_FAILURE(&device, source.GetFormat() == destination.GetFormat(), false, "attachment resolve source and destination formats must match");
+    NRI_RETURN_ON_FAILURE(&device, !(planes & PlaneBits::DEPTH) || !IsDepthReadOnly(destination.GetLayout()), false, "attachment resolve destination depth must be writable");
+    NRI_RETURN_ON_FAILURE(&device, !(planes & PlaneBits::STENCIL) || !IsStencilReadOnly(destination.GetLayout()), false, "attachment resolve destination stencil must be writable");
 
     return true;
 }
@@ -259,26 +242,17 @@ static bool ValidateTextureBarrierDesc(const DeviceVal& device, uint32_t i, cons
     const TextureVal& textureVal = *(const TextureVal*)textureBarrier.texture;
     const TextureDesc& textureDesc = textureVal.GetDesc();
 
-    NRI_RETURN_ON_FAILURE(&device, textureBarrier.mipOffset < textureDesc.mipNum, false,
-        "'barrierDesc.textures[%u].mipOffset' is out of bounds for texture ('%s')", i, textureVal.GetDebugName());
-    NRI_RETURN_ON_FAILURE(&device, textureBarrier.layerOffset < textureDesc.layerNum, false,
-        "'barrierDesc.textures[%u].layerOffset' is out of bounds for texture ('%s')", i, textureVal.GetDebugName());
+    NRI_RETURN_ON_FAILURE(&device, textureBarrier.mipOffset < textureDesc.mipNum, false, "'barrierDesc.textures[%u].mipOffset' is out of bounds for texture ('%s')", i, textureVal.GetDebugName());
+    NRI_RETURN_ON_FAILURE(&device, textureBarrier.layerOffset < textureDesc.layerNum, false, "'barrierDesc.textures[%u].layerOffset' is out of bounds for texture ('%s')", i, textureVal.GetDebugName());
 
     Dim_t mipNum = textureBarrier.mipNum == REMAINING ? textureDesc.mipNum - textureBarrier.mipOffset : textureBarrier.mipNum;
     Dim_t layerNum = textureBarrier.layerNum == REMAINING ? textureDesc.layerNum - textureBarrier.layerOffset : textureBarrier.layerNum;
-    NRI_RETURN_ON_FAILURE(&device, mipNum <= textureDesc.mipNum - textureBarrier.mipOffset, false,
-        "'barrierDesc.textures[%u].mipNum' is out of bounds for texture ('%s')", i, textureVal.GetDebugName());
-    NRI_RETURN_ON_FAILURE(&device, layerNum <= textureDesc.layerNum - textureBarrier.layerOffset, false,
-        "'barrierDesc.textures[%u].layerNum' is out of bounds for texture ('%s')", i, textureVal.GetDebugName());
-
-    NRI_RETURN_ON_FAILURE(&device, IsAccessMaskSupported(textureDesc, textureBarrier.before.access), false,
-        "'barrierDesc.textures[%u].before.access' is not supported by the usage mask of the texture ('%s')", i, textureVal.GetDebugName());
-    NRI_RETURN_ON_FAILURE(&device, IsAccessMaskSupported(textureDesc, textureBarrier.after.access), false,
-        "'barrierDesc.textures[%u].after.access' is not supported by the usage mask of the texture ('%s')", i, textureVal.GetDebugName());
-    NRI_RETURN_ON_FAILURE(&device, IsTextureLayoutSupported(textureDesc, textureBarrier.before.layout), false,
-        "'barrierDesc.textures[%u].before.layout' is not supported by the usage mask of the texture ('%s')", i, textureVal.GetDebugName());
-    NRI_RETURN_ON_FAILURE(&device, IsTextureLayoutSupported(textureDesc, textureBarrier.after.layout), false,
-        "'barrierDesc.textures[%u].after.layout' is not supported by the usage mask of the texture ('%s')", i, textureVal.GetDebugName());
+    NRI_RETURN_ON_FAILURE(&device, mipNum <= textureDesc.mipNum - textureBarrier.mipOffset, false, "'barrierDesc.textures[%u].mipNum' is out of bounds for texture ('%s')", i, textureVal.GetDebugName());
+    NRI_RETURN_ON_FAILURE(&device, layerNum <= textureDesc.layerNum - textureBarrier.layerOffset, false, "'barrierDesc.textures[%u].layerNum' is out of bounds for texture ('%s')", i, textureVal.GetDebugName());
+    NRI_RETURN_ON_FAILURE(&device, IsAccessMaskSupported(textureDesc, textureBarrier.before.access), false, "'barrierDesc.textures[%u].before.access' is not supported by the usage mask of the texture ('%s')", i, textureVal.GetDebugName());
+    NRI_RETURN_ON_FAILURE(&device, IsAccessMaskSupported(textureDesc, textureBarrier.after.access), false, "'barrierDesc.textures[%u].after.access' is not supported by the usage mask of the texture ('%s')", i, textureVal.GetDebugName());
+    NRI_RETURN_ON_FAILURE(&device, IsTextureLayoutSupported(textureDesc, textureBarrier.before.layout), false, "'barrierDesc.textures[%u].before.layout' is not supported by the usage mask of the texture ('%s')", i, textureVal.GetDebugName());
+    NRI_RETURN_ON_FAILURE(&device, IsTextureLayoutSupported(textureDesc, textureBarrier.after.layout), false, "'barrierDesc.textures[%u].after.layout' is not supported by the usage mask of the texture ('%s')", i, textureVal.GetDebugName());
     if (!ValidateHostTextureState(device, i, textureBarrier.before, "before") || !ValidateHostTextureState(device, i, textureBarrier.after, "after"))
         return false;
 
@@ -290,17 +264,14 @@ static bool ValidateTextureBarrierDesc(const DeviceVal& device, uint32_t i, cons
     bool hasHostState = (textureBarrier.before.access & hostAccess) || (textureBarrier.after.access & hostAccess);
     if (hasHostState) {
         const FormatProps& formatProps = GetFormatProps(textureDesc.format);
-        NRI_RETURN_ON_FAILURE(&device, device.GetFormatSupport(textureDesc.format) & FormatSupportBits::HOST_COPY, false,
-            "texture ('%s') format does not support 'FormatSupportBits::HOST_COPY'", textureVal.GetDebugName());
+        NRI_RETURN_ON_FAILURE(&device, device.GetFormatSupport(textureDesc.format) & FormatSupportBits::HOST_COPY, false, "texture ('%s') format does not support 'FormatSupportBits::HOST_COPY'", textureVal.GetDebugName());
         NRI_RETURN_ON_FAILURE(&device, textureDesc.sampleNum == 1, false, "texture ('%s') is multisampled", textureVal.GetDebugName());
         NRI_RETURN_ON_FAILURE(&device, !formatProps.isDepth && !formatProps.isStencil, false, "texture ('%s') must have a color format for host access", textureVal.GetDebugName());
-        NRI_RETURN_ON_FAILURE(&device, textureBarrier.planes == PlaneBits::ALL || textureBarrier.planes == PlaneBits::COLOR, false,
-            "'barrierDesc.textures[%u].planes' must be 'ALL' or 'COLOR' for host access", i);
+        NRI_RETURN_ON_FAILURE(&device, textureBarrier.planes == PlaneBits::ALL || textureBarrier.planes == PlaneBits::COLOR, false, "'barrierDesc.textures[%u].planes' must be 'ALL' or 'COLOR' for host access", i);
     }
 
     if (textureBarrier.after.layout == Layout::PRESENT) {
-        NRI_RETURN_ON_FAILURE(&device, textureBarrier.after.access == AccessBits::NONE && textureBarrier.after.stages == StageBits::NONE, false,
-            "'barrierDesc.textures[%u].after.layout = Layout::PRESENT' for texture ('%s') expects 'AccessBits::NONE' and 'StageBits::NONE'", i, textureVal.GetDebugName());
+        NRI_RETURN_ON_FAILURE(&device, textureBarrier.after.access == AccessBits::NONE && textureBarrier.after.stages == StageBits::NONE, false, "'barrierDesc.textures[%u].after.layout = Layout::PRESENT' for texture ('%s') expects 'AccessBits::NONE' and 'StageBits::NONE'", i, textureVal.GetDebugName());
     }
 
     return true;
@@ -410,7 +381,7 @@ static inline bool IsVideoEncodeH265ReferenceListValid(const VideoEncodeDesc& vi
 }
 
 static inline bool IsVideoAV1TileLayoutValid(const VideoAV1TileLayoutDesc& desc) {
-    const uint32_t tileNum = uint32_t(desc.columnNum) * desc.rowNum;
+    uint32_t tileNum = uint32_t(desc.columnNum) * desc.rowNum;
     if (desc.columnNum == 0 || desc.rowNum == 0 || tileNum > 64 || desc.contextUpdateTileId >= tileNum || desc.tileSizeBytesMinus1 > 3)
         return false;
 
@@ -453,7 +424,9 @@ static inline bool AreVideoDecodeSliceOffsetsValid(const uint32_t* offsets, uint
 }
 
 static inline bool IsVideoAV1FilmGrainDescValid(const VideoAV1FilmGrainDesc& desc) {
-    return desc.numYPoints <= 14 && desc.numCbPoints <= 10 && desc.numCrPoints <= 10 && desc.grainScalingMinus8 <= 3 && desc.arCoeffLag <= 3 && desc.arCoeffShiftMinus6 <= 3 && desc.grainScaleShift <= 3 && desc.filmGrainParamsRefIdx < 8
+    return desc.numYPoints <= 14 && desc.numCbPoints <= 10 && desc.numCrPoints <= 10
+        && desc.grainScalingMinus8 <= 3 && desc.arCoeffLag <= 3 && desc.arCoeffShiftMinus6 <= 3 && desc.grainScaleShift <= 3
+        && desc.filmGrainParamsRefIdx < 8
         && desc.cbOffset >= 0 && desc.cbOffset <= 511 && desc.crOffset >= 0 && desc.crOffset <= 511; // "cb_offset", "cr_offset": f(9)
 }
 
@@ -499,7 +472,9 @@ static bool IsVideoAV1DecodePictureDescValid(const VideoDecodeDesc& videoDecodeD
 
     if (desc.flags & VideoAV1PictureBits::SKIP_MODE_PRESENT) {
         for (VideoAV1ReferenceName skipModeFrame : desc.skipModeFrames) {
-            if (skipModeFrame == VideoAV1ReferenceName::NONE || !IsVideoAV1ReferenceNameValid(skipModeFrame) || !HasVideoAV1ReferenceName(desc.references, desc.referenceNum, skipModeFrame))
+            if (skipModeFrame == VideoAV1ReferenceName::NONE
+                || !IsVideoAV1ReferenceNameValid(skipModeFrame)
+                || !HasVideoAV1ReferenceName(desc.references, desc.referenceNum, skipModeFrame))
                 return false;
         }
     }
@@ -554,7 +529,7 @@ static bool IsVideoAV1EncodePictureDescValid(const VideoEncodeDesc& videoEncodeD
     if (desc.refreshFrameFlags && !videoEncodeDesc.reconstructedPicture)
         return false;
 
-    const VideoFrameType frameType = videoEncodeDesc.pictureDesc ? videoEncodeDesc.pictureDesc->frameType : VideoFrameType::IDR;
+    VideoFrameType frameType = videoEncodeDesc.pictureDesc ? videoEncodeDesc.pictureDesc->frameType : VideoFrameType::IDR;
     if (!IsVideoFrameTypeValid(frameType))
         return false;
 
@@ -563,7 +538,10 @@ static bool IsVideoAV1EncodePictureDescValid(const VideoEncodeDesc& videoEncodeD
 
     for (uint32_t i = 0; i < desc.referenceNum; i++) {
         const VideoAV1ReferenceDesc& reference = desc.references[i];
-        if (!IsVideoAV1ReferenceNameValid(reference.name) || !IsVideoFrameTypeValid(reference.frameType) || reference.refFrameIndex >= 8 || !video::HasReferenceSlot(videoEncodeDesc.references, videoEncodeDesc.referenceNum, reference.slot))
+        if (!IsVideoAV1ReferenceNameValid(reference.name)
+            || !IsVideoFrameTypeValid(reference.frameType)
+            || reference.refFrameIndex >= 8
+            || !video::HasReferenceSlot(videoEncodeDesc.references, videoEncodeDesc.referenceNum, reference.slot))
             return false;
     }
 
@@ -585,7 +563,6 @@ NRI_INLINE Result CommandBufferVal::Begin(const DescriptorPool* descriptorPool) 
     }
 
     DescriptorPool* descriptorPoolImpl = NRI_GET_IMPL(DescriptorPool, descriptorPool);
-
     Result result = GetCoreInterfaceImpl().BeginCommandBuffer(*GetImpl(), descriptorPoolImpl);
     if (result == Result::SUCCESS)
         m_IsRecordingStarted = true;
@@ -700,7 +677,6 @@ NRI_INLINE void CommandBufferVal::ClearAttachments(const ClearAttachmentDesc* cl
     const DeviceDesc& deviceDesc = m_Device.GetDesc();
     for (uint32_t i = 0; i < clearAttachmentDescNum; i++) {
         const ClearAttachmentDesc& clearAttachmentDesc = clearAttachmentDescs[i];
-
         bool isColor = clearAttachmentDesc.planes & PlaneBits::COLOR;
         bool isDepthStencil = clearAttachmentDesc.planes & (PlaneBits::DEPTH | PlaneBits::STENCIL);
         NRI_RETURN_ON_FAILURE(&m_Device, isColor != isDepthStencil, ReturnVoid(), "'[%u].planes' must represent a color or a depth-stencil", i);
@@ -779,12 +755,11 @@ NRI_INLINE void CommandBufferVal::BeginRendering(const RenderingDesc& renderingD
             if (!ValidateResolveAttachmentDesc(m_Device, colorVal, resolveDstVal, PlaneBits::COLOR))
                 return;
 
-            const ResolveOp resolveOp = renderingDesc.colors[i].resolveOp;
+            ResolveOp resolveOp = renderingDesc.colors[i].resolveOp;
             if (resolveOp == ResolveOp::AVERAGE)
                 NRI_RETURN_ON_FAILURE(&m_Device, IsAverageResolvable(colorVal.GetFormat()), ReturnVoid(), "'colors[%u].resolveOp': 'ResolveOp::AVERAGE' can't be used with integer formats", i);
 
-            NRI_RETURN_ON_FAILURE(&m_Device, IsResolveOpSupported(GetColorResolveOps(deviceDesc.resolve.attachment, colorVal.GetFormat()), resolveOp), ReturnVoid(),
-                "'colors[%u].resolveOp': 'ResolveOp::%s' is not supported for this format (see 'resolve.attachment')", i, g_ResolveOpNames[(size_t)resolveOp]);
+            NRI_RETURN_ON_FAILURE(&m_Device, IsResolveOpSupported(GetColorResolveOps(deviceDesc.resolve.attachment, colorVal.GetFormat()), resolveOp), ReturnVoid(), "'colors[%u].resolveOp': 'ResolveOp::%s' is not supported for this format (see 'resolve.attachment')", i, g_ResolveOpNames[(size_t)resolveOp]);
         }
 
         colors[i] = renderingDesc.colors[i];
@@ -813,7 +788,7 @@ NRI_INLINE void CommandBufferVal::BeginRendering(const RenderingDesc& renderingD
         NRI_RETURN_ON_FAILURE(&m_Device, resolveDstVal.IsDepthStencilAttachment(), ReturnVoid(), "'depth.resolveDst' is not a 'DEPTH_STENCIL_ATTACHMENT' descriptor");
         NRI_RETURN_ON_FAILURE(&m_Device, m_Device.GetFormatSupport(resolveDstVal.GetFormat()) & FormatSupportBits::MULTISAMPLE_RESOLVE, ReturnVoid(), "'depth.resolveDst' format does not support 'FormatSupportBits::MULTISAMPLE_RESOLVE'");
         // Without a separate "stencil" attachment the stencil plane is resolved with "depth.resolveOp"
-        const ResolveOp resolveOp = renderingDesc.depth.resolveOp;
+        ResolveOp resolveOp = renderingDesc.depth.resolveOp;
         const DescriptorVal& depthVal = *(DescriptorVal*)renderingDesc.depth.descriptor;
         bool isStencilResolved = GetFormatProps(depthVal.GetFormat()).isStencil && !renderingDesc.stencil.descriptor;
 
@@ -822,12 +797,10 @@ NRI_INLINE void CommandBufferVal::BeginRendering(const RenderingDesc& renderingD
         if (resolveOp == ResolveOp::AVERAGE)
             NRI_RETURN_ON_FAILURE(&m_Device, !isStencilResolved, ReturnVoid(), "'depth.resolveOp': 'ResolveOp::AVERAGE' can't be used with a depth-stencil format without a separate 'stencil' attachment");
 
-        NRI_RETURN_ON_FAILURE(&m_Device, IsResolveOpSupported(deviceDesc.resolve.attachment.depth, resolveOp), ReturnVoid(),
-            "'depth.resolveOp': 'ResolveOp::%s' is not supported for depth (see 'resolve.attachment')", g_ResolveOpNames[(size_t)resolveOp]);
+        NRI_RETURN_ON_FAILURE(&m_Device, IsResolveOpSupported(deviceDesc.resolve.attachment.depth, resolveOp), ReturnVoid(), "'depth.resolveOp': 'ResolveOp::%s' is not supported for depth (see 'resolve.attachment')", g_ResolveOpNames[(size_t)resolveOp]);
 
         if (isStencilResolved)
-            NRI_RETURN_ON_FAILURE(&m_Device, IsResolveOpSupported(deviceDesc.resolve.attachment.stencil, resolveOp), ReturnVoid(),
-                "'depth.resolveOp': 'ResolveOp::%s' is not supported for stencil, which is resolved with 'depth.resolveOp' (see 'resolve.attachment', or use a separate 'stencil' attachment)", g_ResolveOpNames[(size_t)resolveOp]);
+            NRI_RETURN_ON_FAILURE(&m_Device, IsResolveOpSupported(deviceDesc.resolve.attachment.stencil, resolveOp), ReturnVoid(), "'depth.resolveOp': 'ResolveOp::%s' is not supported for stencil, which is resolved with 'depth.resolveOp' (see 'resolve.attachment', or use a separate 'stencil' attachment)", g_ResolveOpNames[(size_t)resolveOp]);
     }
     if (renderingDesc.stencil.descriptor) {
         const DescriptorVal& stencilVal = *(DescriptorVal*)renderingDesc.stencil.descriptor;
@@ -841,8 +814,7 @@ NRI_INLINE void CommandBufferVal::BeginRendering(const RenderingDesc& renderingD
         if (!ValidateResolveAttachmentDesc(m_Device, *(const DescriptorVal*)renderingDesc.stencil.descriptor, resolveDstVal, PlaneBits::STENCIL))
             return;
         NRI_RETURN_ON_FAILURE(&m_Device, renderingDesc.stencil.resolveOp != ResolveOp::AVERAGE, ReturnVoid(), "'stencil.resolveOp': 'ResolveOp::AVERAGE' can't be used with stencil");
-        NRI_RETURN_ON_FAILURE(&m_Device, IsResolveOpSupported(deviceDesc.resolve.attachment.stencil, renderingDesc.stencil.resolveOp), ReturnVoid(),
-            "'stencil.resolveOp': 'ResolveOp::%s' is not supported for stencil (see 'resolve.attachment')", g_ResolveOpNames[(size_t)renderingDesc.stencil.resolveOp]);
+        NRI_RETURN_ON_FAILURE(&m_Device, IsResolveOpSupported(deviceDesc.resolve.attachment.stencil, renderingDesc.stencil.resolveOp), ReturnVoid(), "'stencil.resolveOp': 'ResolveOp::%s' is not supported for stencil (see 'resolve.attachment')", g_ResolveOpNames[(size_t)renderingDesc.stencil.resolveOp]);
     }
 
     // Depth and stencil of a depth-stencil format resolved with different ops or only one of them
@@ -1097,8 +1069,8 @@ NRI_INLINE void CommandBufferVal::CopyTexture(Texture& dstTexture, const Texture
 
     const TextureDesc& dstDesc = ((TextureVal&)dstTexture).GetDesc();
     const TextureDesc& srcDesc = ((TextureVal&)srcTexture).GetDesc();
-    const PlaneBits srcPlanes = GetRegionPlanes(srcDesc.format, srcRegion);
-    const PlaneBits dstPlanes = GetRegionPlanes(dstDesc.format, dstRegion);
+    PlaneBits srcPlanes = GetRegionPlanes(srcDesc.format, srcRegion);
+    PlaneBits dstPlanes = GetRegionPlanes(dstDesc.format, dstRegion);
     NRI_RETURN_ON_FAILURE(&m_Device, AreRegionPlanesValid(srcDesc.format, srcPlanes), ReturnVoid(), "'srcRegion->planes' is empty or has planes missing in the source format");
     NRI_RETURN_ON_FAILURE(&m_Device, AreRegionPlanesValid(dstDesc.format, dstPlanes), ReturnVoid(), "'dstRegion->planes' is empty or has planes missing in the destination format");
 
@@ -1134,8 +1106,8 @@ NRI_INLINE void CommandBufferVal::ResolveTexture(Texture& dstTexture, const Text
     if (!deviceDesc.features.regionResolve)
         NRI_RETURN_ON_FAILURE(&m_Device, !dstRegion && !srcRegion, ReturnVoid(), "region(s) are specified, but 'features.regionResolve' is false");
     // A missing region covers all planes
-    const PlaneBits srcPlanes = GetRegionPlanes(srcDesc.format, srcRegion);
-    const PlaneBits dstPlanes = GetRegionPlanes(dstDesc.format, dstRegion);
+    PlaneBits srcPlanes = GetRegionPlanes(srcDesc.format, srcRegion);
+    PlaneBits dstPlanes = GetRegionPlanes(dstDesc.format, dstRegion);
     NRI_RETURN_ON_FAILURE(&m_Device, AreRegionPlanesValid(srcDesc.format, srcPlanes), ReturnVoid(), "'srcRegion->planes' is empty or has planes missing in the source format");
     NRI_RETURN_ON_FAILURE(&m_Device, AreRegionPlanesValid(dstDesc.format, dstPlanes), ReturnVoid(), "'dstRegion->planes' is empty or has planes missing in the destination format");
     NRI_RETURN_ON_FAILURE(&m_Device, srcPlanes == dstPlanes, ReturnVoid(), "source and destination must resolve the same planes");
@@ -1195,7 +1167,7 @@ NRI_INLINE void CommandBufferVal::ZeroBuffer(Buffer& buffer, uint64_t offset, ui
         NRI_RETURN_ON_FAILURE(&m_Device, offset + size <= bufferDesc.size, ReturnVoid(), "'offset + size' > buffer.size");
     }
 
-    const uint64_t resolvedSize = size == WHOLE_SIZE ? bufferDesc.size : size;
+    uint64_t resolvedSize = size == WHOLE_SIZE ? bufferDesc.size : size;
     NRI_RETURN_ON_FAILURE(&m_Device, IsAligned(offset, 4), ReturnVoid(), "'offset=%" PRIu64 "' must be 4-byte aligned", offset);
     NRI_RETURN_ON_FAILURE(&m_Device, IsAligned(resolvedSize, 4), ReturnVoid(), "'resolved size=%" PRIu64 "' must be 4-byte aligned", resolvedSize);
 
@@ -1231,8 +1203,7 @@ NRI_INLINE void CommandBufferVal::Barrier(const BarrierDesc& barrierDesc) {
 
         for (uint32_t i = 0; i < barrierDesc.textureNum; i++) {
             const TextureBarrierDesc& textureBarrier = barrierDesc.textures[i];
-            NRI_RETURN_ON_FAILURE(&m_Device, textureBarrier.before.layout == Layout::INPUT_ATTACHMENT && textureBarrier.after.layout == Layout::INPUT_ATTACHMENT, ReturnVoid(),
-                "'textures[%u]': only 'Layout::INPUT_ATTACHMENT' access transitions are allowed inside 'CmdBeginRendering/CmdEndRendering'", i);
+            NRI_RETURN_ON_FAILURE(&m_Device, textureBarrier.before.layout == Layout::INPUT_ATTACHMENT && textureBarrier.after.layout == Layout::INPUT_ATTACHMENT, ReturnVoid(), "'textures[%u]': only 'Layout::INPUT_ATTACHMENT' access transitions are allowed inside 'CmdBeginRendering/CmdEndRendering'", i);
         }
     }
 
@@ -1249,6 +1220,7 @@ NRI_INLINE void CommandBufferVal::Barrier(const BarrierDesc& barrierDesc) {
     Scratch<BufferBarrierDesc> buffers = NRI_ALLOCATE_SCRATCH(m_Device, BufferBarrierDesc, barrierDesc.bufferNum);
     if (barrierDesc.bufferNum > 0) {
         memcpy(buffers, barrierDesc.buffers, sizeof(BufferBarrierDesc) * barrierDesc.bufferNum);
+
         for (uint32_t i = 0; i < barrierDesc.bufferNum; i++) {
             buffers[i].buffer = NRI_GET_IMPL(Buffer, barrierDesc.buffers[i].buffer);
             buffers[i].srcQueue = barrierDesc.buffers[i].srcQueue == EXTERNAL_QUEUE ? EXTERNAL_QUEUE : NRI_GET_IMPL(Queue, barrierDesc.buffers[i].srcQueue);
@@ -1259,6 +1231,7 @@ NRI_INLINE void CommandBufferVal::Barrier(const BarrierDesc& barrierDesc) {
     Scratch<TextureBarrierDesc> textures = NRI_ALLOCATE_SCRATCH(m_Device, TextureBarrierDesc, barrierDesc.textureNum);
     if (barrierDesc.textureNum > 0) {
         memcpy(textures, barrierDesc.textures, sizeof(TextureBarrierDesc) * barrierDesc.textureNum);
+
         for (uint32_t i = 0; i < barrierDesc.textureNum; i++) {
             textures[i].texture = NRI_GET_IMPL(Texture, barrierDesc.textures[i].texture);
             textures[i].srcQueue = barrierDesc.textures[i].srcQueue == EXTERNAL_QUEUE ? EXTERNAL_QUEUE : NRI_GET_IMPL(Queue, barrierDesc.textures[i].srcQueue);
@@ -1371,7 +1344,6 @@ NRI_INLINE void CommandBufferVal::BuildTopLevelAccelerationStructure(const Build
         NRI_RETURN_ON_FAILURE(&m_Device, in.scratchOffset <= scratchBufferVal->GetDesc().size, ReturnVoid(), "'[%u].scratchOffset=%" PRIu64 "' is out of bounds", i, in.scratchOffset);
 
         const AccelerationStructureVal& dstVal = *(AccelerationStructureVal*)in.dst;
-
         if (dstVal.GetType() != AccelerationStructureType::MAX_NUM) {
             NRI_RETURN_ON_FAILURE(&m_Device, dstVal.GetType() == AccelerationStructureType::TOP_LEVEL, ReturnVoid(), "'[%u].dst' is not a top level acceleration structure", i);
             NRI_RETURN_ON_FAILURE(&m_Device, in.instanceNum <= dstVal.GetGeometryOrInstanceNum(), ReturnVoid(), "'[%u].instanceNum=%u' exceeds 'geometryOrInstanceNum=%u' used at creation", i, in.instanceNum, dstVal.GetGeometryOrInstanceNum());
@@ -1382,7 +1354,6 @@ NRI_INLINE void CommandBufferVal::BuildTopLevelAccelerationStructure(const Build
 
         if (in.src) {
             const AccelerationStructureVal& srcVal = *(AccelerationStructureVal*)in.src;
-
             if (srcVal.GetType() != AccelerationStructureType::MAX_NUM) {
                 NRI_RETURN_ON_FAILURE(&m_Device, srcVal.GetType() == AccelerationStructureType::TOP_LEVEL, ReturnVoid(), "'[%u].src' is not a top level acceleration structure", i);
                 NRI_RETURN_ON_FAILURE(&m_Device, srcVal.GetFlags() & AccelerationStructureBits::ALLOW_UPDATE, ReturnVoid(), "'[%u].src' is not created with 'ALLOW_UPDATE'", i);
@@ -1441,10 +1412,8 @@ NRI_INLINE void CommandBufferVal::BuildBottomLevelAccelerationStructure(const Bu
     Scratch<BuildBottomLevelAccelerationStructureDesc> buildBottomLevelAccelerationStructureDescsImpl = NRI_ALLOCATE_SCRATCH(m_Device, BuildBottomLevelAccelerationStructureDesc, buildBottomLevelAccelerationStructureDescNum);
     Scratch<BottomLevelGeometryDesc> geometriesImplScratch = NRI_ALLOCATE_SCRATCH(m_Device, BottomLevelGeometryDesc, geometryTotalNum);
     Scratch<BottomLevelTrianglesMicromapDesc> micromapsImplScratch = NRI_ALLOCATE_SCRATCH(m_Device, BottomLevelTrianglesMicromapDesc, micromapTotalNum);
-
     BottomLevelGeometryDesc* geometriesImpl = geometriesImplScratch;
     BottomLevelTrianglesMicromapDesc* micromapsImpl = micromapsImplScratch;
-
     for (uint32_t i = 0; i < buildBottomLevelAccelerationStructureDescNum; i++) {
         const BuildBottomLevelAccelerationStructureDesc& in = buildBottomLevelAccelerationStructureDescs[i];
         const BufferVal* scratchBufferVal = (BufferVal*)in.scratchBuffer;
@@ -1455,7 +1424,6 @@ NRI_INLINE void CommandBufferVal::BuildBottomLevelAccelerationStructure(const Bu
         NRI_RETURN_ON_FAILURE(&m_Device, in.scratchOffset <= scratchBufferVal->GetDesc().size, ReturnVoid(), "'[%u].scratchOffset=%" PRIu64 "' is out of bounds", i, in.scratchOffset);
 
         const AccelerationStructureVal& dstVal = *(AccelerationStructureVal*)in.dst;
-
         if (dstVal.GetType() != AccelerationStructureType::MAX_NUM) {
             NRI_RETURN_ON_FAILURE(&m_Device, dstVal.GetType() == AccelerationStructureType::BOTTOM_LEVEL, ReturnVoid(), "'[%u].dst' is not a bottom level acceleration structure", i);
 
@@ -1465,7 +1433,6 @@ NRI_INLINE void CommandBufferVal::BuildBottomLevelAccelerationStructure(const Bu
 
         if (in.src) {
             const AccelerationStructureVal& srcVal = *(AccelerationStructureVal*)in.src;
-
             if (srcVal.GetType() != AccelerationStructureType::MAX_NUM) {
                 NRI_RETURN_ON_FAILURE(&m_Device, srcVal.GetType() == AccelerationStructureType::BOTTOM_LEVEL, ReturnVoid(), "'[%u].src' is not a bottom level acceleration structure", i);
                 NRI_RETURN_ON_FAILURE(&m_Device, srcVal.GetFlags() & AccelerationStructureBits::ALLOW_UPDATE, ReturnVoid(), "'[%u].src' is not created with 'ALLOW_UPDATE'", i);
@@ -1657,8 +1624,8 @@ NRI_INLINE void CommandBufferVal::DecodeVideo(const VideoDecodeDesc& videoDecode
     VideoSessionParametersVal& parametersVal = *(VideoSessionParametersVal*)videoDecodeDesc.parameters;
     VideoPictureVal& dstPictureVal = *(VideoPictureVal*)videoDecodeDesc.dstPicture;
     const VideoCapabilities& capabilities = sessionVal.GetCapabilities();
-    const bool useBitstreamBuffer = videoDecodeDesc.bitstream.buffer && (capabilities.decodeBitstreamSourceMask & VideoDecodeBitstreamSourceBits::BUFFER);
-    const bool useBitstreamHost = videoDecodeDesc.bitstream.data && (capabilities.decodeBitstreamSourceMask & VideoDecodeBitstreamSourceBits::HOST);
+    bool useBitstreamBuffer = videoDecodeDesc.bitstream.buffer && (capabilities.decodeBitstreamSourceMask & VideoDecodeBitstreamSourceBits::BUFFER);
+    bool useBitstreamHost = videoDecodeDesc.bitstream.data && (capabilities.decodeBitstreamSourceMask & VideoDecodeBitstreamSourceBits::HOST);
 
     NRI_RETURN_ON_FAILURE(&m_Device, sessionVal.GetDesc().type == VideoSessionType::DECODE, ReturnVoid(), "'session' must be a decode session");
     NRI_RETURN_ON_FAILURE(&m_Device, useBitstreamBuffer || useBitstreamHost, ReturnVoid(), "'bitstream' must provide a source supported by the video session");
@@ -1689,7 +1656,7 @@ NRI_INLINE void CommandBufferVal::DecodeVideo(const VideoDecodeDesc& videoDecode
     }
 
     // VK: applying film grain requires a distinct setup picture, even if distinct mode isn't advertised for the session
-    const bool isFilmGrainApplied = videoDecodeDesc.av1PictureDesc && (videoDecodeDesc.av1PictureDesc->flags & VideoAV1PictureBits::APPLY_GRAIN);
+    bool isFilmGrainApplied = videoDecodeDesc.av1PictureDesc && (videoDecodeDesc.av1PictureDesc->flags & VideoAV1PictureBits::APPLY_GRAIN);
     NRI_RETURN_ON_FAILURE(&m_Device, !isFilmGrainApplied || sessionVal.GetDesc().av1FilmGrain, ReturnVoid(), "'APPLY_GRAIN' requires a session with 'av1FilmGrain'");
     NRI_RETURN_ON_FAILURE(&m_Device, !isFilmGrainApplied || !sessionVal.GetDesc().maxReferenceNum || isDpbAndOutputDistinct, ReturnVoid(), "'APPLY_GRAIN' requires a distinct 'setupPicture' (the reference must be the picture without film grain)");
     NRI_RETURN_ON_FAILURE(&m_Device, isDpbAndOutputDistinct ? (capabilities.decodeDpbAndOutputDistinct || isFilmGrainApplied) : capabilities.decodeDpbAndOutputCoincide, ReturnVoid(), "the video session does not support the requested decode output and DPB setup mode");
@@ -1707,8 +1674,7 @@ NRI_INLINE void CommandBufferVal::DecodeVideo(const VideoDecodeDesc& videoDecode
 
     NRI_RETURN_ON_FAILURE(&m_Device, IsVideoDecodeDpbLayoutValid(videoDecodeDesc, sessionVal.GetDesc().maxReferenceNum), ReturnVoid(), "'references' exceed the session capacity or contain duplicate slots");
 
-    const uint32_t setupSlot = video::GetDecodeSetupSlot(videoDecodeDesc);
-
+    uint32_t setupSlot = video::GetDecodeSetupSlot(videoDecodeDesc);
     for (uint32_t i = 0; i < videoDecodeDesc.referenceNum; i++) {
         NRI_RETURN_ON_FAILURE(&m_Device, setupSlot != videoDecodeDesc.references[i].slot, ReturnVoid(), "the decode setup slot must not match 'references[%u].slot'", i);
         NRI_RETURN_ON_FAILURE(&m_Device, videoDecodeDesc.references[i].picture, ReturnVoid(), "'references[%u].picture' is NULL", i);
@@ -1728,14 +1694,14 @@ NRI_INLINE void CommandBufferVal::DecodeVideo(const VideoDecodeDesc& videoDecode
         return;
     }
 
-    const uint32_t neutralPictureDescNum = (videoDecodeDesc.h264PictureDesc ? 1u : 0u) + (videoDecodeDesc.h265PictureDesc ? 1u : 0u) + (videoDecodeDesc.av1PictureDesc ? 1u : 0u);
+    uint32_t neutralPictureDescNum = (videoDecodeDesc.h264PictureDesc ? 1u : 0u) + (videoDecodeDesc.h265PictureDesc ? 1u : 0u) + (videoDecodeDesc.av1PictureDesc ? 1u : 0u);
     if (videoDecodeDesc.argumentNum) {
         NRI_RETURN_ON_FAILURE(&m_Device, capabilities.decodeNativeArgumentsSupported && neutralPictureDescNum == 0, ReturnVoid(), "native decode arguments are unsupported or mixed with a neutral picture description");
 
         for (uint32_t i = 0; i < videoDecodeDesc.argumentNum; i++)
             NRI_RETURN_ON_FAILURE(&m_Device, videoDecodeDesc.arguments[i].data && videoDecodeDesc.arguments[i].size && videoDecodeDesc.arguments[i].type <= VideoDecodeArgumentType::SLICE_CONTROL, ReturnVoid(), "'arguments[%u]' has invalid data, size, or type", i);
     } else {
-        const bool isMatchingNeutralPictureDesc = neutralPictureDescNum == 1
+        bool isMatchingNeutralPictureDesc = neutralPictureDescNum == 1
             && ((sessionVal.GetDesc().codec == VideoCodec::H264 && videoDecodeDesc.h264PictureDesc)
                 || (sessionVal.GetDesc().codec == VideoCodec::H265 && videoDecodeDesc.h265PictureDesc)
                 || (sessionVal.GetDesc().codec == VideoCodec::AV1 && videoDecodeDesc.av1PictureDesc));
@@ -1850,8 +1816,7 @@ NRI_INLINE void CommandBufferVal::EncodeVideo(const VideoEncodeDesc& videoEncode
 
     const BufferDesc& dstBitstreamDesc = dstBitstreamVal.GetDesc();
     const VideoCapabilities& capabilities = sessionVal.GetCapabilities();
-
-    const bool isDstBitstreamRangeValid = (dstBitstreamDesc.usage & BufferUsageBits::VIDEO_ENCODE) != 0
+    bool isDstBitstreamRangeValid = (dstBitstreamDesc.usage & BufferUsageBits::VIDEO_ENCODE) != 0
         && videoEncodeDesc.dstBitstream.offset < dstBitstreamDesc.size
         && videoEncodeDesc.dstBitstream.size <= dstBitstreamDesc.size - videoEncodeDesc.dstBitstream.offset
         && (capabilities.encodeBitstreamRangeSizeSupported || videoEncodeDesc.dstBitstream.size == dstBitstreamDesc.size - videoEncodeDesc.dstBitstream.offset)
@@ -1873,15 +1838,15 @@ NRI_INLINE void CommandBufferVal::EncodeVideo(const VideoEncodeDesc& videoEncode
     NRI_RETURN_ON_FAILURE(&m_Device, !videoEncodeDesc.h265PictureDesc || sessionVal.GetDesc().codec == VideoCodec::H265, ReturnVoid(), "'h265PictureDesc' requires an H.265 session");
 
     if (sessionVal.GetDesc().codec == VideoCodec::H265) {
-        const VideoH265EncodePictureDesc h265PictureDesc = videoEncodeDesc.h265PictureDesc ? *videoEncodeDesc.h265PictureDesc : VideoH265EncodePictureDesc{};
-        const bool isParameterSetValid = parametersVal.HasH265Parameters()
+        VideoH265EncodePictureDesc h265PictureDesc = videoEncodeDesc.h265PictureDesc ? *videoEncodeDesc.h265PictureDesc : VideoH265EncodePictureDesc{};
+        bool isParameterSetValid = parametersVal.HasH265Parameters()
             ? parametersVal.IsH265ParameterSetValid(h265PictureDesc.videoParameterSetId, h265PictureDesc.sequenceParameterSetId, h265PictureDesc.pictureParameterSetId)
             : (h265PictureDesc.videoParameterSetId == 0 && h265PictureDesc.sequenceParameterSetId == 0 && h265PictureDesc.pictureParameterSetId == 0);
         NRI_RETURN_ON_FAILURE(&m_Device, isParameterSetValid, ReturnVoid(), "'h265PictureDesc' must select a matching VPS/SPS/PPS chain from 'parameters' (all ids must be 0 for internal default parameters)");
     }
     NRI_RETURN_ON_FAILURE(&m_Device, !videoEncodeDesc.av1PictureDesc || sessionVal.GetDesc().codec == VideoCodec::AV1, ReturnVoid(), "'av1PictureDesc' requires an AV1 session");
-    const uint8_t h264SequenceParameterSetId = videoEncodeDesc.h264PictureDesc ? videoEncodeDesc.h264PictureDesc->sequenceParameterSetId : 0;
-    const uint8_t h264PictureParameterSetId = videoEncodeDesc.h264PictureDesc ? videoEncodeDesc.h264PictureDesc->pictureParameterSetId : 0;
+    uint8_t h264SequenceParameterSetId = videoEncodeDesc.h264PictureDesc ? videoEncodeDesc.h264PictureDesc->sequenceParameterSetId : 0;
+    uint8_t h264PictureParameterSetId = videoEncodeDesc.h264PictureDesc ? videoEncodeDesc.h264PictureDesc->pictureParameterSetId : 0;
     NRI_RETURN_ON_FAILURE(&m_Device, sessionVal.GetDesc().codec != VideoCodec::H264 || parametersVal.IsH264ParameterSetValid(h264SequenceParameterSetId, h264PictureParameterSetId), ReturnVoid(), "'h264PictureDesc' must select a matching SPS/PPS pair from 'parameters'");
     NRI_RETURN_ON_FAILURE(&m_Device, IsVideoPictureValidForSession(srcPictureVal, VideoPictureUsage::ENCODE_INPUT, sessionVal.GetDesc()), ReturnVoid(), "'srcPicture' must have ENCODE_INPUT usage and match the session format, codec and coded extent");
 
@@ -1956,28 +1921,37 @@ NRI_INLINE void CommandBufferVal::EncodeVideo(const VideoEncodeDesc& videoEncode
 
     uint32_t list0ReferenceNum = 0;
     uint32_t list1ReferenceNum = 0;
-    if (sessionVal.GetDesc().codec == VideoCodec::H264 && videoEncodeDesc.referenceNum && !IsVideoEncodeH264ReferenceListValid(videoEncodeDesc, frameType, list0ReferenceNum, list1ReferenceNum)) {
+    if (sessionVal.GetDesc().codec == VideoCodec::H264
+        && videoEncodeDesc.referenceNum
+        && !IsVideoEncodeH264ReferenceListValid(videoEncodeDesc, frameType, list0ReferenceNum, list1ReferenceNum)) {
         NRI_REPORT_ERROR(&m_Device, "'h264PictureDesc->references' must describe every H.264 reference and B frames require List0 and List1 references");
         return;
     }
 
-    if (sessionVal.GetDesc().codec == VideoCodec::H265 && videoEncodeDesc.referenceNum && !IsVideoEncodeH265ReferenceListValid(videoEncodeDesc, frameType, list0ReferenceNum, list1ReferenceNum)) {
+    if (sessionVal.GetDesc().codec == VideoCodec::H265
+        && videoEncodeDesc.referenceNum
+        && !IsVideoEncodeH265ReferenceListValid(videoEncodeDesc, frameType, list0ReferenceNum, list1ReferenceNum)) {
         NRI_REPORT_ERROR(&m_Device, "'h265ReferenceDescs' must describe every H.265 reference with short-term references only (long-term encode references are unsupported) and B frames require List0 and List1 references");
         return;
     }
 
-    if (!capabilities.encodeReferenceCountOverrideSupported && (sessionVal.GetDesc().codec == VideoCodec::H264 || sessionVal.GetDesc().codec == VideoCodec::H265) && (frameType == VideoFrameType::P || frameType == VideoFrameType::B)) {
-        const uint8_t ppsId = sessionVal.GetDesc().codec == VideoCodec::H264 ? h264PictureParameterSetId : (videoEncodeDesc.h265PictureDesc ? videoEncodeDesc.h265PictureDesc->pictureParameterSetId : 0);
+    if (!capabilities.encodeReferenceCountOverrideSupported
+        && (sessionVal.GetDesc().codec == VideoCodec::H264 || sessionVal.GetDesc().codec == VideoCodec::H265)
+        && (frameType == VideoFrameType::P || frameType == VideoFrameType::B)) {
+        uint8_t ppsId = sessionVal.GetDesc().codec == VideoCodec::H264 ? h264PictureParameterSetId : (videoEncodeDesc.h265PictureDesc ? videoEncodeDesc.h265PictureDesc->pictureParameterSetId : 0);
         NRI_RETURN_ON_FAILURE(&m_Device, parametersVal.AreEncodeReferenceCountsValid(ppsId, list0ReferenceNum, list1ReferenceNum, frameType == VideoFrameType::B), ReturnVoid(), "'encodeReferenceCountOverrideSupported' is false: active reference counts must match the selected PPS defaults");
     }
 
     // Without "lists_modification_present_flag" only the initial lists can be signaled (internal default parameters signal it)
-    const uint8_t h265PpsId = videoEncodeDesc.h265PictureDesc ? videoEncodeDesc.h265PictureDesc->pictureParameterSetId : 0;
-    const int32_t pictureOrderCount = videoEncodeDesc.pictureDesc ? videoEncodeDesc.pictureDesc->pictureOrderCount : 0;
-    if (sessionVal.GetDesc().codec == VideoCodec::H265 && videoEncodeDesc.referenceNum > 1 && parametersVal.HasH265Parameters() && !parametersVal.IsH265ListsModificationPresent(h265PpsId)) {
+    uint8_t h265PpsId = videoEncodeDesc.h265PictureDesc ? videoEncodeDesc.h265PictureDesc->pictureParameterSetId : 0;
+    int32_t pictureOrderCount = videoEncodeDesc.pictureDesc ? videoEncodeDesc.pictureDesc->pictureOrderCount : 0;
+    if (sessionVal.GetDesc().codec == VideoCodec::H265
+        && videoEncodeDesc.referenceNum > 1
+        && parametersVal.HasH265Parameters()
+        && !parametersVal.IsH265ListsModificationPresent(h265PpsId)) {
         video::h265::EncodeReferenceLists lists = {};
         video::h265::EncodeInitialLists initialLists = {};
-        const bool isInitial = video::h265::BuildEncodeReferenceLists(videoEncodeDesc.references, videoEncodeDesc.h265ReferenceDescs, videoEncodeDesc.referenceNum, frameType, pictureOrderCount, false, lists)
+        bool isInitial = video::h265::BuildEncodeReferenceLists(videoEncodeDesc.references, videoEncodeDesc.h265ReferenceDescs, videoEncodeDesc.referenceNum, frameType, pictureOrderCount, false, lists)
             && video::h265::BuildEncodeInitialLists(videoEncodeDesc.references, videoEncodeDesc.h265ReferenceDescs, videoEncodeDesc.referenceNum, pictureOrderCount, lists, initialLists)
             && video::h265::AreEncodeListsInitial(lists, initialLists);
         NRI_RETURN_ON_FAILURE(&m_Device, isInitial, ReturnVoid(), "the PPS has no 'LISTS_MODIFICATION_PRESENT': H.265 List0/List1 must be in the initial reference picture list order (preceding pictures by descending, following pictures by ascending picture order count)");

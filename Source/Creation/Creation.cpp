@@ -99,19 +99,18 @@ static void NRI_CALL AlignedFree(void*, void* memory) {
 
 #else
 
-// FIXED BY AI: Preserve payload contents when reallocation changes the aligned offset within the raw allocation.
 struct AllocationHeader {
     void* memory;
     size_t size;
 };
 
 static void* NRI_CALL AlignedMalloc(void*, size_t size, size_t alignment) {
-    const size_t effectiveAlignment = std::max(alignment, alignof(AllocationHeader));
+    size_t effectiveAlignment = std::max(alignment, alignof(AllocationHeader));
 
     if ((effectiveAlignment & (effectiveAlignment - 1)) || effectiveAlignment > std::numeric_limits<size_t>::max() - sizeof(AllocationHeader) + 1)
         return nullptr;
 
-    const size_t overhead = sizeof(AllocationHeader) + effectiveAlignment - 1;
+    size_t overhead = sizeof(AllocationHeader) + effectiveAlignment - 1;
 
     if (size > std::numeric_limits<size_t>::max() - overhead)
         return nullptr;
@@ -193,7 +192,7 @@ static int SortAdapters(const void* pa, const void* pb) {
 
 // Indirect-display drivers (remote and virtual monitors) register display-only adapters that DXGI reports with
 // the description of the GPU rendering for them. Devices created on them work, but vendor runtimes reject them (NGX:
-// "unsupported hw"), and they duplicate the real adapter's identity. Enumeration exposes only render-capable adapters.
+// "unsupported hw"), and they duplicate the real adapter's identity. Enumeration exposes only render-capable adapters
 static inline bool IsDisplayOnlyAdapter(const LUID& luid) {
     D3DKMT_OPENADAPTERFROMLUID openAdapter = {};
     openAdapter.AdapterLuid = luid;
@@ -206,7 +205,7 @@ static inline bool IsDisplayOnlyAdapter(const LUID& luid) {
     query.Type = KMTQAITYPE_ADAPTERTYPE;
     query.pPrivateDriverData = &adapterType;
     query.PrivateDriverDataSize = sizeof(adapterType);
-    const bool isDisplayOnly = D3DKMTQueryAdapterInfo(&query) == 0 && !adapterType.RenderSupported;
+    bool isDisplayOnly = D3DKMTQueryAdapterInfo(&query) == 0 && !adapterType.RenderSupported;
 
     D3DKMT_CLOSEADAPTER closeAdapter = {};
     closeAdapter.hAdapter = openAdapter.hAdapter;
@@ -314,7 +313,7 @@ static inline void UpdateAdaptersD3D(AdapterDesc* adapterDescs, uint32_t& adapte
 #    endif
 #    if NRI_ENABLE_D3D12_SUPPORT
 #        if NRI_ENABLE_D3D11_SUPPORT
-            const bool useD3D12Architecture = !(desiredGraphicsAPIs & GraphicsAPI::D3D11);
+            bool useD3D12Architecture = !(desiredGraphicsAPIs & GraphicsAPI::D3D11);
 #        else
             const bool useD3D12Architecture = true;
 #        endif
@@ -378,7 +377,7 @@ static uint32_t GetVideoCodecNumVK(VkVideoCodecOperationFlagsKHR videoCodecOpera
     constexpr VkVideoCodecOperationFlagsKHR VIDEO_DECODE_CODEC_OPERATION_MASK_CREATION = 0x0000FFFF;
     constexpr VkVideoCodecOperationFlagsKHR VIDEO_ENCODE_CODEC_OPERATION_MASK_CREATION = 0xFFFF0000;
 
-    const VkVideoCodecOperationFlagsKHR mask = decode ? VIDEO_DECODE_CODEC_OPERATION_MASK_CREATION : VIDEO_ENCODE_CODEC_OPERATION_MASK_CREATION;
+    VkVideoCodecOperationFlagsKHR mask = decode ? VIDEO_DECODE_CODEC_OPERATION_MASK_CREATION : VIDEO_ENCODE_CODEC_OPERATION_MASK_CREATION;
     videoCodecOperations &= mask;
 
     uint32_t num = 0;
@@ -406,7 +405,6 @@ static void UpdateAdaptersVK(AdapterDesc* adapterDescs, uint32_t& adapterDescNum
     VkPhysicalDevice* physicalDevices = nullptr;
     VkQueueFamilyProperties2* familyProps2 = nullptr;
     VkQueueFamilyVideoPropertiesKHR* familyVideoProps = nullptr;
-
     PFN_vkGetInstanceProcAddr vkGetInstanceProcAddr = nullptr;
     PFN_vkCreateInstance vkCreateInstance = nullptr;
     PFN_vkDestroyInstance vkDestroyInstance = nullptr;
@@ -464,7 +462,6 @@ static void UpdateAdaptersVK(AdapterDesc* adapterDescs, uint32_t& adapterDescNum
     if (vkGetPhysicalDeviceQueueFamilyProperties2) {
         for (uint32_t i = 0; i < physicalDeviceNum; i++) {
             VkPhysicalDevice physicalDevice = physicalDevices[i];
-
             uint32_t familyNum = 0;
             vkGetPhysicalDeviceQueueFamilyProperties2(physicalDevice, &familyNum, nullptr);
 
@@ -505,7 +502,6 @@ static void UpdateAdaptersVK(AdapterDesc* adapterDescs, uint32_t& adapterDescNum
 
         // Logic: append unique or wait for "precreated"
         Uid_t uid = ConstructUid(deviceIDProperties.deviceLUID, deviceIDProperties.deviceUUID, deviceIDProperties.deviceLUIDValid);
-
         uint32_t n = 0;
         if (precreatedPhysicalDevice) {
             if (!CompareUid(uid, uidNeeded))
@@ -563,12 +559,11 @@ static void UpdateAdaptersVK(AdapterDesc* adapterDescs, uint32_t& adapterDescNum
             std::array<uint32_t, (size_t)QueueType::MAX_NUM> scores = {};
             for (uint32_t j = 0; j < familyNum; j++) {
                 const VkQueueFamilyProperties& familyProps = familyProps2[j].queueFamilyProperties;
-                const VkVideoCodecOperationFlagsKHR videoCodecOperations = familyVideoProps[j].videoCodecOperations;
 
                 QueueFamilyProps props = {};
                 props.queueCount = familyProps.queueCount;
-                props.videoDecodeCodecNum = GetVideoCodecNumVK(videoCodecOperations, true);
-                props.videoEncodeCodecNum = GetVideoCodecNumVK(videoCodecOperations, false);
+                props.videoDecodeCodecNum = GetVideoCodecNumVK(familyVideoProps[j].videoCodecOperations, true);
+                props.videoEncodeCodecNum = GetVideoCodecNumVK(familyVideoProps[j].videoCodecOperations, false);
                 props.graphics = familyProps.queueFlags & VK_QUEUE_GRAPHICS_BIT;
                 props.compute = familyProps.queueFlags & VK_QUEUE_COMPUTE_BIT;
                 props.copy = familyProps.queueFlags & VK_QUEUE_TRANSFER_BIT;
@@ -658,12 +653,14 @@ static void UpdateAdaptersWGPU(AdapterDesc* adapterDescs, uint32_t& adapterDescN
         WGPUAdapterInfo adapterInfo = WGPU_ADAPTER_INFO_INIT;
         if (wgpuAdapterGetInfo(wgpuAdapters[i], &adapterInfo) != WGPUStatus_Success) {
             wgpuAdapterRelease(wgpuAdapters[i]);
+
             continue;
         }
 
         if (wgpuAdapterHasFeature(wgpuAdapters[i], (WGPUFeatureName)WGPUNativeFeature_Immediates) != WGPU_TRUE) {
             wgpuAdapterInfoFreeMembers(adapterInfo);
             wgpuAdapterRelease(wgpuAdapters[i]);
+
             continue;
         }
 
@@ -671,11 +668,11 @@ static void UpdateAdaptersWGPU(AdapterDesc* adapterDescs, uint32_t& adapterDescN
         if (wgpuAdapterGetLimits(wgpuAdapters[i], &limits) != WGPUStatus_Success || limits.maxImmediateSize < 256) {
             wgpuAdapterInfoFreeMembers(adapterInfo);
             wgpuAdapterRelease(wgpuAdapters[i]);
+
             continue;
         }
 
         Vendor vendor = GetVendorFromID(adapterInfo.vendorID);
-
         uint32_t n = 0;
         for (; n < adapterDescNum; n++) {
             bool isSameDevice = adapterInfo.vendorID != 0 && adapterInfo.deviceID != 0 && adapterDescs[n].vendor == vendor && adapterDescs[n].deviceId == adapterInfo.deviceID;
@@ -687,6 +684,7 @@ static void UpdateAdaptersWGPU(AdapterDesc* adapterDescs, uint32_t& adapterDescN
             if (adapterDescNum == ADAPTER_MAX_NUM) {
                 wgpuAdapterInfoFreeMembers(adapterInfo);
                 wgpuAdapterRelease(wgpuAdapters[i]);
+
                 continue;
             }
 
@@ -700,6 +698,7 @@ static void UpdateAdaptersWGPU(AdapterDesc* adapterDescs, uint32_t& adapterDescN
             adapterDesc.deviceId = adapterInfo.deviceID;
 
             CopyString(adapterDesc.name, sizeof(adapterDesc.name), adapterInfo.device);
+
             if (!adapterDesc.name[0])
                 strncpy(adapterDesc.name, "WGPU", sizeof(adapterDesc.name));
         }
@@ -935,7 +934,6 @@ NRI_API Result NRI_CALL nriCreateDevice(const DeviceCreationDesc& deviceCreation
     device = nullptr;
     Result result = Result::UNSUPPORTED;
     DeviceBase* deviceImpl = nullptr;
-
     DeviceCreationDesc modifiedDeviceCreationDesc = deviceCreationDesc;
     CheckAndSetDefaultCallbacks(modifiedDeviceCreationDesc);
 
@@ -953,6 +951,7 @@ NRI_API Result NRI_CALL nriCreateDevice(const DeviceCreationDesc& deviceCreation
         // Skip the D3D probe for Vulkan so it cannot keep "D3D12Core.dll" loaded. D3D12 still uses Vulkan queue counts
         GraphicsAPI desiredGraphicsAPIs = modifiedDeviceCreationDesc.graphicsAPI == GraphicsAPI::VK ? GraphicsAPI::VK : GraphicsAPI::ALL;
         nriEnumerateAdapters(adapterDescs.data(), adapterDescNum, desiredGraphicsAPIs);
+
         for (uint32_t i = 0; i < adapterDescNum; i++) {
             if (adapterDescs[i].supportedGraphicsAPIs & modifiedDeviceCreationDesc.graphicsAPI) {
                 adapterDesc = adapterDescs[i];
@@ -982,7 +981,6 @@ NRI_API Result NRI_CALL nriCreateDevice(const DeviceCreationDesc& deviceCreation
 
     for (uint32_t i = 0; i < modifiedDeviceCreationDesc.queueFamilyNum; i++) {
         QueueFamilyDesc& queueFamily = queueFamilies[i];
-
         uint32_t queueType = (uint32_t)queueFamily.queueType;
         if (queueType >= (uint32_t)QueueType::MAX_NUM)
             return Result::INVALID_ARGUMENT;
@@ -1065,7 +1063,6 @@ NRI_API Result NRI_CALL nriCreateDeviceFromMetalDevice(const DeviceCreationMetal
 
     for (uint32_t i = 0; i < deviceCreationMetalDesc.queueFamilyNum; i++) {
         const QueueFamilyMetalDesc& queueFamilyMetalDesc = deviceCreationMetalDesc.queueFamilies[i];
-
         uint32_t queueType = (uint32_t)queueFamilyMetalDesc.queueType;
 
         if (queueType >= (uint32_t)QueueType::MAX_NUM)
@@ -1192,7 +1189,6 @@ NRI_API Result NRI_CALL nriCreateDeviceFromD3D12Device(const DeviceCreationD3D12
 
     for (uint32_t i = 0; i < modifiedDeviceCreationD3D12Desc.queueFamilyNum; i++) {
         QueueFamilyD3D12Desc& queueFamilyD3D12Desc = queueFamilies[i];
-
         uint32_t queueType = (uint32_t)queueFamilyD3D12Desc.queueType;
         if (queueType >= (uint32_t)QueueType::MAX_NUM)
             return Result::INVALID_ARGUMENT;
@@ -1251,7 +1247,6 @@ NRI_API Result NRI_CALL nriCreateDeviceFromVKDevice(const DeviceCreationVKDesc& 
 
     for (uint32_t i = 0; i < modifiedDeviceCreationVKDesc.queueFamilyNum; i++) {
         QueueFamilyVKDesc& queueFamilyVKDesc = queueFamilies[i];
-
         uint32_t queueType = (uint32_t)queueFamilyVKDesc.queueType;
         if (queueType >= (uint32_t)QueueType::MAX_NUM)
             return Result::INVALID_ARGUMENT;
@@ -1465,20 +1460,20 @@ NRI_API PipelineLayoutSettingsDesc NRI_CALL nriFitPipelineLayoutSettingsIntoDevi
 
         // Root constants and descriptors share the root-data budget; fit them in the requested priority order
         if (pipelineLayoutSettingsDesc.preferRootDescriptorsOverConstants) {
-            const uint32_t availableRootDescriptorNum = freeRootDataSize / rootDescriptorCost;
+            uint32_t availableRootDescriptorNum = freeRootDataSize / rootDescriptorCost;
             if (rootDescriptorNum > availableRootDescriptorNum)
                 rootDescriptorNum = availableRootDescriptorNum;
 
             freeRootDataSize -= rootDescriptorNum * rootDescriptorCost;
-            const uint32_t availableRootConstantSize = rootDescriptorNum ? freeRootDataSize / rootDescriptorCost * rootDescriptorCost : freeRootDataSize;
+            uint32_t availableRootConstantSize = rootDescriptorNum ? freeRootDataSize / rootDescriptorCost * rootDescriptorCost : freeRootDataSize;
             if (rootConstantSize > availableRootConstantSize)
                 rootConstantSize = availableRootConstantSize;
         } else {
             if (rootConstantSize > freeRootDataSize)
                 rootConstantSize = freeRootDataSize;
 
-            const uint32_t alignedRootConstantSize = Align(rootConstantSize, rootDescriptorCost);
-            const uint32_t availableRootDescriptorNum = (alignedRootConstantSize <= freeRootDataSize) ? (freeRootDataSize - alignedRootConstantSize) / rootDescriptorCost : 0;
+            uint32_t alignedRootConstantSize = Align(rootConstantSize, rootDescriptorCost);
+            uint32_t availableRootDescriptorNum = (alignedRootConstantSize <= freeRootDataSize) ? (freeRootDataSize - alignedRootConstantSize) / rootDescriptorCost : 0;
             if (rootDescriptorNum > availableRootDescriptorNum)
                 rootDescriptorNum = availableRootDescriptorNum;
         }
@@ -1495,7 +1490,7 @@ NRI_API PipelineLayoutSettingsDesc NRI_CALL nriFitPipelineLayoutSettingsIntoDevi
 
         // Vulkan root descriptors and root samplers share the push-descriptor limit
         if (deviceDesc.graphicsAPI == GraphicsAPI::VK) {
-            const uint32_t availableRootSamplerNum = (rootDescriptorNum < deviceDesc.pipelineLayout.rootSamplerMaxNum) ? (deviceDesc.pipelineLayout.rootSamplerMaxNum - rootDescriptorNum) : 0;
+            uint32_t availableRootSamplerNum = (rootDescriptorNum < deviceDesc.pipelineLayout.rootSamplerMaxNum) ? (deviceDesc.pipelineLayout.rootSamplerMaxNum - rootDescriptorNum) : 0;
             if (rootSamplerNum > availableRootSamplerNum)
                 rootSamplerNum = availableRootSamplerNum;
         }

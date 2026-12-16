@@ -3,7 +3,6 @@
 static inline D3D12_DESCRIPTOR_RANGE_FLAGS GetDescriptorRangeFlags(const DescriptorRangeDesc& descriptorRangeDesc) {
     // https://microsoft.github.io/DirectX-Specs/d3d/ResourceBinding.html#flags-added-in-root-signature-version-11
     D3D12_DESCRIPTOR_RANGE_FLAGS descriptorRangeFlags = D3D12_DESCRIPTOR_RANGE_FLAG_NONE;
-
     bool descriptorsVolatile = (descriptorRangeDesc.flags & (DescriptorRangeBits::PARTIALLY_BOUND | DescriptorRangeBits::VARIABLE_SIZED_ARRAY)) != 0; // implies relaxed requirements and validation
     descriptorsVolatile |= (descriptorRangeDesc.flags & DescriptorRangeBits::ALLOW_UPDATE_AFTER_SET) != 0; // allows descriptor updates "after bind"
     descriptorsVolatile |= descriptorRangeDesc.descriptorType == DescriptorType::INPUT_ATTACHMENT;         // allows layout changes "after bind"
@@ -77,7 +76,7 @@ Result PipelineLayoutD3D12::Create(const PipelineLayoutDesc& pipelineLayoutDescI
     Scratch<D3D12_STATIC_SAMPLER_DESC> staticSamplers = NRI_ALLOCATE_SCRATCH(m_Device, D3D12_STATIC_SAMPLER_DESC, pipelineLayoutDesc.rootSamplerNum);
 #endif
 
-    const uint32_t rootParameterMaxNum = rangeMaxNum + pipelineLayoutDesc.rootConstantNum + pipelineLayoutDesc.rootDescriptorNum + 2;
+    uint32_t rootParameterMaxNum = rangeMaxNum + pipelineLayoutDesc.rootConstantNum + pipelineLayoutDesc.rootDescriptorNum + 2;
     Scratch<D3D12_ROOT_PARAMETER1> rootParameters = NRI_ALLOCATE_SCRATCH(m_Device, D3D12_ROOT_PARAMETER1, rootParameterMaxNum);
     uint32_t rootParameterNum = 0;
 
@@ -319,10 +318,8 @@ void PipelineLayoutD3D12::SetDescriptorSet(ID3D12GraphicsCommandList* graphicsCo
     const DescriptorSetD3D12& descriptorSetD3D12 = *(DescriptorSetD3D12*)setDescriptorSetDesc.descriptorSet;
     const DescriptorSetMapping& descriptorSetMapping = m_DescriptorSetMappings[setDescriptorSetDesc.setIndex];
     uint32_t rangeNum = (uint32_t)descriptorSetMapping.descriptorRangeMappings.size();
-
     for (uint32_t i = 0; i < rangeNum; i++) {
         const DescriptorRangeMapping& descriptorRangeMapping = descriptorSetMapping.descriptorRangeMappings[i];
-
         RootParameterIndexType rootParameterIndex = descriptorRangeMapping.rootParameterIndex;
         if (rootParameterIndex == ROOT_PARAMETER_UNUSED)
             continue;
@@ -352,7 +349,6 @@ void PipelineLayoutD3D12::SetRootDescriptor(ID3D12GraphicsCommandList* graphicsC
     uint32_t rootParameterIndex = m_BaseRootDescriptor + setRootDescriptorDesc.rootDescriptorIndex;
     const DescriptorD3D12& descriptorD3D12 = *(DescriptorD3D12*)setRootDescriptorDesc.descriptor;
     D3D12_GPU_VIRTUAL_ADDRESS bufferLocation = descriptorD3D12.GetDeviceAddress() + setRootDescriptorDesc.offset;
-
     DescriptorType descriptorType = descriptorD3D12.GetType();
     if (descriptorType == DescriptorType::CONSTANT_BUFFER) {
         if (bindPoint == BindPoint::GRAPHICS)

@@ -30,8 +30,8 @@ static inline DXGI_COLOR_SPACE_TYPE GetVideoDecodeColorSpace(Format format) {
 }
 
 static inline bool IsVideoDecodeConversionSupported(ID3D12VideoDevice* videoDevice, const D3D12_VIDEO_DECODE_CONFIGURATION& configuration, uint32_t width, uint32_t height, Format format) {
-    const DXGI_FORMAT dxgiFormat = GetDxgiFormat(format).typed;
-    const DXGI_COLOR_SPACE_TYPE colorSpace = GetVideoDecodeColorSpace(format);
+    DXGI_FORMAT dxgiFormat = GetDxgiFormat(format).typed;
+    DXGI_COLOR_SPACE_TYPE colorSpace = GetVideoDecodeColorSpace(format);
 
     D3D12_FEATURE_DATA_VIDEO_DECODE_CONVERSION_SUPPORT conversionSupport = {};
     conversionSupport.Configuration = configuration;
@@ -45,9 +45,13 @@ static inline bool IsVideoDecodeConversionSupported(ID3D12VideoDevice* videoDevi
 
     // The output has the decode size
     const D3D12_VIDEO_SIZE_RANGE& outputSizeRange = conversionSupport.ScaleSupport.OutputSizeRange;
-    const bool isEvenRequired = (conversionSupport.ScaleSupport.Flags & D3D12_VIDEO_SCALE_SUPPORT_FLAG_EVEN_DIMENSIONS_ONLY) != 0;
+    bool isEvenRequired = (conversionSupport.ScaleSupport.Flags & D3D12_VIDEO_SCALE_SUPPORT_FLAG_EVEN_DIMENSIONS_ONLY) != 0;
 
-    return width >= outputSizeRange.MinWidth && width <= outputSizeRange.MaxWidth && height >= outputSizeRange.MinHeight && height <= outputSizeRange.MaxHeight && (!isEvenRequired || (width % 2 == 0 && height % 2 == 0));
+    return width >= outputSizeRange.MinWidth
+        && width <= outputSizeRange.MaxWidth
+        && height >= outputSizeRange.MinHeight
+        && height <= outputSizeRange.MaxHeight
+        && (!isEvenRequired || (width % 2 == 0 && height % 2 == 0));
 }
 
 static inline void FillVideoCapabilities(VideoCapabilities& videoCapabilities, const VideoSessionDesc& videoSessionDesc) {
@@ -180,7 +184,6 @@ static inline D3D12_VIDEO_ENCODER_RATE_CONTROL_MODE GetVideoEncodeRateControlMod
 static inline uint32_t GetSupportedVideoEncodeRateControlModes(ID3D12VideoDevice* videoDevice, D3D12_VIDEO_ENCODER_CODEC codec) {
     uint32_t modes = 0;
     constexpr std::array<VideoEncodeRateControlMode, 3> rateControlModes = {VideoEncodeRateControlMode::CQP, VideoEncodeRateControlMode::CBR, VideoEncodeRateControlMode::VBR};
-
     for (VideoEncodeRateControlMode mode : rateControlModes) {
         D3D12_FEATURE_DATA_VIDEO_ENCODER_RATE_CONTROL_MODE support = {};
         support.Codec = codec;
@@ -219,16 +222,16 @@ static inline uint32_t GetVideoEncodeQpMax(D3D12_VIDEO_ENCODER_CODEC codec) {
 static inline void FillVideoEncodeRateControl(const VideoEncodeRateControlDesc& desc, D3D12_VIDEO_ENCODER_CODEC codec, D3D12_VIDEO_ENCODER_SUPPORT_FLAGS supportFlags, VideoEncodeRateControlStateD3D12& state) {
     state = {};
 
-    const uint32_t frameRateNumerator = desc.frameRateNumerator ? desc.frameRateNumerator : 30;
-    const uint32_t frameRateDenominator = desc.frameRateDenominator ? desc.frameRateDenominator : 1;
-    const uint32_t qpMin = desc.qpMin;
-    const uint32_t qpMax = desc.qpMax ? desc.qpMax : GetVideoEncodeQpMax(codec);
-    const uint32_t qpInitial = desc.qpP;
-    const uint64_t maxBitrate = desc.maxBitrate ? desc.maxBitrate : desc.targetBitrate;
-    const uint32_t virtualBufferSizeMs = desc.virtualBufferSizeMs ? desc.virtualBufferSizeMs : 1000;
-    const uint32_t initialVirtualBufferSizeMs = desc.initialVirtualBufferSizeMs ? desc.initialVirtualBufferSizeMs : virtualBufferSizeMs;
-    const uint64_t vbvCapacity = desc.targetBitrate * virtualBufferSizeMs / 1000;
-    const uint64_t initialVbvFullness = desc.targetBitrate * initialVirtualBufferSizeMs / 1000;
+    uint32_t frameRateNumerator = desc.frameRateNumerator ? desc.frameRateNumerator : 30;
+    uint32_t frameRateDenominator = desc.frameRateDenominator ? desc.frameRateDenominator : 1;
+    uint32_t qpMin = desc.qpMin;
+    uint32_t qpMax = desc.qpMax ? desc.qpMax : GetVideoEncodeQpMax(codec);
+    uint32_t qpInitial = desc.qpP;
+    uint64_t maxBitrate = desc.maxBitrate ? desc.maxBitrate : desc.targetBitrate;
+    uint32_t virtualBufferSizeMs = desc.virtualBufferSizeMs ? desc.virtualBufferSizeMs : 1000;
+    uint32_t initialVirtualBufferSizeMs = desc.initialVirtualBufferSizeMs ? desc.initialVirtualBufferSizeMs : virtualBufferSizeMs;
+    uint64_t vbvCapacity = desc.targetBitrate * virtualBufferSizeMs / 1000;
+    uint64_t initialVbvFullness = desc.targetBitrate * initialVirtualBufferSizeMs / 1000;
 
     state.rateControl.Mode = GetVideoEncodeRateControlMode(desc.mode);
     state.rateControl.TargetFrameRate = {frameRateNumerator, frameRateDenominator};
@@ -260,7 +263,6 @@ static inline void FillVideoEncodeRateControl(const VideoEncodeRateControlDesc& 
 template <typename T>
 static inline void GetVideoEncodeRateControlSupportFlags(ID3D12VideoDevice* videoDevice, D3D12_FEATURE_VIDEO feature, T encoderSupport, uint32_t rateControlModes, std::array<uint32_t, (size_t)VideoEncodeRateControlMode::MAX_NUM>& supportFlags) {
     constexpr std::array<VideoEncodeRateControlMode, 2> rateControlModesToQuery = {VideoEncodeRateControlMode::CBR, VideoEncodeRateControlMode::VBR};
-
     for (VideoEncodeRateControlMode mode : rateControlModesToQuery) {
         if ((rateControlModes & video::GetEncodeRateControlModeMask(mode)) == 0)
             continue;
@@ -273,7 +275,6 @@ static inline void GetVideoEncodeRateControlSupportFlags(ID3D12VideoDevice* vide
 
         encoderSupport.RateControl = rateControlState.rateControl;
         HRESULT hr = videoDevice->CheckFeatureSupport(feature, &encoderSupport, sizeof(encoderSupport));
-
         if (SUCCEEDED(hr))
             supportFlags[(size_t)mode] = encoderSupport.SupportFlags;
     }
@@ -299,7 +300,7 @@ static inline bool FillVideoEncodeResourceCapabilities(ID3D12VideoDevice* videoD
     requirements.InputFormat = GetDxgiFormat(videoSessionDesc.format).typed;
     requirements.PictureTargetResolution = {videoSessionDesc.width, videoSessionDesc.height};
 
-    const HRESULT hr = videoDevice->CheckFeatureSupport(D3D12_FEATURE_VIDEO_ENCODER_RESOURCE_REQUIREMENTS, &requirements, sizeof(requirements));
+    HRESULT hr = videoDevice->CheckFeatureSupport(D3D12_FEATURE_VIDEO_ENCODER_RESOURCE_REQUIREMENTS, &requirements, sizeof(requirements));
     if (FAILED(hr) || !requirements.IsSupported)
         return false;
 
@@ -324,7 +325,7 @@ static bool IsVideoEncodeSessionSupported(ID3D12VideoDevice* videoDevice, const 
     if (videoSessionDesc.type != VideoSessionType::ENCODE || videoSessionDesc.width == 0 || videoSessionDesc.height == 0 || videoSessionDesc.format == Format::UNKNOWN)
         return false;
 
-    const VideoCodec codec = videoSessionDesc.codec;
+    VideoCodec codec = videoSessionDesc.codec;
     if (codec == VideoCodec::H264 && videoSessionDesc.format != Format::NV12_UNORM)
         return false;
 
@@ -338,7 +339,7 @@ static bool IsVideoEncodeSessionSupported(ID3D12VideoDevice* videoDevice, const 
         return false;
 
     D3D12_VIDEO_ENCODER_PROFILE_H264 h264Profile = D3D12_VIDEO_ENCODER_PROFILE_H264_HIGH;
-    const bool is10Bit = videoSessionDesc.format == Format::P010_UNORM || videoSessionDesc.format == Format::P016_UNORM;
+    bool is10Bit = videoSessionDesc.format == Format::P010_UNORM || videoSessionDesc.format == Format::P016_UNORM;
     D3D12_VIDEO_ENCODER_PROFILE_HEVC hevcProfile = is10Bit ? D3D12_VIDEO_ENCODER_PROFILE_HEVC_MAIN10 : D3D12_VIDEO_ENCODER_PROFILE_HEVC_MAIN;
     D3D12_VIDEO_ENCODER_AV1_PROFILE av1Profile = D3D12_VIDEO_ENCODER_AV1_PROFILE_MAIN;
     D3D12_VIDEO_ENCODER_PROFILE_DESC profile = {};
@@ -442,7 +443,7 @@ static bool IsVideoEncodeSessionSupported(ID3D12VideoDevice* videoDevice, const 
         codecConfig.pAV1Config = &av1Config;
     }
 
-    const uint32_t rateControlModes = GetSupportedVideoEncodeRateControlModes(videoDevice, d3d12Codec);
+    uint32_t rateControlModes = GetSupportedVideoEncodeRateControlModes(videoDevice, d3d12Codec);
     if ((rateControlModes & video::ENCODE_RATE_CONTROL_CQP) == 0)
         return false;
 
@@ -556,6 +557,7 @@ static bool IsVideoEncodeSessionSupported(ID3D12VideoDevice* videoDevice, const 
 
         if (videoCapabilities) {
             FillVideoCapabilities(*videoCapabilities, videoSessionDesc);
+
             if (!FillVideoEncodeResourceCapabilities(videoDevice, videoSessionDesc, d3d12Codec, profile, *videoCapabilities))
                 return false;
         }

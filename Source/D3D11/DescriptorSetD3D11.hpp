@@ -10,12 +10,9 @@ NRI_INLINE void DescriptorSetD3D11::UpdateDescriptorRanges(const UpdateDescripto
     for (uint32_t i = 0; i < updateDescriptorRangeDescNum; i++) {
         const UpdateDescriptorRangeDesc& updateDescriptorRangeDesc = updateDescriptorRangeDescs[i];
         const DescriptorSetD3D11& dst = *(DescriptorSetD3D11*)updateDescriptorRangeDesc.descriptorSet;
-
         uint32_t rangeIndex = dst.m_BindingSet->startRange + updateDescriptorRangeDesc.rangeIndex;
-
         const BindingRange& dstRange = dst.m_PipelineLayout->GetBindingRange(rangeIndex);
         uint32_t descriptorOffset = dstRange.descriptorOffset + updateDescriptorRangeDesc.baseDescriptor;
-
         const DescriptorD3D11** dstDescriptors = dst.m_Descriptors + descriptorOffset;
         const DescriptorD3D11** srcDescriptors = (const DescriptorD3D11**)updateDescriptorRangeDesc.descriptors;
 
@@ -26,7 +23,6 @@ NRI_INLINE void DescriptorSetD3D11::UpdateDescriptorRanges(const UpdateDescripto
 NRI_INLINE void DescriptorSetD3D11::Copy(const CopyDescriptorRangeDesc* copyDescriptorRangeDescs, uint32_t copyDescriptorRangeDescNum) {
     for (uint32_t i = 0; i < copyDescriptorRangeDescNum; i++) {
         const CopyDescriptorRangeDesc& copyDescriptorSetDesc = copyDescriptorRangeDescs[i];
-
         DescriptorSetD3D11& dst = *(DescriptorSetD3D11*)copyDescriptorSetDesc.dstDescriptorSet;
         DescriptorSetD3D11& src = *(DescriptorSetD3D11*)copyDescriptorSetDesc.srcDescriptorSet;
 

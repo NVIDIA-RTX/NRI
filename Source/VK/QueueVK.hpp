@@ -70,7 +70,6 @@ NRI_INLINE void QueueVK::GetCalibratedTimestamps(uint64_t& timestampGPU, uint64_
 
     uint64_t timestamps[2] = {};
     uint64_t maxDeviation = 0;
-
     const auto& vk = m_Device.GetDispatchTable();
     VkResult vkResult = vk.GetCalibratedTimestampsEXT(m_Device, 2, timestampInfos, timestamps, &maxDeviation);
     NRI_RETURN_VOID_ON_BAD_VKRESULT(&m_Device, vkResult, "GetCalibratedTimestampsKHR");
@@ -81,8 +80,7 @@ NRI_INLINE void QueueVK::GetCalibratedTimestamps(uint64_t& timestampGPU, uint64_
 
 NRI_INLINE Result QueueVK::Submit(const QueueSubmitDesc& queueSubmitDesc) {
     ExclusiveScope lock(*m_Lock);
-    const VkPipelineStageFlags2 unsupportedStages = m_Device.GetUnsupportedPipelineStages();
-
+    VkPipelineStageFlags2 unsupportedStages = m_Device.GetUnsupportedPipelineStages();
     Scratch<VkSemaphoreSubmitInfo> waitSemaphores = NRI_ALLOCATE_SCRATCH(m_Device, VkSemaphoreSubmitInfo, queueSubmitDesc.waitFenceNum);
     for (uint32_t i = 0; i < queueSubmitDesc.waitFenceNum; i++) {
         waitSemaphores[i] = {VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO};
@@ -194,7 +192,7 @@ NRI_INLINE Result QueueVK::BindSparseMemory(const BindSparseMemoryDesc& bindSpar
     for (uint32_t i = 0; i < bindSparseMemoryDesc.bufferNum; i++) {
         const BindSparseBufferMemoryDesc& bindingDesc = bindSparseMemoryDesc.buffers[i];
         const BufferVK& buffer = *(BufferVK*)bindingDesc.buffer;
-        const uint64_t size = bindingDesc.size == WHOLE_SIZE ? buffer.GetDesc().size - bindingDesc.offset : bindingDesc.size;
+        uint64_t size = bindingDesc.size == WHOLE_SIZE ? buffer.GetDesc().size - bindingDesc.offset : bindingDesc.size;
 
         bufferBindNum += bindingDesc.singleMemoryTile ? (uint32_t)((size + SPARSE_TILE_SIZE - 1) / SPARSE_TILE_SIZE) : 1;
     }
@@ -207,14 +205,13 @@ NRI_INLINE Result QueueVK::BindSparseMemory(const BindSparseMemoryDesc& bindSpar
         const TextureVK& texture = *(TextureVK*)bindingDesc.texture;
         const VkSparseImageMemoryRequirements& sparseMemoryRequirements = texture.GetSparseMemoryRequirements();
         const TextureRegionDesc& region = bindingDesc.region;
-
         if (region.mipOffset >= sparseMemoryRequirements.imageMipTailFirstLod)
             opaqueBindNum++;
         else {
             const VkExtent3D& granularity = sparseMemoryRequirements.formatProperties.imageGranularity;
-            const Dim_t width = region.width == WHOLE_SIZE ? texture.GetSize(0, region.mipOffset) - region.x : region.width;
-            const Dim_t height = region.height == WHOLE_SIZE ? texture.GetSize(1, region.mipOffset) - region.y : region.height;
-            const Dim_t depth = region.depth == WHOLE_SIZE ? texture.GetSize(2, region.mipOffset) - region.z : region.depth;
+            Dim_t width = region.width == WHOLE_SIZE ? texture.GetSize(0, region.mipOffset) - region.x : region.width;
+            Dim_t height = region.height == WHOLE_SIZE ? texture.GetSize(1, region.mipOffset) - region.y : region.height;
+            Dim_t depth = region.depth == WHOLE_SIZE ? texture.GetSize(2, region.mipOffset) - region.z : region.depth;
 
             imageBindNum += ((width + granularity.width - 1) / granularity.width) * ((height + granularity.height - 1) / granularity.height) * ((depth + granularity.depth - 1) / granularity.depth);
         }
@@ -223,7 +220,6 @@ NRI_INLINE Result QueueVK::BindSparseMemory(const BindSparseMemoryDesc& bindSpar
     Scratch<VkSparseMemoryBind> bufferBinds = NRI_ALLOCATE_SCRATCH(m_Device, VkSparseMemoryBind, bufferBindNum);
     Scratch<VkSparseBufferMemoryBindInfo> bufferBindInfos = NRI_ALLOCATE_SCRATCH(m_Device, VkSparseBufferMemoryBindInfo, bindSparseMemoryDesc.bufferNum);
     uint32_t bufferBindIndex = 0;
-
     for (uint32_t i = 0; i < bindSparseMemoryDesc.bufferNum; i++) {
         const BindSparseBufferMemoryDesc& bindingDesc = bindSparseMemoryDesc.buffers[i];
         const BufferVK& buffer = *(BufferVK*)bindingDesc.buffer;
@@ -231,9 +227,9 @@ NRI_INLINE Result QueueVK::BindSparseMemory(const BindSparseMemoryDesc& bindSpar
         NRI_CHECK(!memory || (memory->GetHandle() && ((memory->GetOffset() + bindingDesc.memoryOffset) % SPARSE_TILE_SIZE) == 0), "Tiles need memory with a handle and a tile-aligned offset");
 
         // Round the final buffer range up to a whole sparse block
-        const uint64_t bindingSize = bindingDesc.size == WHOLE_SIZE ? buffer.GetDesc().size - bindingDesc.offset : bindingDesc.size;
-        const uint64_t size = Align(bindingSize, (uint64_t)buffer.GetSparseAlignment());
-        const uint32_t tileNum = bindingDesc.singleMemoryTile ? (uint32_t)((bindingSize + SPARSE_TILE_SIZE - 1) / SPARSE_TILE_SIZE) : 1;
+        uint64_t bindingSize = bindingDesc.size == WHOLE_SIZE ? buffer.GetDesc().size - bindingDesc.offset : bindingDesc.size;
+        uint64_t size = Align(bindingSize, (uint64_t)buffer.GetSparseAlignment());
+        uint32_t tileNum = bindingDesc.singleMemoryTile ? (uint32_t)((bindingSize + SPARSE_TILE_SIZE - 1) / SPARSE_TILE_SIZE) : 1;
 
         bufferBindInfos[i] = {buffer.GetHandle(), tileNum, &bufferBinds[bufferBindIndex]};
 
@@ -265,9 +261,8 @@ NRI_INLINE Result QueueVK::BindSparseMemory(const BindSparseMemoryDesc& bindSpar
         NRI_CHECK(!memory || (memory->GetHandle() && ((memory->GetOffset() + bindingDesc.memoryOffset) % SPARSE_TILE_SIZE) == 0), "Tiles need memory with a handle and a tile-aligned offset");
 
         const VkSparseImageMemoryRequirements& sparseMemoryRequirements = texture.GetSparseMemoryRequirements();
-        const VkDeviceMemory memoryHandle = memory ? memory->GetHandle() : VK_NULL_HANDLE;
-        const VkDeviceSize memoryOffset = memory ? memory->GetOffset() + bindingDesc.memoryOffset : 0;
-
+        VkDeviceMemory memoryHandle = memory ? memory->GetHandle() : VK_NULL_HANDLE;
+        VkDeviceSize memoryOffset = memory ? memory->GetOffset() + bindingDesc.memoryOffset : 0;
         if (region.mipOffset >= sparseMemoryRequirements.imageMipTailFirstLod) {
             VkSparseMemoryBind& bind = opaqueBinds[opaqueBindIndex++];
             bind = {};
@@ -279,18 +274,17 @@ NRI_INLINE Result QueueVK::BindSparseMemory(const BindSparseMemoryDesc& bindSpar
             opaqueBindInfos[opaqueBindInfoNum++] = {texture.GetHandle(), 1, &bind};
         } else {
             const VkExtent3D& granularity = sparseMemoryRequirements.formatProperties.imageGranularity;
-            const Dim_t mipWidth = texture.GetSize(0, region.mipOffset);
-            const Dim_t mipHeight = texture.GetSize(1, region.mipOffset);
-            const Dim_t mipDepth = texture.GetSize(2, region.mipOffset);
-            const Dim_t width = region.width == WHOLE_SIZE ? mipWidth - region.x : region.width;
-            const Dim_t height = region.height == WHOLE_SIZE ? mipHeight - region.y : region.height;
-            const Dim_t depth = region.depth == WHOLE_SIZE ? mipDepth - region.z : region.depth;
+            Dim_t mipWidth = texture.GetSize(0, region.mipOffset);
+            Dim_t mipHeight = texture.GetSize(1, region.mipOffset);
+            Dim_t mipDepth = texture.GetSize(2, region.mipOffset);
+            Dim_t width = region.width == WHOLE_SIZE ? mipWidth - region.x : region.width;
+            Dim_t height = region.height == WHOLE_SIZE ? mipHeight - region.y : region.height;
+            Dim_t depth = region.depth == WHOLE_SIZE ? mipDepth - region.z : region.depth;
 
             // Larger image binds do not define block order. Bind each tile separately to preserve NRI's "x", "y", "z" memory order
-            const VkDeviceSize memoryStep = bindingDesc.singleMemoryTile ? 0 : SPARSE_TILE_SIZE;
-            const uint32_t firstBind = imageBindIndex;
+            VkDeviceSize memoryStep = bindingDesc.singleMemoryTile ? 0 : SPARSE_TILE_SIZE;
+            uint32_t firstBind = imageBindIndex;
             uint32_t tileIndex = 0;
-
             for (uint32_t z = 0; z < depth; z += granularity.depth) {
                 for (uint32_t y = 0; y < height; y += granularity.height) {
                     for (uint32_t x = 0; x < width; x += granularity.width) {

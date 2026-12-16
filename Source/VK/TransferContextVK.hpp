@@ -50,6 +50,7 @@ Result TransferContextVK::EnsureBuffer(MemoryLocation memoryLocation, uint64_t s
 
     if (result != Result::SUCCESS) {
         Destroy(newBuffer);
+
         return result;
     }
 

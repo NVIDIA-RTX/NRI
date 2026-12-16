@@ -26,8 +26,10 @@ static DISPLAYCONFIG_RATIONAL GetPathRefreshRate(const DISPLAYCONFIG_PATH_INFO& 
     // Under Dynamic Refresh Rate, the path rate can represent virtual desktop timing
     if (modeIndex < modeNum) {
         const DISPLAYCONFIG_MODE_INFO& mode = modes[modeIndex];
-        if (mode.infoType == DISPLAYCONFIG_MODE_INFO_TYPE_TARGET && mode.id == target.id &&
-            mode.adapterId.LowPart == target.adapterId.LowPart && mode.adapterId.HighPart == target.adapterId.HighPart) {
+        if (mode.infoType == DISPLAYCONFIG_MODE_INFO_TYPE_TARGET
+            && mode.id == target.id
+            && mode.adapterId.LowPart == target.adapterId.LowPart
+            && mode.adapterId.HighPart == target.adapterId.HighPart) {
             const DISPLAYCONFIG_RATIONAL& rate = mode.targetMode.targetVideoSignalInfo.vSyncFreq;
             if (rate.Numerator && rate.Denominator)
                 return rate;
@@ -69,7 +71,7 @@ static float GetNominalRefreshRateWindows(const DeviceBase& device, const wchar_
                     if (DisplayConfigGetDeviceInfo(&source.header) != ERROR_SUCCESS || lstrcmpiW(source.viewGdiDeviceName, deviceName) != 0)
                         continue;
 
-                    const DISPLAYCONFIG_RATIONAL rate = GetPathRefreshRate(path, modes, modeNum, flags);
+                    DISPLAYCONFIG_RATIONAL rate = GetPathRefreshRate(path, modes, modeNum, flags);
                     if (!rate.Numerator || !rate.Denominator)
                         continue;
 
@@ -138,7 +140,7 @@ static void QueryDisplayRefreshInfoAGS(const char* deviceName, AGSContext* conte
 
     // A wrapped AGS context can be shared by multiple NRI devices
     static std::mutex mutex;
-    const std::lock_guard<std::mutex> lock(mutex);
+    std::lock_guard<std::mutex> lock(mutex);
     AGSGPUInfo gpuInfo = {};
     if (getGPUInfo(context, &gpuInfo) != AGS_SUCCESS)
         return;
@@ -199,6 +201,7 @@ static void QueryDisplayRefreshInfoWindows(const DeviceBase& device, void* hwnd,
 Result nri::QueryDisplayRefreshInfoD3D(const DeviceBase& device, void* hwnd, DisplayRefreshInfo& info, bool hasNvExt, AGSContext* agsContext, Library* agsLibrary) {
     info = {};
     QueryDisplayRefreshInfoWindows(device, hwnd, info, hasNvExt, agsContext, agsLibrary);
+
     return GetDisplayRefreshInfoResult(info);
 }
 #    endif
@@ -227,14 +230,15 @@ static VariableRefreshSupport GetX11VariableRefreshSupport(xcb_connection_t* con
     const xcb_randr_output_t* outputs = xcb_randr_get_crtc_info_outputs(crtc);
     VariableRefreshSupport support = VariableRefreshSupport::UNKNOWN;
     for (uint16_t i = 0; i < crtc->num_outputs; i++) {
-        const auto cookie = xcb_randr_get_output_property(connection, outputs[i], atom, XCB_ATOM_INTEGER, 0, 1, false, false);
+        auto cookie = xcb_randr_get_output_property(connection, outputs[i], atom, XCB_ATOM_INTEGER, 0, 1, false, false);
         const std::unique_ptr<xcb_randr_get_output_property_reply_t, decltype(&free)> property(xcb_randr_get_output_property_reply(connection, cookie, nullptr), free);
         if (!property || property->type != XCB_ATOM_INTEGER || property->format != 32 || property->num_items != 1 || property->bytes_after)
             return VariableRefreshSupport::UNKNOWN;
 
         uint32_t value = 0;
         memcpy(&value, xcb_randr_get_output_property_data(property.get()), sizeof(value));
-        const auto outputSupport = value ? VariableRefreshSupport::SUPPORTED : VariableRefreshSupport::UNSUPPORTED;
+
+        auto outputSupport = value ? VariableRefreshSupport::SUPPORTED : VariableRefreshSupport::UNSUPPORTED;
         if (i && support != outputSupport)
             return VariableRefreshSupport::UNKNOWN;
         support = outputSupport;
@@ -252,7 +256,7 @@ static void QueryDisplayRefreshInfoX11(const X11Window& window, DisplayRefreshIn
     if (!randr || !randr->present)
         return;
 
-    const auto xid = (xcb_window_t)window.window;
+    auto xid = (xcb_window_t)window.window;
     const std::unique_ptr<xcb_get_window_attributes_reply_t, decltype(&free)> attributes(xcb_get_window_attributes_reply(connection, xcb_get_window_attributes(connection, xid), nullptr), free);
     if (!attributes || attributes->map_state != XCB_MAP_STATE_VIEWABLE)
         return;
@@ -261,7 +265,7 @@ static void QueryDisplayRefreshInfoX11(const X11Window& window, DisplayRefreshIn
     if (!geometry)
         return;
 
-    const auto translate = xcb_translate_coordinates(connection, xid, geometry->root, 0, 0);
+    auto translate = xcb_translate_coordinates(connection, xid, geometry->root, 0, 0);
     const std::unique_ptr<xcb_translate_coordinates_reply_t, decltype(&free)> position(xcb_translate_coordinates_reply(connection, translate, nullptr), free);
     if (!position || !position->same_screen)
         return;
@@ -273,29 +277,29 @@ static void QueryDisplayRefreshInfoX11(const X11Window& window, DisplayRefreshIn
         return;
 
     constexpr char vrrProperty[] = "vrr_capable";
-    const auto atomCookie = xcb_intern_atom(connection, true, sizeof(vrrProperty) - 1, vrrProperty);
+    auto atomCookie = xcb_intern_atom(connection, true, sizeof(vrrProperty) - 1, vrrProperty);
     const std::unique_ptr<xcb_intern_atom_reply_t, decltype(&free)> atom(xcb_intern_atom_reply(connection, atomCookie, nullptr), free);
 
     const xcb_randr_crtc_t* crtcs = xcb_randr_get_screen_resources_current_crtcs(resources.get());
     const xcb_randr_mode_info_t* modes = xcb_randr_get_screen_resources_current_modes(resources.get());
     uint32_t bestOverlap = 0;
     for (uint16_t i = 0; i < resources->num_crtcs; i++) {
-        const auto cookie = xcb_randr_get_crtc_info(connection, crtcs[i], resources->config_timestamp);
+        auto cookie = xcb_randr_get_crtc_info(connection, crtcs[i], resources->config_timestamp);
         const std::unique_ptr<xcb_randr_get_crtc_info_reply_t, decltype(&free)> crtc(xcb_randr_get_crtc_info_reply(connection, cookie, nullptr), free);
         if (!crtc || crtc->status != XCB_RANDR_SET_CONFIG_SUCCESS || !crtc->mode)
             continue;
 
-        const int32_t width = std::min(position->dst_x + geometry->width, crtc->x + crtc->width) - std::max(position->dst_x, crtc->x);
-        const int32_t height = std::min(position->dst_y + geometry->height, crtc->y + crtc->height) - std::max(position->dst_y, crtc->y);
+        int32_t width = std::min(position->dst_x + geometry->width, crtc->x + crtc->width) - std::max(position->dst_x, crtc->x);
+        int32_t height = std::min(position->dst_y + geometry->height, crtc->y + crtc->height) - std::max(position->dst_y, crtc->y);
         if (width <= 0 || height <= 0)
             continue;
 
-        const uint32_t overlap = uint32_t(width) * uint32_t(height);
+        uint32_t overlap = uint32_t(width) * uint32_t(height);
         if (overlap < bestOverlap)
             continue;
 
-        const float rate = GetX11RefreshRate(modes, resources->num_modes, crtc->mode);
-        const auto support = (atom && atom->atom) ? GetX11VariableRefreshSupport(connection, crtc.get(), atom->atom) : VariableRefreshSupport::UNKNOWN;
+        float rate = GetX11RefreshRate(modes, resources->num_modes, crtc->mode);
+        auto support = (atom && atom->atom) ? GetX11VariableRefreshSupport(connection, crtc.get(), atom->atom) : VariableRefreshSupport::UNKNOWN;
         if (overlap > bestOverlap) {
             bestOverlap = overlap;
             info.nominalRefreshRate = rate;
@@ -340,9 +344,9 @@ static id GetAppleScreen(id layer) {
         return GetAppleProperty(window, "screen");
 
     // Layer-hosting views can leave the layer delegate unset
-    const auto application = (const id*)dlsym(RTLD_DEFAULT, "NSApp");
+    auto application = (const id*)dlsym(RTLD_DEFAULT, "NSApp");
     id windows = GetAppleProperty(application ? *application : nullptr, "windows");
-    const uintptr_t count = GetAppleProperty<uintptr_t>(windows, "count");
+    uintptr_t count = GetAppleProperty<uintptr_t>(windows, "count");
     for (uintptr_t i = 0; i < count; i++) {
         window = GetAppleProperty(windows, "objectAtIndex:", i);
         id contentLayer = GetAppleProperty(GetAppleProperty(window, "contentView"), "layer");
@@ -362,8 +366,8 @@ static void QueryDisplayRefreshInfoApple(void* layer, DisplayRefreshInfo& info) 
     id pool = GetAppleProperty(GetAppleProperty((id)objc_getClass("NSAutoreleasePool"), "alloc"), "init");
     id screen = GetAppleScreen((id)layer);
     if (screen) {
-        const double minInterval = GetAppleProperty<double>(screen, "minimumRefreshInterval");
-        const double maxInterval = GetAppleProperty<double>(screen, "maximumRefreshInterval");
+        double minInterval = GetAppleProperty<double>(screen, "minimumRefreshInterval");
+        double maxInterval = GetAppleProperty<double>(screen, "maximumRefreshInterval");
         if (minInterval > 0.0)
             info.maxRefreshRate = (float)(1.0 / minInterval);
         if (maxInterval > 0.0 && maxInterval >= minInterval)
@@ -380,7 +384,7 @@ static void QueryDisplayRefreshInfoApple(void* layer, DisplayRefreshInfo& info) 
         if (!info.nominalRefreshRate) {
             id description = GetAppleProperty(screen, "deviceDescription");
             id number = GetAppleProperty(description, "objectForKey:", CFSTR("NSScreenNumber"));
-            const auto display = GetAppleProperty<CGDirectDisplayID>(number, "unsignedIntValue");
+            auto display = GetAppleProperty<CGDirectDisplayID>(number, "unsignedIntValue");
             CGDisplayModeRef mode = display ? CGDisplayCopyDisplayMode(display) : nullptr;
             if (mode) {
                 info.nominalRefreshRate = (float)CGDisplayModeGetRefreshRate(mode);
@@ -403,6 +407,7 @@ Result nri::QueryDisplayRefreshInfo(const DeviceBase& device, const nri::Window&
     QueryDisplayRefreshInfoApple(window.metal.caMetalLayer, info);
 #elif defined(NRI_HAS_XCB_RANDR)
     MaybeUnused(device);
+
     if (window.x11.dpy && window.x11.window)
         QueryDisplayRefreshInfoX11(window.x11, info);
 #else
@@ -586,7 +591,7 @@ static HRESULT GetPathInfo(_In_ PCWSTR pszDeviceName, _Out_ DISPLAYCONFIG_PATH_I
     INT DesiredPathIdx = -1;
 
     if (SUCCEEDED(hr)) {
-        // Loop through all sources until the one which matches the 'monitor' is found.
+        // Loop through all sources until the one which matches the 'monitor' is found
         for (uint32_t PathIdx = 0; PathIdx < NumPathArrayElements; ++PathIdx) {
             DISPLAYCONFIG_SOURCE_DEVICE_NAME SourceName = {};
             SourceName.header.type = DISPLAYCONFIG_DEVICE_INFO_GET_SOURCE_NAME;
@@ -598,7 +603,7 @@ static HRESULT GetPathInfo(_In_ PCWSTR pszDeviceName, _Out_ DISPLAYCONFIG_PATH_I
             if (SUCCEEDED(hr)) {
                 if (wcscmp(pszDeviceName, SourceName.viewGdiDeviceName) == 0) {
                     // Found the source which matches this hmonitor. The paths are given in path-priority order
-                    // so the first found is the most desired, unless we later find an internal.
+                    // so the first found is the most desired, unless we later find an internal
                     if (DesiredPathIdx == -1 || IsInternalVideoOutput(PathInfoArray[PathIdx].targetInfo.outputTechnology)) {
                         DesiredPathIdx = PathIdx;
                     }
@@ -707,10 +712,10 @@ uint32_t nri::NRIFormatToDXGIFormat(Format format) {
 
 Result DisplayDescHelper::GetDisplayDesc(void* hwnd, DisplayDesc& displayDesc) {
     // To detect HDR support, we will need to check the color space in the primary DXGI output associated with the app at
-    // this point in time (using window/display intersection).
+    // this point in time (using window/display intersection)
 
     // If the display's advanced color state has changed (e.g. HDR display plug/unplug, or OS HDR setting on/off),
-    // then this app's DXGI factory is invalidated and must be created anew in order to retrieve up-to-date display information.
+    // then this app's DXGI factory is invalidated and must be created anew in order to retrieve up-to-date display information
 
     if (!m_DxgiFactory2 || !m_DxgiFactory2->IsCurrent()) {
         m_HasDisplayDesc = false;
@@ -737,9 +742,9 @@ Result DisplayDescHelper::GetDisplayDesc(void* hwnd, DisplayDesc& displayDesc) {
     //       period of black screen.
     // Instead, we suggest enumerating through the bounds of all dxgi outputs and determine which one has the greatest
     // intersection with the app window bounds. Then, use the DXGI output found in previous step to determine if the
-    // app is on a HDR capable display.
+    // app is on a HDR capable display
 
-    // Retrieve the current default adapter.
+    // Retrieve the current default adapter
 
     ComPtr<IDXGIAdapter1> dxgiAdapter;
     HRESULT hr = m_DxgiFactory2->EnumAdapters1(0, &dxgiAdapter);
@@ -747,12 +752,11 @@ Result DisplayDescHelper::GetDisplayDesc(void* hwnd, DisplayDesc& displayDesc) {
         return GetResultFromHRESULT(hr);
 
     // Iterate through the DXGI outputs associated with the DXGI adapter, and find the output whose bounds have the greatest
-    // overlap with the app window (i.e. the output for which the intersection area is the greatest).
+    // overlap with the app window (i.e. the output for which the intersection area is the greatest)
 
     ComPtr<IDXGIOutput> bestOutput;
     int32_t bestIntersectArea = 0;
     uint32_t i = 0;
-
     while (true) {
         ComPtr<IDXGIOutput> currentOutput;
         hr = dxgiAdapter->EnumOutputs(i, &currentOutput);
@@ -771,7 +775,6 @@ Result DisplayDescHelper::GetDisplayDesc(void* hwnd, DisplayDesc& displayDesc) {
         // Compute the intersection
 
         int32_t intersectArea = ComputeIntersectionArea(windowRect.left, windowRect.top, windowRect.right, windowRect.bottom, outputRect.left, outputRect.top, outputRect.right, outputRect.bottom);
-
         if (intersectArea > bestIntersectArea) {
             bestOutput = currentOutput;
             bestIntersectArea = intersectArea;
@@ -784,7 +787,7 @@ Result DisplayDescHelper::GetDisplayDesc(void* hwnd, DisplayDesc& displayDesc) {
         return Result::FAILURE;
 
     // Having determined the output (display) upon which the app is primarily being
-    // rendered, retrieve the HDR capabilities of that display by checking the color space.
+    // rendered, retrieve the HDR capabilities of that display by checking the color space
 
     ComPtr<IDXGIOutput6> output6;
     hr = bestOutput->QueryInterface(IID_PPV_ARGS(&output6));
@@ -959,7 +962,7 @@ constexpr std::array<FormatProps, (size_t)Format::MAX_NUM> g_formatProps = {{
     {"NV12_UNORM",              Format::NV12_UNORM,                8,  8,  8,  0,  6,  2,  2,  _, _, _, _, _, _, _, X, _, _, _}, // NV12_UNORM
     {"P010_UNORM",              Format::P010_UNORM,                10, 10, 10, 0,  12, 2,  2,  _, _, _, _, _, _, _, X, _, _, _}, // P010_UNORM
     {"P016_UNORM",              Format::P016_UNORM,                16, 16, 16, 0,  12, 2,  2,  _, _, _, _, _, _, _, X, _, _, _}, // P016_UNORM
-    //                                                             r   g   b   a   s   w   h   b   c  d  e  f  p  i  n  s  s  s
+    //                                                             r   g   b   a   s   w   h   b  c  d  e  f  p  i  n  s  s  s
     {"BC1_RGBA_UNORM",          Format::BC1_RGBA_UNORM,            5,  6,  5,  1,  8,  4,  4,  _, X, _, _, _, _, _, X, _, _, _}, // BC1_RGBA_UNORM
     {"BC1_RGBA_SRGB",           Format::BC1_RGBA_SRGB,             5,  6,  5,  1,  8,  4,  4,  _, X, _, _, _, _, _, _, _, X, _}, // BC1_RGBA_SRGB
     {"BC2_RGBA_UNORM",          Format::BC2_RGBA_UNORM,            5,  6,  5,  4,  16, 4,  4,  _, X, _, _, _, _, _, X, _, _, _}, // BC2_RGBA_UNORM
@@ -1372,7 +1375,6 @@ void DeviceBase::ReportMessage(Message messageType, Result result, const char* f
     // Report message
     const DeviceDesc& desc = GetDesc();
     const char* graphicsAPIName = nriGetGraphicsAPIString(desc.graphicsAPI);
-
     const char* temp = strrchr(file, NRI_FILE_SEPARATOR);
     file = temp ? temp + 1 : file;
 

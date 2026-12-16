@@ -8,6 +8,7 @@ namespace nri {
 struct DescriptorBindingWGPU {
     DescriptorBindingWGPU() = default;
     DescriptorBindingWGPU(const DescriptorBindingWGPU& other);
+
     DescriptorBindingWGPU& operator=(const DescriptorBindingWGPU& other);
     ~DescriptorBindingWGPU();
 

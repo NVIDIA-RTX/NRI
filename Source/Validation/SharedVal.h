@@ -32,7 +32,7 @@ struct TextureVal;
 struct VideoSessionVal;
 
 static inline bool UpdateDebugName(const AllocationCallbacks& allocationCallbacks, char*& currentName, const char* name) {
-    const size_t len = strlen(name);
+    size_t len = strlen(name);
     char* newName = (char*)allocationCallbacks.Allocate(allocationCallbacks.userArg, len + 1, sizeof(size_t));
     if (!newName)
         return false;

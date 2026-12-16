@@ -9,7 +9,6 @@ Result PipelineD3D11::Create(const GraphicsPipelineDesc& pipelineDesc) {
     { // Shaders
         for (uint32_t i = 0; i < pipelineDesc.shaderNum; i++) {
             const ShaderDesc* shaderDesc = pipelineDesc.shaders + i;
-
             if (shaderDesc->stage == StageBits::VERTEX_SHADER) {
                 vertexShader = shaderDesc;
                 hr = m_Device->CreateVertexShader(shaderDesc->bytecode, (size_t)shaderDesc->size, nullptr, &m_VertexShader);
@@ -40,7 +39,6 @@ Result PipelineD3D11::Create(const GraphicsPipelineDesc& pipelineDesc) {
     // Vertex input
     if (pipelineDesc.vertexInput) {
         const VertexInputDesc& vi = *pipelineDesc.vertexInput;
-
         Scratch<D3D11_INPUT_ELEMENT_DESC> inputElements = NRI_ALLOCATE_SCRATCH(m_Device, D3D11_INPUT_ELEMENT_DESC, vi.attributeNum);
         for (uint32_t i = 0; i < vi.attributeNum; i++) {
             const VertexAttributeDesc& attribute = vi.attributes[i];

@@ -4,7 +4,6 @@ Result TextureD3D11::Allocate(MemoryLocation memoryLocation, float priority) {
     NRI_CHECK(!m_Texture, "Unexpected");
 
     const DxgiFormat& dxgiFormat = GetDxgiFormat(m_Desc.format);
-
     uint32_t bindFlags = 0;
     if (m_Desc.usage & (TextureUsageBits::SHADER_RESOURCE | TextureUsageBits::INPUT_ATTACHMENT))
         bindFlags |= D3D11_BIND_SHADER_RESOURCE;
@@ -94,7 +93,6 @@ Result TextureD3D11::Create(const TextureDesc& textureDesc) {
 
     if (m_Desc.usage & TextureUsageBits::SPARSE) {
         Result result = Allocate(MemoryLocation::DEVICE, 0.0f);
-
         if (result != Result::SUCCESS)
             return result;
 

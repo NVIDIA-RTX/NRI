@@ -148,8 +148,7 @@ MTL::GPUAddress CommandAllocatorMetal::Upload(const void* data, uint64_t size, u
     }
 
     if (m_UploadChunkIndex == m_UploadChunks.size()) {
-        const uint64_t chunkSize = std::max(UPLOAD_CHUNK_SIZE, Align(size, 4096));
-
+        uint64_t chunkSize = std::max(UPLOAD_CHUNK_SIZE, Align(size, 4096));
         MTL::Buffer* buffer = m_Device.GetNativeObject()->newBuffer((NS::UInteger)chunkSize, MTL::ResourceStorageModeShared | MTL::ResourceCPUCacheModeWriteCombined | MTL::ResourceHazardTrackingModeUntracked);
 
         if (!buffer)

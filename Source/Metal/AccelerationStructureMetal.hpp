@@ -89,7 +89,7 @@ static inline MTL4::AccelerationStructureDescriptor* CreateBottomLevelDescriptor
     auto* descriptor = MTL4::PrimitiveAccelerationStructureDescriptor::alloc()->init();
     descriptor->setUsage(GetAccelerationStructureUsage(flags));
 
-    const auto address = [sizing](const Buffer* buffer, uint64_t offset) -> MTL::GPUAddress {
+    auto address = [sizing](const Buffer* buffer, uint64_t offset) -> MTL::GPUAddress {
         if (sizing)
             return 1;
 
@@ -100,15 +100,13 @@ static inline MTL4::AccelerationStructureDescriptor* CreateBottomLevelDescriptor
 
     for (uint32_t i = 0; i < geometryNum; i++) {
         const BottomLevelGeometryDesc& geometry = geometries[i];
-        const bool isOpaque = (geometry.flags & BottomLevelGeometryBits::OPAQUE_GEOMETRY) != 0;
-        const bool allowDuplicateAnyHit = (geometry.flags & BottomLevelGeometryBits::NO_DUPLICATE_ANY_HIT_INVOCATION) == 0;
-
+        bool isOpaque = (geometry.flags & BottomLevelGeometryBits::OPAQUE_GEOMETRY) != 0;
+        bool allowDuplicateAnyHit = (geometry.flags & BottomLevelGeometryBits::NO_DUPLICATE_ANY_HIT_INVOCATION) == 0;
         if (geometry.type == BottomLevelGeometryType::TRIANGLES) {
             const BottomLevelTrianglesDesc& triangles = geometry.triangles;
 
             // Indexed-ness is determined by "indexNum", like in VK, to match between sizing and building
-            const bool isIndexed = triangles.indexNum != 0;
-
+            bool isIndexed = triangles.indexNum != 0;
             auto* metalGeometry = MTL4::AccelerationStructureTriangleGeometryDescriptor::alloc()->init();
             metalGeometry->setVertexBuffer(MTL4::BufferRange(address(triangles.vertexBuffer, triangles.vertexOffset)));
             metalGeometry->setVertexStride(triangles.vertexStride);
@@ -130,7 +128,6 @@ static inline MTL4::AccelerationStructureDescriptor* CreateBottomLevelDescriptor
             objects[i] = metalGeometry;
         } else {
             const BottomLevelAabbsDesc& aabbs = geometry.aabbs;
-
             auto* metalGeometry = MTL4::AccelerationStructureBoundingBoxGeometryDescriptor::alloc()->init();
             metalGeometry->setBoundingBoxBuffer(MTL4::BufferRange(address(aabbs.buffer, aabbs.offset)));
             metalGeometry->setBoundingBoxCount(aabbs.num);
@@ -188,7 +185,7 @@ static inline uint64_t GetTopLevelHeaderSize(uint32_t instanceNum) {
 
 // TLAS memory = AS storage + header (with instance contributions) placed after it, inside the same NRI memory
 static inline void GetAccelerationStructureMemoryDesc(DeviceMetal& device, AccelerationStructureType type, uint64_t size, uint32_t instanceNum, MemoryLocation memoryLocation, MemoryDesc& memoryDesc, uint64_t& headerOffset) {
-    const MTL::SizeAndAlign accelerationStructure = device.GetNativeObject()->heapAccelerationStructureSizeAndAlign((NS::UInteger)size);
+    MTL::SizeAndAlign accelerationStructure = device.GetNativeObject()->heapAccelerationStructureSizeAndAlign((NS::UInteger)size);
 
     memoryDesc = {};
     memoryDesc.size = accelerationStructure.size;
@@ -197,7 +194,7 @@ static inline void GetAccelerationStructureMemoryDesc(DeviceMetal& device, Accel
     headerOffset = 0;
 
     if (type == AccelerationStructureType::TOP_LEVEL) {
-        const MTL::SizeAndAlign header = device.GetNativeObject()->heapBufferSizeAndAlign((NS::UInteger)GetTopLevelHeaderSize(instanceNum), MTL::ResourceStorageModePrivate);
+        MTL::SizeAndAlign header = device.GetNativeObject()->heapBufferSizeAndAlign((NS::UInteger)GetTopLevelHeaderSize(instanceNum), MTL::ResourceStorageModePrivate);
 
         headerOffset = Align(accelerationStructure.size, header.align);
         memoryDesc.size = headerOffset + header.size;
@@ -248,7 +245,6 @@ Result AccelerationStructureMetal::Create(const AccelerationStructureDesc& desc,
     MaybeUnused(location); // acceleration structures always live in device memory
 
     Result result = Create(desc);
-
     if (result != Result::SUCCESS)
         return result;
 

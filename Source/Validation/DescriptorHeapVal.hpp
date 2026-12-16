@@ -18,6 +18,7 @@ NRI_INLINE Result DescriptorHeapVal::WriteResourceDescriptors(const WriteResourc
 
     if (writeDescNum > 1) {
         std::sort((WriteResourceDescriptorsDesc*)writeDescsImpl, (WriteResourceDescriptorsDesc*)writeDescsImpl + writeDescNum, [](const WriteResourceDescriptorsDesc& a, const WriteResourceDescriptorsDesc& b) { return a.descriptorIndex < b.descriptorIndex; });
+
         for (uint32_t i = 1; i < writeDescNum; i++)
             NRI_RETURN_ON_FAILURE(&m_Device, writeDescsImpl[i - 1].descriptorIndex != writeDescsImpl[i].descriptorIndex, Result::INVALID_ARGUMENT, "'descriptorIndex=%u' is duplicated", writeDescsImpl[i].descriptorIndex);
     }
@@ -43,6 +44,7 @@ NRI_INLINE Result DescriptorHeapVal::WriteSamplerDescriptors(const WriteSamplerD
 
     if (writeDescNum > 1) {
         std::sort((WriteSamplerDescriptorsDesc*)writeDescsImpl, (WriteSamplerDescriptorsDesc*)writeDescsImpl + writeDescNum, [](const WriteSamplerDescriptorsDesc& a, const WriteSamplerDescriptorsDesc& b) { return a.descriptorIndex < b.descriptorIndex; });
+
         for (uint32_t i = 1; i < writeDescNum; i++)
             NRI_RETURN_ON_FAILURE(&m_Device, writeDescsImpl[i - 1].descriptorIndex != writeDescsImpl[i].descriptorIndex, Result::INVALID_ARGUMENT, "'descriptorIndex=%u' is duplicated", writeDescsImpl[i].descriptorIndex);
     }

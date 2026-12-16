@@ -113,12 +113,15 @@ static inline bool IsVideoSessionParametersDescValid(const VideoSessionDesc& ses
     constexpr uint8_t h265Main10ProfileIdc = 2;
     constexpr uint8_t av1MainProfile = 0;
 
-    const VideoCodec codec = sessionDesc.codec;
+    VideoCodec codec = sessionDesc.codec;
     bool hasH264 = desc.h264Parameters != nullptr;
     bool hasH265 = desc.h265Parameters != nullptr;
     bool hasAV1 = desc.av1Parameters != nullptr;
 
-    if ((uint32_t)hasH264 + (uint32_t)hasH265 + (uint32_t)hasAV1 > 1 || (hasH264 && codec != VideoCodec::H264) || (hasH265 && codec != VideoCodec::H265) || (hasAV1 && codec != VideoCodec::AV1))
+    if ((uint32_t)hasH264 + (uint32_t)hasH265 + (uint32_t)hasAV1 > 1
+        || (hasH264 && codec != VideoCodec::H264)
+        || (hasH265 && codec != VideoCodec::H265)
+        || (hasAV1 && codec != VideoCodec::AV1))
         return false;
 
     bool canOmitH264Parameters = sessionDesc.type == VideoSessionType::DECODE && capabilities.decodeNativeArgumentsSupported;
@@ -130,14 +133,22 @@ static inline bool IsVideoSessionParametersDescValid(const VideoSessionDesc& ses
 
         if (!parameters.sequenceParameterSetNum || !parameters.sequenceParameterSets || !parameters.pictureParameterSetNum || !parameters.pictureParameterSets)
             return false;
-        if ((parameters.maxSequenceParameterSetNum && parameters.maxSequenceParameterSetNum < parameters.sequenceParameterSetNum) || (parameters.maxPictureParameterSetNum && parameters.maxPictureParameterSetNum < parameters.pictureParameterSetNum))
+        if ((parameters.maxSequenceParameterSetNum && parameters.maxSequenceParameterSetNum < parameters.sequenceParameterSetNum)
+            || (parameters.maxPictureParameterSetNum && parameters.maxPictureParameterSetNum < parameters.pictureParameterSetNum))
             return false;
 
         uint32_t sequenceParameterSetMask = 0;
         for (uint32_t i = 0; i < parameters.sequenceParameterSetNum; i++) {
             const VideoH264SequenceParameterSetDesc& sequence = parameters.sequenceParameterSets[i];
             bool isProgressive = (sequence.flags & VideoH264SequenceParameterSetBits::FRAME_MBS_ONLY) && !(sequence.flags & VideoH264SequenceParameterSetBits::MB_ADAPTIVE_FRAME_FIELD);
-            if (sequence.sequenceParameterSetId >= 32 || (sequenceParameterSetMask & (1u << sequence.sequenceParameterSetId)) != 0 || sequence.profileIdc != h264HighProfileIdc || sequence.chromaFormatIdc != 1 || sequence.bitDepthLumaMinus8 != 0 || sequence.bitDepthChromaMinus8 != 0 || !isProgressive || !video::h264::IsFrameCroppingValid(sequence))
+            if (sequence.sequenceParameterSetId >= 32
+                || (sequenceParameterSetMask & (1u << sequence.sequenceParameterSetId)) != 0
+                || sequence.profileIdc != h264HighProfileIdc
+                || sequence.chromaFormatIdc != 1
+                || sequence.bitDepthLumaMinus8 != 0
+                || sequence.bitDepthChromaMinus8 != 0
+                || !isProgressive
+                || !video::h264::IsFrameCroppingValid(sequence))
                 return false;
 
             sequenceParameterSetMask |= 1u << sequence.sequenceParameterSetId;
@@ -146,9 +157,11 @@ static inline bool IsVideoSessionParametersDescValid(const VideoSessionDesc& ses
         std::array<uint64_t, 4> pictureParameterSetMasks = {};
         for (uint32_t i = 0; i < parameters.pictureParameterSetNum; i++) {
             const VideoH264PictureParameterSetDesc& picture = parameters.pictureParameterSets[i];
-            const uint64_t pictureParameterSetBit = 1ull << (picture.pictureParameterSetId % 64);
+            uint64_t pictureParameterSetBit = 1ull << (picture.pictureParameterSetId % 64);
             uint64_t& pictureParameterSetMask = pictureParameterSetMasks[picture.pictureParameterSetId / 64];
-            if (picture.sequenceParameterSetId >= 32 || (sequenceParameterSetMask & (1u << picture.sequenceParameterSetId)) == 0 || (pictureParameterSetMask & pictureParameterSetBit) != 0)
+            if (picture.sequenceParameterSetId >= 32
+                || (sequenceParameterSetMask & (1u << picture.sequenceParameterSetId)) == 0
+                || (pictureParameterSetMask & pictureParameterSetBit) != 0)
                 return false;
 
             pictureParameterSetMask |= pictureParameterSetBit;
@@ -158,14 +171,17 @@ static inline bool IsVideoSessionParametersDescValid(const VideoSessionDesc& ses
     if (hasH265) {
         const VideoH265SessionParametersDesc& parameters = *desc.h265Parameters;
 
-        if ((parameters.videoParameterSetNum && !parameters.videoParameterSets) || (parameters.sequenceParameterSetNum && !parameters.sequenceParameterSets) || (parameters.pictureParameterSetNum && !parameters.pictureParameterSets))
+        if ((parameters.videoParameterSetNum && !parameters.videoParameterSets)
+            || (parameters.sequenceParameterSetNum && !parameters.sequenceParameterSets)
+            || (parameters.pictureParameterSetNum && !parameters.pictureParameterSets))
             return false;
-        if ((parameters.maxVideoParameterSetNum && parameters.maxVideoParameterSetNum < parameters.videoParameterSetNum) || (parameters.maxSequenceParameterSetNum && parameters.maxSequenceParameterSetNum < parameters.sequenceParameterSetNum) || (parameters.maxPictureParameterSetNum && parameters.maxPictureParameterSetNum < parameters.pictureParameterSetNum))
+        if ((parameters.maxVideoParameterSetNum && parameters.maxVideoParameterSetNum < parameters.videoParameterSetNum)
+            || (parameters.maxSequenceParameterSetNum && parameters.maxSequenceParameterSetNum < parameters.sequenceParameterSetNum)
+            || (parameters.maxPictureParameterSetNum && parameters.maxPictureParameterSetNum < parameters.pictureParameterSetNum))
             return false;
 
-        const uint8_t bitDepthMinus8 = GetVideoSessionBitDepth(sessionDesc.format) - 8;
-        const uint8_t profileIdc = bitDepthMinus8 ? h265Main10ProfileIdc : h265MainProfileIdc;
-
+        uint8_t bitDepthMinus8 = GetVideoSessionBitDepth(sessionDesc.format) - 8;
+        uint8_t profileIdc = bitDepthMinus8 ? h265Main10ProfileIdc : h265MainProfileIdc;
         uint16_t videoParameterSetMask = 0;
         for (uint32_t i = 0; i < parameters.videoParameterSetNum; i++) {
             const VideoH265VideoParameterSetDesc& video = parameters.videoParameterSets[i];
@@ -179,7 +195,16 @@ static inline bool IsVideoSessionParametersDescValid(const VideoSessionDesc& ses
         for (uint32_t i = 0; i < parameters.sequenceParameterSetNum; i++) {
             const VideoH265SequenceParameterSetDesc& sequence = parameters.sequenceParameterSets[i];
 
-            if (sequence.videoParameterSetId >= 16 || sequence.sequenceParameterSetId >= 16 || !(videoParameterSetMask & (1u << sequence.videoParameterSetId)) || sequenceParameterSetToVpsPlusOne[sequence.sequenceParameterSetId] || (sequence.numShortTermRefPicSets && !sequence.shortTermRefPicSets) || (sequence.numLongTermRefPicsSps && !sequence.longTermRefPicsSps) || sequence.profileTierLevel.generalProfileIdc != profileIdc || sequence.chromaFormatIdc != 1 || sequence.bitDepthLumaMinus8 != bitDepthMinus8 || sequence.bitDepthChromaMinus8 != bitDepthMinus8)
+            if (sequence.videoParameterSetId >= 16
+                || sequence.sequenceParameterSetId >= 16
+                || !(videoParameterSetMask & (1u << sequence.videoParameterSetId))
+                || sequenceParameterSetToVpsPlusOne[sequence.sequenceParameterSetId]
+                || (sequence.numShortTermRefPicSets && !sequence.shortTermRefPicSets)
+                || (sequence.numLongTermRefPicsSps && !sequence.longTermRefPicsSps)
+                || sequence.profileTierLevel.generalProfileIdc != profileIdc
+                || sequence.chromaFormatIdc != 1
+                || sequence.bitDepthLumaMinus8 != bitDepthMinus8
+                || sequence.bitDepthChromaMinus8 != bitDepthMinus8)
                 return false;
 
             sequenceParameterSetToVpsPlusOne[sequence.sequenceParameterSetId] = sequence.videoParameterSetId + 1;
@@ -188,10 +213,13 @@ static inline bool IsVideoSessionParametersDescValid(const VideoSessionDesc& ses
         uint64_t pictureParameterSetMask = 0;
         for (uint32_t i = 0; i < parameters.pictureParameterSetNum; i++) {
             const VideoH265PictureParameterSetDesc& picture = parameters.pictureParameterSets[i];
-            if (picture.pictureParameterSetId >= 64 || picture.sequenceParameterSetId >= 16 || picture.videoParameterSetId >= 16 || sequenceParameterSetToVpsPlusOne[picture.sequenceParameterSetId] != picture.videoParameterSetId + 1)
+            if (picture.pictureParameterSetId >= 64
+                || picture.sequenceParameterSetId >= 16
+                || picture.videoParameterSetId >= 16
+                || sequenceParameterSetToVpsPlusOne[picture.sequenceParameterSetId] != picture.videoParameterSetId + 1)
                 return false;
 
-            const uint64_t pictureParameterSetBit = 1ull << picture.pictureParameterSetId;
+            uint64_t pictureParameterSetBit = 1ull << picture.pictureParameterSetId;
             if (pictureParameterSetMask & pictureParameterSetBit)
                 return false;
 
@@ -212,13 +240,18 @@ static inline bool IsVideoPictureDescValid(const VideoPictureDesc& desc, const T
     if (!desc.texture || (uint8_t)desc.usage >= (uint8_t)VideoPictureUsage::MAX_NUM || textureDesc.type != TextureType::TEXTURE_2D)
         return false;
 
-    const TextureUsageBits requiredUsage = (desc.usage == VideoPictureUsage::DECODE_OUTPUT || desc.usage == VideoPictureUsage::DECODE_REFERENCE) ? TextureUsageBits::VIDEO_DECODE : TextureUsageBits::VIDEO_ENCODE;
-    const bool requiresOperationUsage = desc.usage == VideoPictureUsage::DECODE_OUTPUT || desc.usage == VideoPictureUsage::ENCODE_INPUT;
-    const bool isReferenceOnly = (textureDesc.usage & TextureUsageBits::VIDEO_REFERENCE_ONLY) != 0;
-    const bool isOutputOnly = (textureDesc.usage & TextureUsageBits::VIDEO_OUTPUT_ONLY) != 0;
-    const uint32_t layerNum = textureDesc.layerNum ? textureDesc.layerNum : 1;
+    TextureUsageBits requiredUsage = (desc.usage == VideoPictureUsage::DECODE_OUTPUT || desc.usage == VideoPictureUsage::DECODE_REFERENCE) ? TextureUsageBits::VIDEO_DECODE : TextureUsageBits::VIDEO_ENCODE;
+    bool requiresOperationUsage = desc.usage == VideoPictureUsage::DECODE_OUTPUT || desc.usage == VideoPictureUsage::ENCODE_INPUT;
+    bool isReferenceOnly = (textureDesc.usage & TextureUsageBits::VIDEO_REFERENCE_ONLY) != 0;
+    bool isOutputOnly = (textureDesc.usage & TextureUsageBits::VIDEO_OUTPUT_ONLY) != 0;
+    uint32_t layerNum = textureDesc.layerNum ? textureDesc.layerNum : 1;
 
-    return (textureDesc.usage & requiredUsage) != 0 && (!requiresOperationUsage || !isReferenceOnly) && (requiresOperationUsage || !isOutputOnly) && desc.layer < layerNum && (!desc.width || desc.width <= textureDesc.width) && (!desc.height || desc.height <= textureDesc.height);
+    return (textureDesc.usage & requiredUsage) != 0
+        && (!requiresOperationUsage || !isReferenceOnly)
+        && (requiresOperationUsage || !isOutputOnly)
+        && desc.layer < layerNum
+        && (!desc.width || desc.width <= textureDesc.width)
+        && (!desc.height || desc.height <= textureDesc.height);
 }
 
 static inline bool IsVideoPictureRoleCompatible(VideoPictureUsage usage, bool isOutputOnly, VideoPictureRole role) {
@@ -276,7 +309,10 @@ static inline bool IsVideoAV1ReferenceLayoutValid(const VideoAV1ReferenceDesc* r
 }
 
 static inline bool IsVideoDecodeDpbLayoutValid(const VideoDecodeDesc& desc, uint32_t maxReferenceNum) {
-    if (desc.referenceNum > maxReferenceNum || (desc.referenceNum && !desc.references) || video::GetDecodeSetupSlot(desc) > maxReferenceNum || (desc.references && !HasUniqueVideoReferenceSlots(desc.references, desc.referenceNum)))
+    if (desc.referenceNum > maxReferenceNum
+        || (desc.referenceNum && !desc.references)
+        || video::GetDecodeSetupSlot(desc) > maxReferenceNum
+        || (desc.references && !HasUniqueVideoReferenceSlots(desc.references, desc.referenceNum)))
         return false;
 
     for (uint32_t i = 0; i < desc.referenceNum; i++) {
@@ -315,7 +351,10 @@ static inline bool IsVideoDecodeDpbLayoutValid(const VideoDecodeDesc& desc, uint
 }
 
 static inline bool IsVideoEncodeDpbLayoutValid(const VideoEncodeDesc& desc, uint32_t maxReferenceNum) {
-    if (desc.referenceNum > maxReferenceNum || (desc.referenceNum && !desc.references) || (desc.reconstructedPicture && desc.reconstructedSlot > maxReferenceNum) || (desc.references && !HasUniqueVideoReferenceSlots(desc.references, desc.referenceNum)))
+    if (desc.referenceNum > maxReferenceNum
+        || (desc.referenceNum && !desc.references)
+        || (desc.reconstructedPicture && desc.reconstructedSlot > maxReferenceNum)
+        || (desc.references && !HasUniqueVideoReferenceSlots(desc.references, desc.referenceNum)))
         return false;
 
     for (uint32_t i = 0; i < desc.referenceNum; i++) {
@@ -363,15 +402,20 @@ static inline bool HasValidVideoAV1ReferenceKeys(const VideoAV1ReferenceDesc* re
             if (!sameRefFrameIndex && !sameSlot)
                 continue;
 
-            bool savedOrderHintsMatch = (!reference.savedOrderHints && !previous.savedOrderHints) || (reference.savedOrderHints && previous.savedOrderHints && memcmp(reference.savedOrderHints, previous.savedOrderHints, 8) == 0);
-            if ((sameRefFrameIndex && !sameSlot) || reference.frameType != previous.frameType || reference.orderHint != previous.orderHint || reference.frameId != previous.frameId || !savedOrderHintsMatch)
+            bool savedOrderHintsMatch = (!reference.savedOrderHints && !previous.savedOrderHints)
+                || (reference.savedOrderHints && previous.savedOrderHints && memcmp(reference.savedOrderHints, previous.savedOrderHints, 8) == 0);
+            if ((sameRefFrameIndex && !sameSlot)
+                || reference.frameType != previous.frameType
+                || reference.orderHint != previous.orderHint
+                || reference.frameId != previous.frameId
+                || !savedOrderHintsMatch)
                 return false;
         }
 
         if (reference.name == VideoAV1ReferenceName::NONE)
             continue;
 
-        const uint32_t referenceNameBit = 1u << (uint8_t)reference.name;
+        uint32_t referenceNameBit = 1u << (uint8_t)reference.name;
         if (referenceNameMask & referenceNameBit)
             return false;
 
@@ -1481,7 +1525,6 @@ static void NRI_CALL CmdDrawImgui(CommandBuffer& commandBuffer, const ImguiRende
 
     if (imguiRenderData.vertices.buffer) {
         BufferVal& bufferVal = (BufferVal&)*imguiRenderData.vertices.buffer;
-
         const BufferDesc& bufferDesc = bufferVal.GetDesc();
         NRI_RETURN_ON_FAILURE(&deviceVal, imguiRenderData.vertices.offset <= imguiRenderData.indexBufferOffset, ReturnVoid(), "'imguiRenderData.vertices.offset' is invalid");
         NRI_RETURN_ON_FAILURE(&deviceVal, imguiRenderData.indexBufferOffset <= bufferDesc.size, ReturnVoid(), "'imguiRenderData.indexBufferOffset' is out of bounds");
@@ -1712,7 +1755,6 @@ static void NRI_CALL GetAccelerationStructureMemoryDesc2(const Device& device, c
 
     Scratch<BottomLevelGeometryDesc> geometriesImplScratch = NRI_ALLOCATE_SCRATCH(deviceVal, BottomLevelGeometryDesc, geometryNum);
     Scratch<BottomLevelTrianglesMicromapDesc> micromapsImplScratch = NRI_ALLOCATE_SCRATCH(deviceVal, BottomLevelTrianglesMicromapDesc, micromapNum);
-
     BottomLevelGeometryDesc* geometriesImpl = geometriesImplScratch;
     BottomLevelTrianglesMicromapDesc* micromapsImpl = micromapsImplScratch;
 
@@ -1913,10 +1955,8 @@ static Result NRI_CALL CreateVideoSessionParameters(Device& device, const VideoS
     VideoSessionVal& sessionVal = *(VideoSessionVal*)videoSessionParametersDesc.session;
 
     NRI_RETURN_ON_FAILURE(&deviceVal, IsVideoSessionParametersDescValid(sessionVal.GetDesc(), sessionVal.GetCapabilities(), videoSessionParametersDesc), Result::INVALID_ARGUMENT, "'videoSessionParametersDesc' is invalid for the fixed session profile, format or picture layout");
-    NRI_RETURN_ON_FAILURE(&deviceVal, AreVideoH264LevelsValid(videoSessionParametersDesc), Result::INVALID_ARGUMENT,
-        "H.264 'levelIdc' must be 10 times a level of H.264 Table A-1 (10, 11, 12, 13, 20, 21, 22, 30, 31, 32, 40, 41, 42, 50, 51, 52, 60, 61 or 62)");
-    NRI_RETURN_ON_FAILURE(&deviceVal, AreVideoH265LevelsValid(videoSessionParametersDesc), Result::INVALID_ARGUMENT,
-        "H.265 'generalLevelIdc' must be 30 times a level of H.265 Table A.8 (30, 60, 63, 90, 93, 120, 123, 150, 153, 156, 180, 183 or 186)");
+    NRI_RETURN_ON_FAILURE(&deviceVal, AreVideoH264LevelsValid(videoSessionParametersDesc), Result::INVALID_ARGUMENT, "H.264 'levelIdc' must be 10 times a level of H.264 Table A-1 (10, 11, 12, 13, 20, 21, 22, 30, 31, 32, 40, 41, 42, 50, 51, 52, 60, 61 or 62)");
+    NRI_RETURN_ON_FAILURE(&deviceVal, AreVideoH265LevelsValid(videoSessionParametersDesc), Result::INVALID_ARGUMENT, "H.265 'generalLevelIdc' must be 30 times a level of H.265 Table A.8 (30, 60, 63, 90, 93, 120, 123, 150, 153, 156, 180, 183 or 186)");
 
     VideoSessionParametersDesc descImpl = videoSessionParametersDesc;
     descImpl.session = sessionVal.GetImpl();
@@ -2031,7 +2071,7 @@ static Result NRI_CALL GetVideoAV1EncodeDecodeInfo(VideoSession& videoSession, B
     BufferVal& resolvedMetadataReadbackVal = (BufferVal&)resolvedMetadataReadback;
     NRI_RETURN_ON_FAILURE(&videoSessionVal.GetDevice(), desc.feedback && desc.sequence, Result::INVALID_ARGUMENT, "'feedback' and 'sequence' must be valid");
 
-    const bool hasPayloadHeader = desc.encodedPayloadHeader && desc.encodedPayloadHeaderSize;
+    bool hasPayloadHeader = desc.encodedPayloadHeader && desc.encodedPayloadHeaderSize;
     NRI_RETURN_ON_FAILURE(&videoSessionVal.GetDevice(), hasPayloadHeader || (desc.pictureDesc && desc.av1PictureDesc), Result::INVALID_ARGUMENT, "'pictureDesc' and 'av1PictureDesc' are required if 'encodedPayloadHeader' is not provided");
     NRI_RETURN_ON_FAILURE(&videoSessionVal.GetDevice(), hasPayloadHeader || resolvedMetadataReadbackVal.IsHostVisible(), Result::INVALID_ARGUMENT, "'resolvedMetadataReadback' must be bound to CPU-visible memory");
     NRI_RETURN_ON_FAILURE(&videoSessionVal.GetDevice(), (desc.references == nullptr) == (desc.referenceNum == 0) && desc.referenceNum <= 8, Result::INVALID_ARGUMENT, "'references' and 'referenceNum' are inconsistent");
@@ -2217,6 +2257,7 @@ static BufferOffset NRI_CALL StreamTextureData(Streamer& streamer, const StreamT
     uint64_t rowPitch = 0;
     uint32_t rowNum = 0;
     GetTextureRegionRowLayout(deviceDesc.graphicsAPI, textureDesc, region, rowPitch, rowNum);
+
     uint64_t alignedRowPitch = Align(rowPitch, deviceDesc.memoryAlignment.uploadBufferTextureRow);
     uint64_t alignedSlicePitch = Align(alignedRowPitch * rowNum, deviceDesc.memoryAlignment.uploadBufferTextureSlice);
     NRI_RETURN_ON_FAILURE(&deviceVal, alignedRowPitch <= UINT32_MAX && alignedSlicePitch <= UINT32_MAX, {}, "single-slice staging pitch exceeds UINT32_MAX; split the upload into smaller regions");
@@ -2442,7 +2483,9 @@ static void NRI_CALL CmdDispatchUpscale(CommandBuffer& commandBuffer, Upscaler& 
         return;
 
     // MetalFX encodes directly into the native command buffer, bypassing command validation
-    bool isMetalFx = upscalerVal.m_Desc.type == UpscalerType::METALFX_SPATIAL || upscalerVal.m_Desc.type == UpscalerType::METALFX_TEMPORAL || upscalerVal.m_Desc.type == UpscalerType::METALFX_DENOISER;
+    bool isMetalFx = upscalerVal.m_Desc.type == UpscalerType::METALFX_SPATIAL
+        || upscalerVal.m_Desc.type == UpscalerType::METALFX_TEMPORAL
+        || upscalerVal.m_Desc.type == UpscalerType::METALFX_DENOISER;
 
     if (isMetalFx) {
         const TextureDesc& outputDesc = ((TextureVal*)dispatchUpscaleDesc.output.texture)->GetDesc();

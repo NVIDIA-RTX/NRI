@@ -64,7 +64,7 @@ Result TextureVK::Create(const TextureDesc& textureDesc) {
         info.pNext = &externalInfo;
     }
 
-    const bool isSparseSupported = !(m_Desc.usage & TextureUsageBits::SPARSE) || m_Device.IsSparseTextureSupported(m_Desc);
+    bool isSparseSupported = !(m_Desc.usage & TextureUsageBits::SPARSE) || m_Device.IsSparseTextureSupported(m_Desc);
     NRI_RETURN_ON_FAILURE(&m_Device, isSparseSupported, Result::UNSUPPORTED, "The sparse texture is not supported by the image or sparse image format queries");
 
     VkImage handle = VK_NULL_HANDLE;
@@ -84,7 +84,6 @@ Result TextureVK::InitializeSparse() {
     sparseInfo.image = m_Handle;
 
     const auto& vk = m_Device.GetDispatchTable();
-
     uint32_t requirementNum = 0;
     vk.GetImageSparseMemoryRequirements2(m_Device, &sparseInfo, &requirementNum, nullptr);
 
@@ -100,7 +99,7 @@ Result TextureVK::InitializeSparse() {
 
     for (uint32_t i = 0; i < requirementNum; i++) {
         const VkSparseImageMemoryRequirements& sparseMemoryRequirements = requirements[i].memoryRequirements;
-        const VkImageAspectFlags aspects = sparseMemoryRequirements.formatProperties.aspectMask;
+        VkImageAspectFlags aspects = sparseMemoryRequirements.formatProperties.aspectMask;
 
         NRI_RETURN_ON_FAILURE(&m_Device, !(aspects & VK_IMAGE_ASPECT_METADATA_BIT), Result::UNSUPPORTED, "The sparse texture needs sparse metadata, which is not supported");
 
@@ -110,11 +109,11 @@ Result TextureVK::InitializeSparse() {
         }
     }
 
-    const VkSparseImageFormatFlags flags = m_SparseMemoryRequirements.formatProperties.flags;
+    VkSparseImageFormatFlags flags = m_SparseMemoryRequirements.formatProperties.flags;
     NRI_RETURN_ON_FAILURE(&m_Device, isColorFound && !(flags & VK_SPARSE_IMAGE_FORMAT_NONSTANDARD_BLOCK_SIZE_BIT), Result::UNSUPPORTED, "The sparse texture has no color aspect in standard sparse blocks");
 
     // Each layer must have its own mip tail
-    const bool hasPackedMips = m_SparseMemoryRequirements.imageMipTailFirstLod < m_Desc.mipNum;
+    bool hasPackedMips = m_SparseMemoryRequirements.imageMipTailFirstLod < m_Desc.mipNum;
     NRI_RETURN_ON_FAILURE(&m_Device, !hasPackedMips || (m_Desc.layerNum == 1) || !(flags & VK_SPARSE_IMAGE_FORMAT_SINGLE_MIPTAIL_BIT), Result::UNSUPPORTED, "The sparse texture array shares one mip tail between layers, which is not supported");
 
     return Result::SUCCESS;
@@ -149,7 +148,7 @@ Result TextureVK::Create(const TextureVKDesc& textureVKDesc) {
     if (textureVKDesc.vkImageUsageFlags & VK_IMAGE_USAGE_INPUT_ATTACHMENT_BIT)
         m_Desc.usage |= TextureUsageBits::INPUT_ATTACHMENT;
 
-    const VkImageUsageFlags hostTransferUsage = m_Device.m_IsSupported.hostImageCopy
+    VkImageUsageFlags hostTransferUsage = m_Device.m_IsSupported.hostImageCopy
         ? VK_IMAGE_USAGE_HOST_TRANSFER_BIT_EXT
         : VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
 
@@ -282,7 +281,7 @@ void TextureVK::GetMemoryDesc(MemoryLocation memoryLocation, MemoryDesc& memoryD
 void TextureVK::GetSparseDesc(TextureSparseDesc& textureSparseDesc) const {
     const VkSparseImageMemoryRequirements& sparseMemoryRequirements = m_SparseMemoryRequirements;
     const VkExtent3D& granularity = sparseMemoryRequirements.formatProperties.imageGranularity;
-    const Dim_t standardMipNum = (Dim_t)std::min(sparseMemoryRequirements.imageMipTailFirstLod, (uint32_t)m_Desc.mipNum);
+    Dim_t standardMipNum = (Dim_t)std::min(sparseMemoryRequirements.imageMipTailFirstLod, (uint32_t)m_Desc.mipNum);
 
     textureSparseDesc = {};
     textureSparseDesc.tileWidth = (Dim_t)granularity.width;

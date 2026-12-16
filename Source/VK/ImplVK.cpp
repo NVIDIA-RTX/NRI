@@ -589,7 +589,6 @@ static uint64_t NRI_CALL GetDescriptorNativeObject(const Descriptor* descriptor)
 
     const DescriptorVK& d = *(DescriptorVK*)descriptor;
     DescriptorType descriptorType = d.GetType();
-
     uint64_t handle = 0;
     switch (descriptorType) {
         case DescriptorType::SAMPLER:

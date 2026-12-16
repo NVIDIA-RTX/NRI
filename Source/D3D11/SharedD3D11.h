@@ -235,7 +235,7 @@ struct SamplePositionsState {
     }
 
     inline void Set(const SampleLocation* samplePositions, Sample_t samplePositionNum) {
-        const uint32_t size = sizeof(SampleLocation) * samplePositionNum;
+        uint32_t size = sizeof(SampleLocation) * samplePositionNum;
 
         memcpy(&positions, samplePositions, size);
 

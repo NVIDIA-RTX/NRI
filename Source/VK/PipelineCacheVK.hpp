@@ -35,7 +35,6 @@ Result PipelineCacheVK::GetData(void* dst, uint64_t& size) const {
 
     // Theoretically may be smaller than needed to fit the entire cache...
     size_t vkSize = (size_t)size;
-
     const auto& vk = m_Device.GetDispatchTable();
     VkResult vkResult = vk.GetPipelineCacheData(m_Device, m_Handle, &vkSize, dst);
 

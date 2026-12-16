@@ -64,7 +64,7 @@ void MemoryVal::Bind(MicromapVal& micromap) {
 void MemoryVal::Unbind(BufferVal& buffer) {
     ExclusiveScope lock(m_Lock);
 
-    const auto it = std::find(m_Buffers.begin(), m_Buffers.end(), &buffer);
+    auto it = std::find(m_Buffers.begin(), m_Buffers.end(), &buffer);
     if (it == m_Buffers.end()) {
         NRI_REPORT_ERROR(&m_Device, "Unexpected error: Can't find the buffer in the list of bound resources");
         return;
@@ -76,7 +76,7 @@ void MemoryVal::Unbind(BufferVal& buffer) {
 void MemoryVal::Unbind(TextureVal& texture) {
     ExclusiveScope lock(m_Lock);
 
-    const auto it = std::find(m_Textures.begin(), m_Textures.end(), &texture);
+    auto it = std::find(m_Textures.begin(), m_Textures.end(), &texture);
     if (it == m_Textures.end()) {
         NRI_REPORT_ERROR(&m_Device, "Unexpected error: Can't find the texture in the list of bound resources");
         return;
@@ -88,7 +88,7 @@ void MemoryVal::Unbind(TextureVal& texture) {
 void MemoryVal::Unbind(AccelerationStructureVal& accelerationStructure) {
     ExclusiveScope lock(m_Lock);
 
-    const auto it = std::find(m_AccelerationStructures.begin(), m_AccelerationStructures.end(), &accelerationStructure);
+    auto it = std::find(m_AccelerationStructures.begin(), m_AccelerationStructures.end(), &accelerationStructure);
     if (it == m_AccelerationStructures.end()) {
         NRI_REPORT_ERROR(&m_Device, "Unexpected error: Can't find the acceleration structure in the list of bound resources");
         return;
@@ -100,7 +100,7 @@ void MemoryVal::Unbind(AccelerationStructureVal& accelerationStructure) {
 void MemoryVal::Unbind(MicromapVal& micromap) {
     ExclusiveScope lock(m_Lock);
 
-    const auto it = std::find(m_Micromaps.begin(), m_Micromaps.end(), &micromap);
+    auto it = std::find(m_Micromaps.begin(), m_Micromaps.end(), &micromap);
     if (it == m_Micromaps.end()) {
         NRI_REPORT_ERROR(&m_Device, "Unexpected error: Can't find the micromap in the list of bound resources");
         return;

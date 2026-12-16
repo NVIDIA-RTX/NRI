@@ -50,8 +50,8 @@ NRI_INLINE size_t GetElementNum(size_t dataSize) {
 template <typename T>
 NRI_INLINE void Push(PushBuffer& pushBuffer, const T& data) {
     const size_t bytes = sizeof(T);
-    const size_t newElements = GetElementNum(bytes);
-    const size_t curr = pushBuffer.size();
+    size_t newElements = GetElementNum(bytes);
+    size_t curr = pushBuffer.size();
 
     pushBuffer.resize(curr + newElements);
 
@@ -61,9 +61,9 @@ NRI_INLINE void Push(PushBuffer& pushBuffer, const T& data) {
 
 template <typename T>
 NRI_INLINE void Push(PushBuffer& pushBuffer, const T* data, uint32_t num) {
-    const size_t bytes = sizeof(T) * num;
-    const size_t newElements = GetElementNum(sizeof(uint32_t) + bytes);
-    const size_t curr = pushBuffer.size();
+    size_t bytes = sizeof(T) * num;
+    size_t newElements = GetElementNum(sizeof(uint32_t) + bytes);
+    size_t curr = pushBuffer.size();
 
     pushBuffer.resize(curr + newElements);
 
@@ -100,7 +100,6 @@ void CommandBufferEmuD3D11::Submit() {
 
     OpCode opCode = UNKNOWN;
     size_t i = 0;
-
     while (i < m_PushBuffer.size()) {
         Read(m_PushBuffer, i, opCode);
 
@@ -112,10 +111,10 @@ void CommandBufferEmuD3D11::Submit() {
                 if (descriptorPool)
                     commandBuffer.SetDescriptorPool(*descriptorPool);
             } break;
-            case END:
+            case END: {
                 // Match the default state restored by native command lists
                 commandBuffer.SetDepthBounds(0.0f, 1.0f);
-                break;
+            } break;
             case SET_VIEWPORTS: {
                 uint32_t viewportNum;
                 Viewport* viewports;

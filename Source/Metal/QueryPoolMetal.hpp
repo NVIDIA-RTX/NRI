@@ -37,7 +37,7 @@ Result QueryPoolMetal::Create(const QueryPoolDesc& desc) {
 
     if (m_Type == QueryType::OCCLUSION || m_Type == QueryType::ACCELERATION_STRUCTURE_SIZE || m_Type == QueryType::ACCELERATION_STRUCTURE_COMPACTED_SIZE) {
         // Occlusion results accumulate, host visible memory allows "ResetQueries"
-        const MTL::ResourceOptions storageMode = m_Type == QueryType::OCCLUSION ? MTL::ResourceStorageModeShared : MTL::ResourceStorageModePrivate;
+        MTL::ResourceOptions storageMode = m_Type == QueryType::OCCLUSION ? MTL::ResourceStorageModeShared : MTL::ResourceStorageModePrivate;
 
         m_VisibilityBuffer = m_Device.GetNativeObject()->newBuffer(uint64_t(desc.capacity) * sizeof(uint64_t), storageMode | MTL::ResourceHazardTrackingModeUntracked);
 

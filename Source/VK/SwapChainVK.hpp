@@ -216,21 +216,25 @@ Result SwapChainVK::Create(const SwapChainDesc& swapChainDesc) {
                 std::sort(surfaceFormats + 0, surfaceFormats + formatNum, [&](VkSurfaceFormat2KHR& a1, VkSurfaceFormat2KHR& b1) {
                     return priority_BT709_G22_16BIT(a1) > priority_BT709_G22_16BIT(b1);
                 });
+
                 break;
             case SwapChainFormat::BT709_G22_8BIT:
                 std::sort(surfaceFormats + 0, surfaceFormats + formatNum, [&](VkSurfaceFormat2KHR& a1, VkSurfaceFormat2KHR& b1) {
                     return priority_BT709_G22_8BIT(a1) > priority_BT709_G22_8BIT(b1);
                 });
+
                 break;
             case SwapChainFormat::BT709_G22_10BIT:
                 std::sort(surfaceFormats + 0, surfaceFormats + formatNum, [&](VkSurfaceFormat2KHR& a1, VkSurfaceFormat2KHR& b1) {
                     return priority_BT709_G22_10BIT(a1) > priority_BT709_G22_10BIT(b1);
                 });
+
                 break;
             case SwapChainFormat::BT2020_G2084_10BIT:
                 std::sort(surfaceFormats + 0, surfaceFormats + formatNum, [&](VkSurfaceFormat2KHR& a1, VkSurfaceFormat2KHR& b1) {
                     return priority_BT2020_G2084_10BIT(a1) > priority_BT2020_G2084_10BIT(b1);
                 });
+
                 break;
             default:
                 NRI_CHECK(false, "Unexpected 'swapChainDesc.format'");
@@ -266,7 +270,6 @@ Result SwapChainVK::Create(const SwapChainDesc& swapChainDesc) {
     {
         uint32_t surfacePresentModeNum = PRESENT_MODE_MAX_NUM;
         std::array<VkPresentModeKHR, PRESENT_MODE_MAX_NUM> surfacePresentModes = {};
-
         VkResult vkResult = vk.GetPhysicalDeviceSurfacePresentModesKHR(m_Device, m_Surface, &surfacePresentModeNum, surfacePresentModes.data());
         NRI_RETURN_ON_BAD_VKRESULT(&m_Device, vkResult, "vkGetPhysicalDeviceSurfacePresentModesKHR");
 
@@ -334,6 +337,7 @@ Result SwapChainVK::Create(const SwapChainDesc& swapChainDesc) {
         VkPresentTimingSurfaceCapabilitiesEXT presentTimingSurfaceCaps = {VK_STRUCTURE_TYPE_PRESENT_TIMING_SURFACE_CAPABILITIES_EXT};
 
         PNEXTCHAIN_DECLARE(surfaceCaps2.pNext);
+
         if (m_Device.m_IsSupported.swapChainMaintenance1)
             PNEXTCHAIN_APPEND_STRUCT(surfacePresentScalingCaps);
 
@@ -341,6 +345,7 @@ Result SwapChainVK::Create(const SwapChainDesc& swapChainDesc) {
             PNEXTCHAIN_APPEND_STRUCT(presentTimingSurfaceCaps);
 
         PNEXTCHAIN_SET(surfaceInfo.pNext);
+
         if (m_Device.m_IsSupported.swapChainMaintenance1)
             PNEXTCHAIN_APPEND_STRUCT(surfacePresentMode);
 
@@ -351,7 +356,9 @@ Result SwapChainVK::Create(const SwapChainDesc& swapChainDesc) {
             allowPresentTiming = false;
 
         // TODO: that's the minimal check to detect scaling support
-        if (surfacePresentScalingCaps.supportedPresentScaling != 0 && surfacePresentScalingCaps.supportedPresentGravityX != 0 && surfacePresentScalingCaps.supportedPresentGravityY != 0)
+        if (surfacePresentScalingCaps.supportedPresentScaling != 0
+            && surfacePresentScalingCaps.supportedPresentGravityX != 0
+            && surfacePresentScalingCaps.supportedPresentGravityY != 0)
             isScalingSupported = true;
 
         // Caps
@@ -595,7 +602,6 @@ Result SwapChainVK::CreateTextures(VkFormat format, VkImageUsageFlags usage, Dim
         desc.sampleNum = 1;
 
         Result result = m_Device.CreateImplementation<TextureVK>(m_Textures[i], desc);
-
         if (result != Result::SUCCESS)
             return result;
     }
@@ -724,7 +730,7 @@ Result SwapChainVK::GetDisplayRefreshInfo(DisplayRefreshInfo& info) {
             vkResult = vk.GetSwapchainTimingPropertiesEXT(m_Device, m_Handle, &properties, nullptr);
         }
         if (vkResult == VK_SUCCESS) {
-            const float rate = properties.refreshDuration ? (float)(1e9 / double(properties.refreshDuration)) : 0.0f;
+            float rate = properties.refreshDuration ? (float)(1e9 / double(properties.refreshDuration)) : 0.0f;
             if (properties.refreshInterval == UINT64_MAX) {
                 info.variableRefreshSupport = VariableRefreshSupport::SUPPORTED;
                 info.refreshMode = DisplayRefreshMode::VARIABLE;
@@ -769,7 +775,6 @@ Result SwapChainVK::GetDisplayRefreshInfo(DisplayRefreshInfo& info) {
 
 Result SwapChainVK::UpdatePresentTimingDomain(uint64_t preferredDomainId) {
     const auto& vk = m_Device.GetDispatchTable();
-
     for (;;) {
         VkSwapchainTimeDomainPropertiesEXT timeDomainProps = {VK_STRUCTURE_TYPE_SWAPCHAIN_TIME_DOMAIN_PROPERTIES_EXT};
         VkResult vkResult = vk.GetSwapchainTimeDomainPropertiesEXT(m_Device, m_Handle, &timeDomainProps, nullptr);
@@ -857,7 +862,6 @@ NRI_INLINE Result SwapChainVK::GetPresentTimings(PresentTiming* presentTimings, 
 
     if (pastTimingProps.timeDomainsCounter != m_PresentTimingDomainsCounter) {
         Result result = UpdatePresentTimingDomain();
-
         if (result != Result::SUCCESS)
             return result;
     }
@@ -876,7 +880,6 @@ NRI_INLINE Result SwapChainVK::GetPresentTimings(PresentTiming* presentTimings, 
 
     uint64_t timestamps[2] = {};
     bool isCalibrated = false;
-
     for (uint32_t i = 0; i < presentTimingNum; i++) {
         const VkPastPresentationTimingEXT& pastTiming = pastTimings[i];
         uint64_t stageTime = stageTimes[i].time;
@@ -892,7 +895,6 @@ NRI_INLINE Result SwapChainVK::GetPresentTimings(PresentTiming* presentTimings, 
 
         if (pastTiming.timeDomainId != m_PresentTimingDomainId) {
             Result result = UpdatePresentTimingDomain(pastTiming.timeDomainId);
-
             if (result != Result::SUCCESS)
                 return result;
 

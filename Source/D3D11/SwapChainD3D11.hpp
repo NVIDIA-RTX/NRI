@@ -26,14 +26,14 @@ constexpr std::array<DXGI_COLOR_SPACE_TYPE, (size_t)SwapChainFormat::MAX_NUM> g_
 NRI_VALIDATE_ARRAY(g_colorSpace);
 
 static inline uint8_t QueryLatestInterface(IDXGISwapChain* in, ComPtr<IDXGISwapChainBest>& out) {
-    static const IID versions[] = {
+    static constexpr IID versions[] = {
         __uuidof(IDXGISwapChain4),
         __uuidof(IDXGISwapChain3),
         __uuidof(IDXGISwapChain2),
         __uuidof(IDXGISwapChain1),
         __uuidof(IDXGISwapChain),
     };
-    const uint8_t n = (uint8_t)GetCountOf(versions);
+    constexpr uint8_t n = (uint8_t)GetCountOf(versions);
 
     uint8_t i = 0;
     for (; i < n; i++) {

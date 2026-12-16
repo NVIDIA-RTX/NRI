@@ -427,6 +427,9 @@ Result ImguiImpl::Create(const ImguiDesc& imguiDesc) {
     }
 
     { // Descriptor pool
+        uint32_t dynamicPoolSize = imguiDesc.descriptorPoolSize ? imguiDesc.descriptorPoolSize : 128;
+        m_DescriptorSets1.resize(dynamicPoolSize);
+
         DescriptorPoolDesc descriptorPoolDesc = {};
 
         // Static
@@ -434,9 +437,6 @@ Result ImguiImpl::Create(const ImguiDesc& imguiDesc) {
         descriptorPoolDesc.samplerMaxNum = 1;
 
         // Dynamic
-        uint32_t dynamicPoolSize = imguiDesc.descriptorPoolSize ? imguiDesc.descriptorPoolSize : 128;
-        m_DescriptorSets1.resize(dynamicPoolSize);
-
         descriptorPoolDesc.descriptorSetMaxNum += dynamicPoolSize;
         descriptorPoolDesc.textureMaxNum += dynamicPoolSize;
         descriptorPoolDesc.flags = DescriptorPoolBits::ALLOW_UPDATE_AFTER_SET;
@@ -484,7 +484,6 @@ void ImguiImpl::CmdCopyDataInternal(CommandBuffer& commandBuffer, Streamer& stre
         return;
 
     StreamerCopyBatch copyBatch = 0;
-
     Scratch<TextureBarrierDesc> textureBarriers = NRI_ALLOCATE_SCRATCH((DeviceBase&)m_Device, TextureBarrierDesc, copyImguiDataDesc.textureNum);
     uint32_t textureBarrierNum = 0;
 
@@ -520,7 +519,6 @@ void ImguiImpl::CmdCopyDataInternal(CommandBuffer& commandBuffer, Streamer& stre
 
         { // Each device owns its GPU textures
             auto entry = m_Textures.try_emplace(key).first;
-
             ImguiTexture& imguiTexture = entry->second;
             Format format = imTextureData->Format == ImTextureFormat_RGBA32 ? Format::RGBA8_UNORM : Format::R8_UNORM;
 
@@ -563,7 +561,6 @@ void ImguiImpl::CmdCopyDataInternal(CommandBuffer& commandBuffer, Streamer& stre
                     copyBatch = m_iStreamer.BeginStreamerCopyBatch(streamer);
 
                 const FormatProps& formatProps = GetFormatProps(format);
-
                 if (imguiTexture.updateTick == 0) {
                     StreamTextureDataDesc streamTextureDataDesc = {};
                     streamTextureDataDesc.data = imTextureData->Pixels;
@@ -633,7 +630,6 @@ void ImguiImpl::CmdCopyDataInternal(CommandBuffer& commandBuffer, Streamer& stre
             drawCmdNum += copyImguiDataDesc.drawLists[n]->CmdBuffer.Size;
 
         Scratch<ImguiDrawCmd> drawCmds = NRI_ALLOCATE_SCRATCH((DeviceBase&)m_Device, ImguiDrawCmd, drawCmdNum);
-
         uint32_t drawCmdIndex = 0;
         uint32_t vertexOffset = 0;
         uint32_t indexOffset = 0;
@@ -701,7 +697,6 @@ void ImguiImpl::CmdCopyDataInternal(CommandBuffer& commandBuffer, Streamer& stre
             }
 
             BufferOffset vertices = m_iStreamer.StreamBufferData(streamer, streamBufferDataDesc);
-
             if (vertices.buffer) {
                 imguiRenderData.drawCommands = drawCommands;
                 imguiRenderData.vertices = vertices;
@@ -888,7 +883,6 @@ void ImguiImpl::CmdDrawInternal(CommandBuffer& commandBuffer, const ImguiRenderD
     float currentHdrScale = -1.0f;
     float hdrScale = 0.0f;
     const ImguiDrawCmd* drawCmds = (const ImguiDrawCmd*)imguiRenderData.drawCommands;
-
     for (uint32_t i = 0; i < imguiRenderData.drawCmdNum; i++) {
         const ImguiDrawCmd& drawCmd = drawCmds[i];
         ImVec4 clipRect = drawCmd.clipRect; // min.x, min.y, max.x, max.y
@@ -916,7 +910,6 @@ void ImguiImpl::CmdDrawInternal(CommandBuffer& commandBuffer, const ImguiRenderD
 
             // Change texture
             Descriptor* descriptor = drawCmd.descriptor;
-
             if (descriptor != currentDescriptor) {
                 currentDescriptor = descriptor;
 

@@ -2,7 +2,7 @@
 
 Result DescriptorPoolD3D12::Create(const DescriptorPoolDesc& descriptorPoolDesc) {
     std::array<uint32_t, DescriptorHeapType::MAX_NUM> descriptorHeapSize = {};
-    const D3D12_DESCRIPTOR_HEAP_FLAGS heapFlags = (descriptorPoolDesc.flags & DescriptorPoolBits::COPY_SOURCE) ? D3D12_DESCRIPTOR_HEAP_FLAG_NONE : D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE;
+    D3D12_DESCRIPTOR_HEAP_FLAGS heapFlags = (descriptorPoolDesc.flags & DescriptorPoolBits::COPY_SOURCE) ? D3D12_DESCRIPTOR_HEAP_FLAG_NONE : D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE;
 
     descriptorHeapSize[DescriptorHeapType::SAMPLER] += descriptorPoolDesc.samplerMaxNum;
 
@@ -111,7 +111,6 @@ NRI_INLINE Result DescriptorPoolD3D12::AllocateDescriptorSets(const PipelineLayo
         std::array<uint32_t, DescriptorHeapType::MAX_NUM> heapOffsets = {};
         for (uint32_t h = 0; h < heapOffsets.size(); h++) {
             uint32_t descriptorNum = descriptorSetMapping.descriptorNum[h];
-
             uint32_t variableDescriptorMaxNum = descriptorSetMapping.variableDescriptorMaxNum[h];
             if (variableDescriptorMaxNum) {
                 descriptorNum -= variableDescriptorMaxNum;

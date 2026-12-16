@@ -333,7 +333,6 @@ static inline void* FfxAlloc(void* pUserData, uint64_t size) {
 
 static inline void FfxDealloc(void* pUserData, void* pMem) {
     const auto& allocationCallbacks = *(AllocationCallbacks*)pUserData;
-
     if (pMem)
         allocationCallbacks.Free(allocationCallbacks.userArg, pMem);
 }
@@ -567,7 +566,6 @@ static MTL::Texture* MetalFxCreateRoughnessView(MTL4::CommandBuffer* commandBuff
     MTL::TextureSwizzleChannels swizzle = MTL::TextureSwizzleChannels::Make(MTL::TextureSwizzleAlpha, MTL::TextureSwizzleAlpha, MTL::TextureSwizzleAlpha, MTL::TextureSwizzleAlpha);
     NS::Range levels = NS::Range::Make(0, normalRoughness->mipmapLevelCount());
     NS::Range slices = NS::Range::Make(0, normalRoughness->arrayLength());
-
     MTL::Texture* view = normalRoughness->newTextureView(normalRoughness->pixelFormat(), normalRoughness->textureType(), levels, slices, swizzle);
 
     if (view)
@@ -605,7 +603,6 @@ static bool MetalFxCreateScaler(MetalFx& metalFx, MTL::Device* device, const Cor
 
     if (upscalerDesc.type == UpscalerType::METALFX_TEMPORAL) {
         const UpscalerGuides& guides = dispatchUpscaleDesc.guides.upscaler;
-
         MTLFX::TemporalScalerDescriptor* scalerDesc = MTLFX::TemporalScalerDescriptor::alloc()->init();
         scalerDesc->setInputWidth(input->width());
         scalerDesc->setInputHeight(input->height());
@@ -636,7 +633,6 @@ static bool MetalFxCreateScaler(MetalFx& metalFx, MTL::Device* device, const Cor
 
     const DenoiserGuides& guides = dispatchUpscaleDesc.guides.denoiser;
     MTL::PixelFormat normalRoughnessFormat = MetalFxGetFormat(NRI, guides.normalRoughness);
-
     MTLFX::TemporalDenoisedScalerDescriptor* scalerDesc = MTLFX::TemporalDenoisedScalerDescriptor::alloc()->init();
     scalerDesc->setInputWidth(input->width());
     scalerDesc->setInputHeight(input->height());
@@ -1094,7 +1090,7 @@ Result UpscalerImpl::Create(const UpscalerDesc& upscalerDesc) {
                 m.nis->srvUsm,
             };
 
-            const UpdateDescriptorRangeDesc updateDescriptorRangeDescs[] = {
+            UpdateDescriptorRangeDesc updateDescriptorRangeDescs[] = {
                 {m.nis->descriptorSet0, 0, 0, &m.nis->sampler, 1},
                 {m.nis->descriptorSet0, 1, 0, resources, GetCountOf(resources)},
             };
@@ -1178,7 +1174,6 @@ Result UpscalerImpl::Create(const UpscalerDesc& upscalerDesc) {
 
 #    if NRI_ENABLE_D3D12_SUPPORT
         ffxCreateBackendDX12Desc& backendD3D12Desc = m.ffx->backendD3D12Desc;
-
         if (deviceDesc.graphicsAPI == GraphicsAPI::D3D12) {
             backendD3D12Desc.header.type = FFX_API_CREATE_CONTEXT_DESC_TYPE_BACKEND_DX12;
             backendD3D12Desc.device = (ID3D12Device*)m_iCore.GetDeviceNativeObject(&m_Device);
@@ -1190,7 +1185,6 @@ Result UpscalerImpl::Create(const UpscalerDesc& upscalerDesc) {
 
 #    if NRI_ENABLE_VK_SUPPORT
         ffxCreateBackendVKDesc& backendVKDesc = m.ffx->backendVKDesc;
-
         if (deviceDesc.graphicsAPI == GraphicsAPI::VK) {
             WrapperVKInterface iWrapperVK = {};
             if (nriGetInterface(m_Device, NRI_INTERFACE(WrapperVKInterface), &iWrapperVK) != Result::SUCCESS)
@@ -1240,9 +1234,7 @@ Result UpscalerImpl::Create(const UpscalerDesc& upscalerDesc) {
             ExclusiveScope lock(g_xess.lock);
 
             ID3D12Device* deviceNative = (ID3D12Device*)m_iCore.GetDeviceNativeObject(&m_Device);
-
             xess_result_t result = xessD3D12CreateContext(deviceNative, &m.xess->context);
-
             Result nriResult = XessReportResult((DeviceBase&)m_Device, result, "xessD3D12CreateContext");
             if (nriResult != Result::SUCCESS)
                 return nriResult;
@@ -1321,7 +1313,6 @@ Result UpscalerImpl::Create(const UpscalerDesc& upscalerDesc) {
         void* deviceNative = m_iCore.GetDeviceNativeObject(&m_Device);
         const wchar_t* path = L""; // don't care
         NVSDK_NGX_Result ngxResult = NVSDK_NGX_Result_Fail;
-
         const auto& allocationCallbacks = ((DeviceBase&)m_Device).GetAllocationCallbacks();
         m.ngx = Allocate<Ngx>(allocationCallbacks);
         if (!m.ngx)
@@ -1409,7 +1400,6 @@ Result UpscalerImpl::Create(const UpscalerDesc& upscalerDesc) {
             ExclusiveScope lock(g_ngx.lock);
 
             void* commandBufferNative = m_iCore.GetCommandBufferNativeObject(commandBuffer);
-
             NVSDK_NGX_PerfQuality_Value qualityValue = NVSDK_NGX_PerfQuality_Value_UltraPerformance;
             if (upscalerDesc.mode == UpscalerMode::NATIVE) {
                 qualityValue = NVSDK_NGX_PerfQuality_Value_DLAA;
@@ -1540,7 +1530,6 @@ Result UpscalerImpl::Create(const UpscalerDesc& upscalerDesc) {
 #if NRI_ENABLE_METAL_SUPPORT
     if (IsMetalFx(upscalerDesc.type)) {
         MTL::Device* deviceNative = (MTL::Device*)m_iCore.GetDeviceNativeObject(&m_Device);
-
         bool isSupported = IsMetalFxSupportedMetal(deviceNative, upscalerDesc.type);
         float scaleMin = 1.0f;
         float scaleMax = upscalerProps.scalingFactor;
@@ -1564,7 +1553,6 @@ Result UpscalerImpl::Create(const UpscalerDesc& upscalerDesc) {
         if (upscalerDesc.type != UpscalerType::METALFX_SPATIAL) {
             float scaleW = (float)upscalerProps.upscaleResolution.w / (float)upscalerProps.renderResolutionMin.w;
             float scaleH = (float)upscalerProps.upscaleResolution.h / (float)upscalerProps.renderResolutionMin.h;
-
             if (upscalerProps.scalingFactor < scaleMin || scaleW > scaleMax || scaleH > scaleMax)
                 return Result::UNSUPPORTED;
         }
@@ -1629,8 +1617,7 @@ void UpscalerImpl::GetUpscalerProps(UpscalerProps& upscalerProps) const {
 void UpscalerImpl::CmdDispatchUpscale(CommandBuffer& commandBuffer, const DispatchUpscaleDesc& dispatchUpscaleDesc) {
     const UpscalerResource& output = dispatchUpscaleDesc.output;
     const UpscalerResource& input = dispatchUpscaleDesc.input;
-
-    const float preExposure = dispatchUpscaleDesc.preExposure == 0.0f ? 1.0f : dispatchUpscaleDesc.preExposure;
+    float preExposure = dispatchUpscaleDesc.preExposure == 0.0f ? 1.0f : dispatchUpscaleDesc.preExposure;
 
     MaybeUnused(commandBuffer, output, input, preExposure);
 
@@ -1666,7 +1653,7 @@ void UpscalerImpl::CmdDispatchUpscale(CommandBuffer& commandBuffer, const Dispat
         }
 
         { // Update dynamic resources
-            const UpdateDescriptorRangeDesc updateDescriptorRangeDescs[] = {
+            UpdateDescriptorRangeDesc updateDescriptorRangeDescs[] = {
                 {descriptorSet1, 0, 0, &input.descriptor, 1},
                 {descriptorSet1, 1, 0, &output.descriptor, 1},
             };
@@ -1694,6 +1681,8 @@ void UpscalerImpl::CmdDispatchUpscale(CommandBuffer& commandBuffer, const Dispat
         ExclusiveScope lock(*m.ffx->sdkLock);
 
         const UpscalerGuides& guides = dispatchUpscaleDesc.guides.upscaler;
+        float zNear = dispatchUpscaleDesc.settings.fsr.zNear;
+        float zFar = (m_Desc.flags & UpscalerBits::DEPTH_INFINITE) ? FLT_MAX : dispatchUpscaleDesc.settings.fsr.zFar;
 
         ffxDispatchDescUpscale dispatchDesc = {};
         dispatchDesc.header.type = FFX_API_DISPATCH_DESC_TYPE_UPSCALE;
@@ -1712,8 +1701,6 @@ void UpscalerImpl::CmdDispatchUpscale(CommandBuffer& commandBuffer, const Dispat
         dispatchDesc.frameTimeDelta = dispatchUpscaleDesc.settings.fsr.frameTime;
         dispatchDesc.preExposure = preExposure;
         dispatchDesc.reset = (dispatchUpscaleDesc.flags & DispatchUpscaleBits::RESET_HISTORY) != 0;
-        const float zNear = dispatchUpscaleDesc.settings.fsr.zNear;
-        const float zFar = (m_Desc.flags & UpscalerBits::DEPTH_INFINITE) ? FLT_MAX : dispatchUpscaleDesc.settings.fsr.zFar;
 
         // FFX swaps camera near and far for inverted depth
         dispatchDesc.cameraNear = (m_Desc.flags & UpscalerBits::DEPTH_INVERTED) ? zFar : zNear;
@@ -1723,7 +1710,6 @@ void UpscalerImpl::CmdDispatchUpscale(CommandBuffer& commandBuffer, const Dispat
         dispatchDesc.flags = (m_Desc.flags & UpscalerBits::SRGB) ? FFX_UPSCALE_FLAG_NON_LINEAR_COLOR_SRGB : 0;
 
         ffxReturnCode_t result = m.ffx->Dispatch(&m.ffx->context, &dispatchDesc.header);
-
         if (result != FFX_API_RETURN_OK)
             NRI_REPORT_EXT_ERROR(&(DeviceBase&)m_Device, "ffxDispatch() failed, result = %d", (int32_t)result);
     }
@@ -1748,7 +1734,6 @@ void UpscalerImpl::CmdDispatchUpscale(CommandBuffer& commandBuffer, const Dispat
         executeParams.inputHeight = dispatchUpscaleDesc.currentResolution.h;
 
         ID3D12GraphicsCommandList* commandList = (ID3D12GraphicsCommandList*)m_iCore.GetCommandBufferNativeObject(&commandBuffer);
-
         xess_result_t result = xessSetExposureMultiplier(m.xess->context, 1.0f / preExposure);
 
         if (XessReportResult((DeviceBase&)m_Device, result, "xessSetExposureMultiplier") != Result::SUCCESS)
@@ -1766,14 +1751,12 @@ void UpscalerImpl::CmdDispatchUpscale(CommandBuffer& commandBuffer, const Dispat
 
         const DeviceDesc& deviceDesc = m_iCore.GetDeviceDesc(m_Device);
         const UpscalerGuides& guides = dispatchUpscaleDesc.guides.upscaler;
-
         uint64_t outputNative = m_iCore.GetTextureNativeObject(output.texture);
         uint64_t inputNative = m_iCore.GetTextureNativeObject(input.texture);
         uint64_t mvNative = m_iCore.GetTextureNativeObject(guides.mv.texture);
         uint64_t depthNative = m_iCore.GetTextureNativeObject(guides.depth.texture);
         uint64_t exposureNative = m_iCore.GetTextureNativeObject(guides.exposure.texture);
         uint64_t reactiveNative = m_iCore.GetTextureNativeObject(guides.reactive.texture);
-
         void* commandBufferNative = m_iCore.GetCommandBufferNativeObject(&commandBuffer);
 
         NgxSetEvalParams(m.ngx->params, dispatchUpscaleDesc, preExposure);
@@ -1836,7 +1819,6 @@ void UpscalerImpl::CmdDispatchUpscale(CommandBuffer& commandBuffer, const Dispat
 
         const DeviceDesc& deviceDesc = m_iCore.GetDeviceDesc(m_Device);
         const DenoiserGuides& guides = dispatchUpscaleDesc.guides.denoiser;
-
         uint64_t outputNative = m_iCore.GetTextureNativeObject(output.texture);
         uint64_t inputNative = m_iCore.GetTextureNativeObject(input.texture);
         uint64_t mvNative = m_iCore.GetTextureNativeObject(guides.mv.texture);
@@ -1849,12 +1831,11 @@ void UpscalerImpl::CmdDispatchUpscale(CommandBuffer& commandBuffer, const Dispat
         uint64_t reactiveNative = m_iCore.GetTextureNativeObject(guides.reactive.texture);
         uint64_t sssNative = m_iCore.GetTextureNativeObject(guides.sss.texture);
         uint64_t preTransparencyNative = m_iCore.GetTextureNativeObject(guides.preTransparency.texture);
-
         void* commandBufferNative = m_iCore.GetCommandBufferNativeObject(&commandBuffer);
 
         NgxSetEvalParams(m.ngx->params, dispatchUpscaleDesc, preExposure);
 
-        const bool useSpecularMotion = (dispatchUpscaleDesc.flags & DispatchUpscaleBits::USE_SPECULAR_MOTION) != 0;
+        bool useSpecularMotion = (dispatchUpscaleDesc.flags & DispatchUpscaleBits::USE_SPECULAR_MOTION) != 0;
         NVSDK_NGX_Parameter_SetVoidPointer(m.ngx->params, NVSDK_NGX_Parameter_DLSS_WORLD_TO_VIEW_MATRIX, useSpecularMotion ? nullptr : (float*)dispatchUpscaleDesc.settings.dlrr.worldToViewMatrix);
         NVSDK_NGX_Parameter_SetVoidPointer(m.ngx->params, NVSDK_NGX_Parameter_DLSS_VIEW_TO_CLIP_MATRIX, useSpecularMotion ? nullptr : (float*)dispatchUpscaleDesc.settings.dlrr.viewToClipMatrix);
 
@@ -1942,7 +1923,6 @@ void UpscalerImpl::CmdDispatchUpscale(CommandBuffer& commandBuffer, const Dispat
     if (IsMetalFx(m_Desc.type)) {
         NS::AutoreleasePool* autoreleasePool = NS::AutoreleasePool::alloc()->init();
         MetalFx& metalFx = *m.metalfx;
-
         MTL::Texture* inputNative = MetalFxGetTexture(m_iCore, input);
         MTL::Texture* outputNative = MetalFxGetTexture(m_iCore, output);
         NRI_CHECK(inputNative && outputNative, "'input' and 'output' must be valid textures");

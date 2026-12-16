@@ -60,11 +60,9 @@ Result DeviceMetal::Create(const DeviceCreationDesc& desc, const DeviceCreationM
     else {
         // "uid.low" holds "registryID" (see "GetAdapterDescMetal")
         NS::Array* devices = MTL::CopyAllDevices();
-
         if (devices) {
             for (NS::UInteger i = 0; i < devices->count() && !m_Device; i++) {
                 MTL::Device* candidate = devices->object<MTL::Device>(i);
-
                 if (candidate->registryID() == desc.adapterDesc->uid.low)
                     m_Device = candidate->retain();
             }
@@ -132,7 +130,7 @@ Result DeviceMetal::Create(const DeviceCreationDesc& desc, const DeviceCreationM
 
     for (uint32_t i = 0; i < desc.queueFamilyNum; i++) {
         const QueueFamilyDesc& queueFamily = desc.queueFamilies[i];
-        const uint32_t queueType = (uint32_t)queueFamily.queueType;
+        uint32_t queueType = (uint32_t)queueFamily.queueType;
 
         if (queueType >= QUEUE_TYPE_NUM)
             return Result::UNSUPPORTED;
@@ -142,9 +140,8 @@ Result DeviceMetal::Create(const DeviceCreationDesc& desc, const DeviceCreationM
 
         // Duplicate families append queues
         uint32_t& queueNum = m_Desc.adapterDesc.queueNum[queueType];
-        const uint32_t firstQueue = queueNum;
-        const uint32_t newQueueNum = std::min(queueNum + queueFamily.queueNum, QUEUE_NUM_PER_TYPE);
-
+        uint32_t firstQueue = queueNum;
+        uint32_t newQueueNum = std::min(queueNum + queueFamily.queueNum, QUEUE_NUM_PER_TYPE);
         for (; queueNum < newQueueNum; queueNum++) {
             QueueMetal*& queue = m_Queues[queueType][queueNum];
             MTL4::CommandQueue* nativeQueue = nativeQueues ? (MTL4::CommandQueue*)nativeQueues[queueNum - firstQueue] : nullptr;
@@ -163,7 +160,7 @@ Result DeviceMetal::Create(const DeviceCreationDesc& desc, const DeviceCreationM
 
 // Apple7 and Apple8 GPUs may lack the "Resolve" capability for 32-bit float formats (Metal Feature Set Tables, footnote 6 of "Texture capabilities by pixel format")
 bool DeviceMetal::IsNativeAverageResolveSupported(Format format) const {
-    const bool isFloat32 = format == Format::R32_SFLOAT || format == Format::RG32_SFLOAT || format == Format::RGBA32_SFLOAT;
+    bool isFloat32 = format == Format::R32_SFLOAT || format == Format::RG32_SFLOAT || format == Format::RGBA32_SFLOAT;
 
     return !isFloat32 || m_Device->supports32BitFloatFiltering();
 }
@@ -249,7 +246,7 @@ MTL::GPUAddress DeviceMetal::GetTessellatorTables() {
 NRI_INLINE Result DeviceMetal::GetQueue(QueueType type, uint32_t index, Queue*& queue) {
     queue = nullptr;
 
-    const uint32_t queueType = (uint32_t)type;
+    uint32_t queueType = (uint32_t)type;
 
     if (queueType >= QUEUE_TYPE_NUM || !m_Desc.adapterDesc.queueNum[queueType])
         return Result::UNSUPPORTED;
@@ -295,9 +292,8 @@ NRI_INLINE void DeviceMetal::GetMemoryDesc2(const TextureDesc& textureDesc, Memo
 }
 
 NRI_INLINE void DeviceMetal::GetMemoryDesc2(const AccelerationStructureDesc& accelerationStructureDesc, MemoryLocation memoryLocation, MemoryDesc& memoryDesc) {
-    const MTL::AccelerationStructureSizes sizes = GetAccelerationStructureSizes(*this, accelerationStructureDesc);
-    const uint32_t instanceNum = accelerationStructureDesc.type == AccelerationStructureType::TOP_LEVEL ? accelerationStructureDesc.geometryOrInstanceNum : 0;
-
+    MTL::AccelerationStructureSizes sizes = GetAccelerationStructureSizes(*this, accelerationStructureDesc);
+    uint32_t instanceNum = accelerationStructureDesc.type == AccelerationStructureType::TOP_LEVEL ? accelerationStructureDesc.geometryOrInstanceNum : 0;
     uint64_t headerOffset = 0;
     GetAccelerationStructureMemoryDesc(*this, accelerationStructureDesc.type, sizes.accelerationStructureSize, instanceNum, memoryLocation, memoryDesc, headerOffset);
 }
@@ -305,8 +301,7 @@ NRI_INLINE void DeviceMetal::GetMemoryDesc2(const AccelerationStructureDesc& acc
 NRI_INLINE Result DeviceMetal::BindBufferMemory(const BindBufferMemoryDesc* bindBufferMemoryDescs, uint32_t bindBufferMemoryDescNum) {
     for (uint32_t i = 0; i < bindBufferMemoryDescNum; i++) {
         const BindBufferMemoryDesc& desc = bindBufferMemoryDescs[i];
-        const Result result = ((BufferMetal*)desc.buffer)->Bind(*(MemoryMetal*)desc.memory, desc.memoryOffset);
-
+        Result result = ((BufferMetal*)desc.buffer)->Bind(*(MemoryMetal*)desc.memory, desc.memoryOffset);
         if (result != Result::SUCCESS)
             return result;
     }
@@ -317,8 +312,7 @@ NRI_INLINE Result DeviceMetal::BindBufferMemory(const BindBufferMemoryDesc* bind
 NRI_INLINE Result DeviceMetal::BindTextureMemory(const BindTextureMemoryDesc* bindTextureMemoryDescs, uint32_t bindTextureMemoryDescNum) {
     for (uint32_t i = 0; i < bindTextureMemoryDescNum; i++) {
         const BindTextureMemoryDesc& desc = bindTextureMemoryDescs[i];
-        const Result result = ((TextureMetal*)desc.texture)->Bind(*(MemoryMetal*)desc.memory, desc.memoryOffset);
-
+        Result result = ((TextureMetal*)desc.texture)->Bind(*(MemoryMetal*)desc.memory, desc.memoryOffset);
         if (result != Result::SUCCESS)
             return result;
     }
@@ -329,8 +323,7 @@ NRI_INLINE Result DeviceMetal::BindTextureMemory(const BindTextureMemoryDesc* bi
 NRI_INLINE Result DeviceMetal::BindAccelerationStructureMemory(const BindAccelerationStructureMemoryDesc* bindAccelerationStructureMemoryDescs, uint32_t bindAccelerationStructureMemoryDescNum) {
     for (uint32_t i = 0; i < bindAccelerationStructureMemoryDescNum; i++) {
         const BindAccelerationStructureMemoryDesc& desc = bindAccelerationStructureMemoryDescs[i];
-        const Result result = ((AccelerationStructureMetal*)desc.accelerationStructure)->Bind(*(MemoryMetal*)desc.memory, desc.memoryOffset);
-
+        Result result = ((AccelerationStructureMetal*)desc.accelerationStructure)->Bind(*(MemoryMetal*)desc.memory, desc.memoryOffset);
         if (result != Result::SUCCESS)
             return result;
     }
@@ -342,7 +335,6 @@ NRI_INLINE Result DeviceMetal::WaitIdle() {
     for (uint32_t i = 0; i < QUEUE_TYPE_NUM; i++) {
         for (uint32_t j = 0; j < m_Desc.adapterDesc.queueNum[i]; j++) {
             Result result = m_Queues[i][j]->WaitIdle();
-
             if (result != Result::SUCCESS)
                 return result;
         }
@@ -370,7 +362,7 @@ void DeviceMetal::FillDesc(const AdapterDesc& adapterDesc) {
     m_Desc.viewport.maxNum = 16;
     m_Desc.viewport.boundsMin = -32768;
     m_Desc.viewport.boundsMax = 32767;
-    const uint32_t textureMaxDim = m_Device->supportsFamily(MTL::GPUFamilyApple10) ? 32768 : 16384;
+    uint32_t textureMaxDim = m_Device->supportsFamily(MTL::GPUFamilyApple10) ? 32768 : 16384;
     m_Desc.dimensions.attachmentMaxDim = textureMaxDim;
     m_Desc.dimensions.attachmentLayerMaxNum = 2048;
     m_Desc.dimensions.texture1DMaxDim = textureMaxDim;
@@ -394,7 +386,7 @@ void DeviceMetal::FillDesc(const AdapterDesc& adapterDesc) {
 
     for (uint32_t i = 0; i < (uint32_t)Format::MAX_NUM; i++) {
         if (GetFormatSupportMetal(*m_Device, (Format)i) & FormatSupportBits::BUFFER) {
-            const uint32_t alignment = (uint32_t)m_Device->minimumTextureBufferAlignmentForPixelFormat(GetPixelFormatMetal((Format)i));
+            uint32_t alignment = (uint32_t)m_Device->minimumTextureBufferAlignmentForPixelFormat(GetPixelFormatMetal((Format)i));
             m_Desc.memoryAlignment.bufferShaderResourceOffset = std::max(m_Desc.memoryAlignment.bufferShaderResourceOffset, alignment);
         }
     }
@@ -439,8 +431,8 @@ void DeviceMetal::FillDesc(const AdapterDesc& adapterDesc) {
     m_Desc.shaderStage.fragment.inputComponentMaxNum = 124;
     m_Desc.shaderStage.fragment.attachmentMaxNum = 8;
     m_Desc.shaderStage.fragment.dualSourceAttachmentMaxNum = 1;
-    const MTL::Size maxThreads = m_Device->maxThreadsPerThreadgroup();
-    const uint32_t threadgroupMemoryMaxSize = (uint32_t)m_Device->maxThreadgroupMemoryLength();
+    MTL::Size maxThreads = m_Device->maxThreadsPerThreadgroup();
+    uint32_t threadgroupMemoryMaxSize = (uint32_t)m_Device->maxThreadgroupMemoryLength();
     m_Desc.shaderStage.compute.dispatchMaxDim[0] = UINT32_MAX;
     m_Desc.shaderStage.compute.dispatchMaxDim[1] = UINT32_MAX;
     m_Desc.shaderStage.compute.dispatchMaxDim[2] = UINT32_MAX;

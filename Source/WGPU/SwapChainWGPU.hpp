@@ -24,7 +24,6 @@ static inline WGPUTextureFormat GetSurfaceFormat(const WGPUSurfaceCapabilities& 
 
 static inline WGPUPresentMode GetSurfacePresentMode(const WGPUSurfaceCapabilities& capabilities, SwapChainBits flags) {
     WGPUPresentMode requested = (flags & SwapChainBits::VSYNC) ? WGPUPresentMode_Fifo : ((flags & SwapChainBits::ALLOW_TEARING) ? WGPUPresentMode_Immediate : WGPUPresentMode_Mailbox);
-
     for (size_t i = 0; i < capabilities.presentModeCount; i++) {
         if (capabilities.presentModes[i] == requested)
             return requested;
@@ -112,7 +111,6 @@ Result SwapChainWGPU::Create(const SwapChainDesc& swapChainDesc) {
     WGPUTextureFormat format = GetSurfaceFormat(capabilities, swapChainDesc.format);
     WGPUPresentMode presentMode = GetSurfacePresentMode(capabilities, swapChainDesc.flags);
     WGPUCompositeAlphaMode alphaMode = GetSurfaceAlphaMode(capabilities);
-
     WGPUTextureUsage usage = (WGPUTextureUsage_RenderAttachment | WGPUTextureUsage_TextureBinding | WGPUTextureUsage_CopySrc | WGPUTextureUsage_CopyDst) & capabilities.usages;
 
     // TODO: remove this workaround when wgpu-native stops reporting "CopyDst" as "CopySrc".

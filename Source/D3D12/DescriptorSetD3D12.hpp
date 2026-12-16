@@ -12,7 +12,6 @@ void DescriptorSetD3D12::Create(DescriptorPoolD3D12* desriptorPoolD3D12, const D
 
 DescriptorHandleGPU DescriptorSetD3D12::GetDescriptorHandleGPU(uint32_t rangeIndex, uint32_t baseDescriptor) const {
     const DescriptorRangeMapping& rangeMapping = m_DescriptorSetMapping->descriptorRangeMappings[rangeIndex];
-
     uint32_t offset = m_HeapOffsets[rangeMapping.descriptorHeapType];
     offset += rangeMapping.heapOffset;
     offset += baseDescriptor;
@@ -25,11 +24,8 @@ DescriptorHandleGPU DescriptorSetD3D12::GetDescriptorHandleGPU(uint32_t rangeInd
 NRI_INLINE void DescriptorSetD3D12::UpdateDescriptorRanges(const UpdateDescriptorRangeDesc* updateDescriptorRangeDescs, uint32_t updateDescriptorRangeDescNum) {
     for (uint32_t i = 0; i < updateDescriptorRangeDescNum; i++) {
         const UpdateDescriptorRangeDesc& updateDescriptorRangeDesc = updateDescriptorRangeDescs[i];
-
         DescriptorSetD3D12& dst = *(DescriptorSetD3D12*)updateDescriptorRangeDesc.descriptorSet;
-
         const DescriptorRangeMapping& dstRangeMapping = dst.m_DescriptorSetMapping->descriptorRangeMappings[updateDescriptorRangeDesc.rangeIndex];
-
         uint32_t dstOffset = dst.m_HeapOffsets[dstRangeMapping.descriptorHeapType];
         dstOffset += dstRangeMapping.heapOffset;
         dstOffset += updateDescriptorRangeDesc.baseDescriptor;
@@ -46,7 +42,6 @@ NRI_INLINE void DescriptorSetD3D12::UpdateDescriptorRanges(const UpdateDescripto
 NRI_INLINE void DescriptorSetD3D12::Copy(const CopyDescriptorRangeDesc* copyDescriptorRangeDescs, uint32_t copyDescriptorRangeDescNum) {
     for (uint32_t i = 0; i < copyDescriptorRangeDescNum; i++) {
         const CopyDescriptorRangeDesc& copyDescriptorSetDesc = copyDescriptorRangeDescs[i];
-
         DescriptorSetD3D12& dst = *(DescriptorSetD3D12*)copyDescriptorSetDesc.dstDescriptorSet;
         const DescriptorSetD3D12& src = *(DescriptorSetD3D12*)copyDescriptorSetDesc.srcDescriptorSet;
 

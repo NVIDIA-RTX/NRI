@@ -70,8 +70,8 @@ static inline void FillVideoEncodeRateControl(VideoEncodeRateControlVK& rateCont
     // (H.264/H.265 QP, AV1 Q index), so the range is always passed: "qpMin/qpMax" or the codec range reported by the implementation.
     // Explicit bounds are clamped to that range (VUID-vkCmdBeginVideoCodingKHR-pBeginInfo-useMinQp/useMaxQp: the range must lie within the capabilities)
     if (desc.mode != VideoEncodeRateControlMode::CQP) {
-        const int32_t qpMin = desc.qpMin ? std::clamp<int32_t>(desc.qpMin, codecQpMin, codecQpMax) : codecQpMin;
-        const int32_t qpMax = desc.qpMax ? std::clamp<int32_t>(desc.qpMax, codecQpMin, codecQpMax) : codecQpMax;
+        int32_t qpMin = desc.qpMin ? std::clamp<int32_t>(desc.qpMin, codecQpMin, codecQpMax) : codecQpMin;
+        int32_t qpMax = desc.qpMax ? std::clamp<int32_t>(desc.qpMax, codecQpMin, codecQpMax) : codecQpMax;
         if (sessionDesc.codec == VideoCodec::H264) {
             rateControl.h264Layer.useMinQp = VK_TRUE;
             rateControl.h264Layer.minQp = {qpMin, qpMin, qpMin};
@@ -158,7 +158,8 @@ static inline void FillVideoCapabilities(VideoCapabilities& videoCapabilities, c
     videoCapabilities.resolvedMetadataOffsetAlignment = 4;
     videoCapabilities.decodeBitstreamSourceMask = videoSessionDesc.type == VideoSessionType::DECODE ? VideoDecodeBitstreamSourceBits::BUFFER : VideoDecodeBitstreamSourceBits::NONE;
     videoCapabilities.encodeBitstreamRangeSizeSupported = true;
-    videoCapabilities.encodeReferenceCountOverrideSupported = videoSessionDesc.type == VideoSessionType::ENCODE && (videoSessionDesc.codec == VideoCodec::H264 || videoSessionDesc.codec == VideoCodec::H265);
+    videoCapabilities.encodeReferenceCountOverrideSupported = videoSessionDesc.type == VideoSessionType::ENCODE
+        && (videoSessionDesc.codec == VideoCodec::H264 || videoSessionDesc.codec == VideoCodec::H265);
 
     if (!(capabilities.flags & VK_VIDEO_CAPABILITY_SEPARATE_REFERENCE_IMAGES_BIT_KHR)) {
         videoCapabilities.dpbTextureArrayMinLayerNum = videoSessionDesc.maxReferenceNum + 1;
@@ -443,6 +444,8 @@ static inline StdVideoH265PictureParameterSet GetVideoH265PictureParameterSet(co
 }
 
 static inline void FillVideoAV1ColorConfig(StdVideoAV1ColorConfig& colorConfig, const VideoAV1SequenceDesc& desc) {
+    bool hasColorDescription = !!(desc.flags & VideoAV1SequenceBits::COLOR_DESCRIPTION_PRESENT);
+
     colorConfig = {};
     colorConfig.flags.mono_chrome = !!(desc.flags & VideoAV1SequenceBits::MONO_CHROME);
     colorConfig.flags.color_range = !!(desc.flags & VideoAV1SequenceBits::COLOR_RANGE);
@@ -453,7 +456,6 @@ static inline void FillVideoAV1ColorConfig(StdVideoAV1ColorConfig& colorConfig, 
     colorConfig.subsampling_y = desc.subsamplingY;
 
     // Without a colour description AV1 infers "unspecified" for all three (0 is reserved for primaries and transfer)
-    bool hasColorDescription = !!(desc.flags & VideoAV1SequenceBits::COLOR_DESCRIPTION_PRESENT);
     colorConfig.color_primaries = hasColorDescription ? (StdVideoAV1ColorPrimaries)desc.colorPrimaries : STD_VIDEO_AV1_COLOR_PRIMARIES_UNSPECIFIED;
     colorConfig.transfer_characteristics = hasColorDescription ? (StdVideoAV1TransferCharacteristics)desc.transferCharacteristics : STD_VIDEO_AV1_TRANSFER_CHARACTERISTICS_UNSPECIFIED;
     colorConfig.matrix_coefficients = hasColorDescription ? (StdVideoAV1MatrixCoefficients)desc.matrixCoefficients : STD_VIDEO_AV1_MATRIX_COEFFICIENTS_UNSPECIFIED;
@@ -592,7 +594,7 @@ static inline uint32_t FindVideoEncodeH265RpsIndex(const std::array<uint32_t, ST
 }
 
 static inline uint32_t GetVideoEncodeH265List0Entry(const VideoEncodeH265ReferenceListsVK& lists, uint32_t referenceIndex) {
-    const uint32_t negativeIndex = FindVideoEncodeH265RpsIndex(lists.negative, lists.negativeNum, referenceIndex);
+    uint32_t negativeIndex = FindVideoEncodeH265RpsIndex(lists.negative, lists.negativeNum, referenceIndex);
     if (negativeIndex != STD_VIDEO_H265_MAX_NUM_LIST_REF)
         return negativeIndex;
 
@@ -600,7 +602,7 @@ static inline uint32_t GetVideoEncodeH265List0Entry(const VideoEncodeH265Referen
 }
 
 static inline uint32_t GetVideoEncodeH265List1Entry(const VideoEncodeH265ReferenceListsVK& lists, uint32_t referenceIndex) {
-    const uint32_t positiveIndex = FindVideoEncodeH265RpsIndex(lists.positive, lists.positiveNum, referenceIndex);
+    uint32_t positiveIndex = FindVideoEncodeH265RpsIndex(lists.positive, lists.positiveNum, referenceIndex);
     if (positiveIndex != STD_VIDEO_H265_MAX_NUM_LIST_REF)
         return positiveIndex;
 
@@ -640,8 +642,7 @@ static inline void FillVideoDecodeAV1OrderHints(uint8_t* orderHints, const Video
 
     for (uint32_t i = 0; i < desc.referenceNum; i++) {
         const VideoAV1ReferenceDesc& reference = desc.references[i];
-        const uint8_t referenceNameIndex = video::av1::GetReferenceNameIndex(reference.name);
-
+        uint8_t referenceNameIndex = video::av1::GetReferenceNameIndex(reference.name);
         if (referenceNameIndex < VK_MAX_VIDEO_AV1_REFERENCES_PER_FRAME_KHR)
             orderHints[STD_VIDEO_AV1_REFERENCE_NAME_LAST_FRAME + referenceNameIndex] = reference.orderHint;
     }
@@ -677,13 +678,12 @@ static inline void FillVideoAV1DefaultTileInfo(StdVideoAV1TileInfo& info, uint16
 
 // Uniform AV1 tile spacing ("tile_info"): all tiles but the last one have the same size in superblocks
 static inline void FillVideoAV1UniformTileSizes(uint32_t miNum, uint32_t sbShift, uint32_t tileNum, uint16_t* miStarts, uint16_t* sizesInSbsMinus1) {
-    const uint32_t sbNum = (miNum + (1u << sbShift) - 1) >> sbShift;
-    const uint32_t tileLog2 = video::av1::TileLog2(1, tileNum);
-    const uint32_t tileSizeInSbs = (sbNum + (1u << tileLog2) - 1) >> tileLog2;
-
+    uint32_t sbNum = (miNum + (1u << sbShift) - 1) >> sbShift;
+    uint32_t tileLog2 = video::av1::TileLog2(1, tileNum);
+    uint32_t tileSizeInSbs = (sbNum + (1u << tileLog2) - 1) >> tileLog2;
     for (uint32_t i = 0; i < tileNum; i++) {
-        const uint32_t startSb = std::min(i * tileSizeInSbs, sbNum);
-        const uint32_t endSb = std::min(startSb + tileSizeInSbs, sbNum);
+        uint32_t startSb = std::min(i * tileSizeInSbs, sbNum);
+        uint32_t endSb = std::min(startSb + tileSizeInSbs, sbNum);
         miStarts[i] = (uint16_t)std::min(startSb << sbShift, miNum);
         sizesInSbsMinus1[i] = (uint16_t)(endSb > startSb ? endSb - startSb - 1 : 0);
     }
@@ -761,7 +761,7 @@ static inline bool BuildVideoEncodeAV1ReferenceMapping(const VideoReference* ref
             return false;
         }
 
-        const uint8_t referenceNameIndex = video::av1::GetReferenceNameIndex(reference.name);
+        uint8_t referenceNameIndex = video::av1::GetReferenceNameIndex(reference.name);
         if (reference.name == VideoAV1ReferenceName::NONE)
             continue;
 
@@ -775,7 +775,7 @@ static inline bool BuildVideoEncodeAV1ReferenceMapping(const VideoReference* ref
         mapping.refFrameIndices[referenceNameIndex] = (int8_t)reference.refFrameIndex;
     }
 
-    const uint8_t primaryReferenceIndex = video::av1::GetReferenceNameIndex(pictureDesc.primaryReferenceName);
+    uint8_t primaryReferenceIndex = video::av1::GetReferenceNameIndex(pictureDesc.primaryReferenceName);
     if (primaryReferenceIndex < VK_MAX_VIDEO_AV1_REFERENCES_PER_FRAME_KHR && mapping.referenceNameSlotIndices[primaryReferenceIndex] < 0) {
         mapping.missingPrimaryReference = true;
         return false;
@@ -844,7 +844,7 @@ static inline bool BuildVideoDecodeAV1ReferenceMapping(const VideoAV1DecodePictu
             return false;
         }
 
-        const uint8_t referenceNameIndex = video::av1::GetReferenceNameIndex(reference.name);
+        uint8_t referenceNameIndex = video::av1::GetReferenceNameIndex(reference.name);
         if (reference.name == VideoAV1ReferenceName::NONE)
             continue;
 
@@ -857,7 +857,7 @@ static inline bool BuildVideoDecodeAV1ReferenceMapping(const VideoAV1DecodePictu
         mapping.referenceNameSlotIndices[referenceNameIndex] = (int32_t)reference.slot;
     }
 
-    const uint8_t primaryReferenceIndex = video::av1::GetReferenceNameIndex(pictureDesc.primaryReferenceName);
+    uint8_t primaryReferenceIndex = video::av1::GetReferenceNameIndex(pictureDesc.primaryReferenceName);
     if (pictureDesc.primaryReferenceName == VideoAV1ReferenceName::MAX_NUM) {
         mapping.invalidName = true;
         return false;
@@ -893,10 +893,10 @@ static inline void FillVideoDecodeAV1PictureInfo(StdVideoDecodeAV1PictureInfo& i
 
     // "OrderHints[]" is indexed by reference name, "expectedFrameId[]" by reference name index ("i" in "ref_frame_idx[i]")
     FillVideoDecodeAV1OrderHints(info.OrderHints, desc);
+
     for (uint32_t i = 0; i < desc.referenceNum; i++) {
         const VideoAV1ReferenceDesc& reference = desc.references[i];
-        const uint8_t referenceNameIndex = video::av1::GetReferenceNameIndex(reference.name);
-
+        uint8_t referenceNameIndex = video::av1::GetReferenceNameIndex(reference.name);
         if (referenceNameIndex < VK_MAX_VIDEO_AV1_REFERENCES_PER_FRAME_KHR)
             info.expectedFrameId[referenceNameIndex] = reference.frameId;
     }
@@ -942,6 +942,7 @@ static inline void FillVideoDecodeAV1LoopFilter(StdVideoAV1LoopFilter& info, con
         info.update_mode_delta = desc.loopFilter->updateModeDelta;
         std::memcpy(info.loop_filter_ref_deltas, desc.loopFilter->refDeltas, sizeof(info.loop_filter_ref_deltas));
         std::memcpy(info.loop_filter_mode_deltas, desc.loopFilter->modeDeltas, sizeof(info.loop_filter_mode_deltas));
+
         return;
     }
 
@@ -1028,6 +1029,7 @@ static inline void FillVideoEncodeAV1LoopFilter(StdVideoAV1LoopFilter& info, con
         }
         std::memcpy(info.loop_filter_ref_deltas, desc->loopFilter->refDeltas, sizeof(info.loop_filter_ref_deltas));
         std::memcpy(info.loop_filter_mode_deltas, desc->loopFilter->modeDeltas, sizeof(info.loop_filter_mode_deltas));
+
         return;
     }
 
@@ -1131,11 +1133,9 @@ static inline uint8_t GetVideoH265DefaultGeneralLevelIdc(uint32_t width, uint32_
         {183, 35651584, 2139095040},
     };
 
-    const uint64_t samples = uint64_t(width) * height;
-
+    uint64_t samples = uint64_t(width) * height;
     for (const Level& level : levels) {
-        const uint64_t maxDimSquared = level.maxLumaPs * 8;
-
+        uint64_t maxDimSquared = level.maxLumaPs * 8;
         if (samples <= level.maxLumaPs && (uint64_t(width) * width) <= maxDimSquared && (uint64_t(height) * height) <= maxDimSquared && (samples * 60) <= level.maxLumaSr)
             return level.generalLevelIdc;
     }

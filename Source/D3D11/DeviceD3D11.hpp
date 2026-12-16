@@ -57,7 +57,6 @@ static inline bool IsHostCopyTextureCompatible(const TextureDesc& a, const Textu
 
 static inline uint64_t GetMipmappedSize(const TextureDesc& textureDesc) {
     bool isCompressed = textureDesc.format >= Format::BC1_RGBA_UNORM && textureDesc.format <= Format::BC7_RGBA_SRGB;
-
     uint32_t w = GetDimension(GraphicsAPI::D3D11, textureDesc, 0, 0);
     uint32_t h = GetDimension(GraphicsAPI::D3D11, textureDesc, 1, 0);
     uint32_t d = GetDimension(GraphicsAPI::D3D11, textureDesc, 2, 0);
@@ -94,7 +93,7 @@ static inline uint64_t GetMipmappedSize(const TextureDesc& textureDesc) {
 }
 
 static uint8_t QueryLatestInterface(ComPtr<ID3D11DeviceBest>& in, ComPtr<ID3D11DeviceBest>& out) {
-    static const IID versions[] = {
+    static constexpr IID versions[] = {
         __uuidof(ID3D11Device5),
         __uuidof(ID3D11Device4),
         __uuidof(ID3D11Device3),
@@ -102,7 +101,7 @@ static uint8_t QueryLatestInterface(ComPtr<ID3D11DeviceBest>& in, ComPtr<ID3D11D
         __uuidof(ID3D11Device1),
         __uuidof(ID3D11Device),
     };
-    const uint8_t n = (uint8_t)GetCountOf(versions);
+    constexpr uint8_t n = (uint8_t)GetCountOf(versions);
 
     uint8_t i = 0;
     for (; i < n; i++) {
@@ -205,7 +204,6 @@ Result DeviceD3D11::Create(const DeviceCreationDesc& desc, const DeviceCreationD
         bool isShaderAtomicsI64Supported = false;
         bool isShaderClockSupported = false;
         bool areWaveIntrinsicsSupported = false;
-
         uint32_t d3dShaderExtRegister = desc.d3dShaderExtRegister ? desc.d3dShaderExtRegister : NRI_SHADER_EXT_REGISTER;
         MaybeUnused(d3dShaderExtRegister);
 
@@ -315,7 +313,6 @@ Result DeviceD3D11::Create(const DeviceCreationDesc& desc, const DeviceCreationD
     if (desc.enableGraphicsAPIValidation) {
         ComPtr<ID3D11InfoQueue> pInfoQueue;
         HRESULT hr = m_Device->QueryInterface(&pInfoQueue);
-
         if (SUCCEEDED(hr)) {
             hr = pInfoQueue->SetBreakOnSeverity(D3D11_MESSAGE_SEVERITY_CORRUPTION, true);
             NRI_RETURN_ON_BAD_HRESULT(this, hr, "ID3D11InfoQueue::SetBreakOnSeverity");
@@ -383,10 +380,10 @@ Result DeviceD3D11::Create(const DeviceCreationDesc& desc, const DeviceCreationD
 
     // Create queues
     memset(m_Desc.adapterDesc.queueNum, 0, sizeof(m_Desc.adapterDesc.queueNum)); // patch to reflect available queues
+
     for (uint32_t i = 0; i < desc.queueFamilyNum; i++) {
         const QueueFamilyDesc& queueFamilyDesc = desc.queueFamilies[i];
         auto& queueFamily = m_QueueFamilies[(size_t)queueFamilyDesc.queueType];
-
         for (uint32_t j = 0; j < queueFamilyDesc.queueNum; j++) {
             QueueD3D11* queue = Allocate<QueueD3D11>(GetAllocationCallbacks(), *this);
             if (!queue)
@@ -731,7 +728,6 @@ void DeviceD3D11::InitializeAmdExt(AGSContext* agsContext, bool isImported) {
     AGSConfiguration config = {};
     if (!agsContext) {
         AGSReturnCode result = m_AmdExt.Initialize(AGS_CURRENT_VERSION, &config, &agsContext, &gpuInfo);
-
         if (result != AGS_SUCCESS || !agsContext) {
             NRI_REPORT_WARNING(this, "AMDAGS is disabled, because 'agsInitialize()' failed, result = %d", (int32_t)result);
             UnloadSharedLibrary(*agsLibrary);
@@ -752,8 +748,7 @@ void DeviceD3D11::GetMemoryDesc(const BufferDesc& bufferDesc, MemoryLocation mem
         return;
     }
 
-    const bool isConstantBuffer = (bufferDesc.usage & BufferUsageBits::CONSTANT) == (uint32_t)BufferUsageBits::CONSTANT;
-
+    bool isConstantBuffer = (bufferDesc.usage & BufferUsageBits::CONSTANT) == (uint32_t)BufferUsageBits::CONSTANT;
     uint32_t alignment = 65536;
     if (isConstantBuffer)
         alignment = 256;
@@ -779,7 +774,6 @@ void DeviceD3D11::GetMemoryDesc(const TextureDesc& textureDesc, MemoryLocation m
 
     bool isMultisampled = textureDesc.sampleNum > 1;
     uint64_t size = GetMipmappedSize(textureDesc);
-
     uint32_t alignment = 65536;
     if (isMultisampled)
         alignment = 4194304;
@@ -814,7 +808,7 @@ Result DeviceD3D11::AllocateSparseMemory(uint64_t size, uint64_t& offset) {
         return Result::SUCCESS;
     }
 
-    const uint64_t maxSize = (uint64_t)UINT32_MAX * SPARSE_TILE_SIZE;
+    uint64_t maxSize = (uint64_t)UINT32_MAX * SPARSE_TILE_SIZE;
     NRI_RETURN_ON_FAILURE(this, size <= (maxSize - m_SparseTilePoolSize), Result::OUT_OF_MEMORY, "The D3D11 tile pool has no address space left");
 
     if (!m_SparseTilePool) {
@@ -850,8 +844,8 @@ void DeviceD3D11::FreeSparseMemory(uint64_t offset, uint64_t size) {
     }
 
     m_FreeSparseRanges.resize(mergedNum);
-    const SparseMemoryRangeD3D11& tail = m_FreeSparseRanges.back();
 
+    const SparseMemoryRangeD3D11& tail = m_FreeSparseRanges.back();
     if ((tail.offset + tail.size) == m_SparseTilePoolSize) {
         HRESULT hr = m_ImmediateContext->ResizeTilePool(m_SparseTilePool, tail.offset);
         NRI_RETURN_VOID_ON_BAD_HRESULT(this, hr, "ID3D11DeviceContext2::ResizeTilePool");
@@ -966,6 +960,7 @@ Result DeviceD3D11::AcquireHostCopyTexture(const TextureD3D11& texture, uint32_t
 
     if (result != Result::SUCCESS) {
         Destroy(hostCopyTexture);
+
         return result;
     }
 
@@ -1062,7 +1057,6 @@ Result DeviceD3D11::UploadHostMemoryToTexture(QueueD3D11&, const UploadHostMemor
         const UploadHostMemoryToTextureDesc& firstCopyDesc = copyDescs[firstCopyIndex];
         TextureD3D11& texture = *(TextureD3D11*)firstCopyDesc.dstTexture;
         uint32_t subresource = texture.GetSubresourceIndex(firstCopyDesc.dstRegion.layerOffset, firstCopyDesc.dstRegion.mipOffset);
-
         uint32_t end = begin + 1;
         for (; end < copyDescNum; end++) {
             const UploadHostMemoryToTextureDesc& copyDesc = copyDescs[sortedIndices[end]];
@@ -1091,6 +1085,7 @@ Result DeviceD3D11::UploadHostMemoryToTexture(QueueD3D11&, const UploadHostMemor
             HRESULT hr = context->Map((ID3D11Resource*)*readbackTexture, readbackSubresource, D3D11_MAP_READ, 0, &mappedSubresource);
             if (FAILED(hr)) {
                 ReleaseHostCopyTexture(*readbackTexture);
+
                 return GetResultFromHRESULT(hr);
             }
 
@@ -1134,9 +1129,7 @@ Result DeviceD3D11::ReadbackTextureToHostMemory(QueueD3D11&, const ReadbackTextu
 
     MultiThreadProtection multiThreadProtection(*this);
     ID3D11DeviceContextBest* context = GetImmediateContext();
-
     Scratch<HostCopyReadbackD3D11> stagingItems = NRI_ALLOCATE_SCRATCH(*this, HostCopyReadbackD3D11, copyDescNum);
-
     for (uint32_t base = 0; base < copyDescNum;) {
         uint64_t stagingSize = 0;
         uint32_t stagingTextureNum = 0;
@@ -1150,11 +1143,11 @@ Result DeviceD3D11::ReadbackTextureToHostMemory(QueueD3D11&, const ReadbackTextu
             uint32_t stagingWidth = stagingItem.useBox ? stagingItem.layout.width : stagingItem.layout.mipWidth;
             uint32_t stagingHeight = stagingItem.useBox ? stagingItem.layout.height : stagingItem.layout.mipHeight;
             uint32_t stagingDepth = stagingItem.useBox ? stagingItem.layout.depth : stagingItem.layout.mipDepth;
-
             TextureDesc stagingTextureDesc = GetHostCopyTextureDesc(srcTexture, stagingWidth, stagingHeight, stagingDepth, stagingItem.subresource);
             MemoryDesc stagingMemoryDesc = {};
             GetMemoryDesc(stagingTextureDesc, MemoryLocation::HOST_READBACK, stagingMemoryDesc);
-            if (stagingTextureNum && (stagingMemoryDesc.size > MAX_CACHED_HOST_COPY_RESOURCE_SIZE || stagingSize > MAX_CACHED_HOST_COPY_RESOURCE_SIZE - stagingMemoryDesc.size))
+
+            if (stagingTextureNum && (stagingMemoryDesc.size > MAX_CACHED_HOST_COPY_RESOURCE_SIZE || stagingSize > (MAX_CACHED_HOST_COPY_RESOURCE_SIZE - stagingMemoryDesc.size)))
                 break;
 
             Result result = AcquireHostCopyTexture(srcTexture, stagingWidth, stagingHeight, stagingDepth, stagingItem.texture, stagingItem.subresource);
@@ -1260,7 +1253,6 @@ NRI_INLINE FormatSupportBits DeviceD3D11::GetFormatSupport(Format format) const 
 
     D3D11_FEATURE_DATA_FORMAT_SUPPORT formatSupport = {dxgiFormat};
     HRESULT hr = m_Device->CheckFeatureSupport(D3D11_FEATURE_FORMAT_SUPPORT, &formatSupport, sizeof(formatSupport));
-
     FormatSupportBits supportBits = FormatSupportBits::UNSUPPORTED;
     if (SUCCEEDED(hr)) {
         UPDATE_SUPPORT_BITS(0, D3D11_FORMAT_SUPPORT_SHADER_SAMPLE | D3D11_FORMAT_SUPPORT_SHADER_LOAD, FormatSupportBits::TEXTURE);
@@ -1299,7 +1291,7 @@ NRI_INLINE FormatSupportBits DeviceD3D11::GetFormatSupport(Format format) const 
             UPDATE_SUPPORT2_BITS(anyAtomics, FormatSupportBits::STORAGE_BUFFER_ATOMICS);
 
         const FormatProps& formatProps = GetFormatProps(format);
-        const bool isSparse = m_Desc.tiers.sparseResources && !formatProps.isDepth && !formatProps.isStencil && (formatSupport2.OutFormatSupport2 & D3D11_FORMAT_SUPPORT2_TILED);
+        bool isSparse = m_Desc.tiers.sparseResources && !formatProps.isDepth && !formatProps.isStencil && (formatSupport2.OutFormatSupport2 & D3D11_FORMAT_SUPPORT2_TILED);
 
         if (isSparse && (formatSupport.OutFormatSupport & D3D11_FORMAT_SUPPORT_TEXTURE2D))
             supportBits |= FormatSupportBits::SPARSE;

@@ -1,7 +1,10 @@
 // © 2021 NVIDIA Corporation
 
 static inline bool IsConstantColorReferenced(BlendFactor factor) {
-    return factor == BlendFactor::CONSTANT_COLOR || factor == BlendFactor::CONSTANT_ALPHA || factor == BlendFactor::ONE_MINUS_CONSTANT_COLOR || factor == BlendFactor::ONE_MINUS_CONSTANT_ALPHA;
+    return factor == BlendFactor::CONSTANT_COLOR
+        || factor == BlendFactor::CONSTANT_ALPHA
+        || factor == BlendFactor::ONE_MINUS_CONSTANT_COLOR
+        || factor == BlendFactor::ONE_MINUS_CONSTANT_ALPHA;
 }
 
 static void AddInputAttachmentIndicesFromSpirv(Vector<uint32_t>& inputAttachmentIndices, const ShaderDesc& shaderDesc) {
@@ -10,7 +13,7 @@ static void AddInputAttachmentIndicesFromSpirv(Vector<uint32_t>& inputAttachment
     constexpr uint32_t SPIRV_DECORATION_INPUT_ATTACHMENT_INDEX = 43;
 
     // Remove this parser only if "GraphicsPipelineDesc" provides input attachment indices or NRI requires "attachmentIndex == bindingIndex"
-    if (!(shaderDesc.stage & StageBits::FRAGMENT_SHADER) || !shaderDesc.bytecode || shaderDesc.size < 5 * sizeof(uint32_t) || (shaderDesc.size & 3))
+    if (!(shaderDesc.stage & StageBits::FRAGMENT_SHADER) || !shaderDesc.bytecode || shaderDesc.size < (5 * sizeof(uint32_t)) || (shaderDesc.size & 3))
         return;
 
     const uint32_t* code = (const uint32_t*)shaderDesc.bytecode;
@@ -23,7 +26,7 @@ static void AddInputAttachmentIndicesFromSpirv(Vector<uint32_t>& inputAttachment
         uint16_t wordCount = (uint16_t)(instruction >> 16);
         uint16_t opCode = (uint16_t)instruction;
 
-        if (!wordCount || offset + wordCount > wordNum)
+        if (!wordCount || (offset + wordCount) > wordNum)
             break;
 
         if (opCode == SPIRV_OP_DECORATE && wordCount >= 4 && code[offset + 2] == SPIRV_DECORATION_INPUT_ATTACHMENT_INDEX)
@@ -40,12 +43,12 @@ static void FillRenderPassInputAttachmentIndices(Vector<uint32_t>& inputAttachme
 
 static void FillRenderPassInputAttachmentCompatibilityIndices(Vector<uint32_t>& inputAttachmentIndices, const GraphicsPipelineDesc& graphicsPipelineDesc) {
     FillRenderPassInputAttachmentIndices(inputAttachmentIndices, graphicsPipelineDesc);
+
     if (!inputAttachmentIndices.empty())
         return;
 
     const PipelineLayoutVK& pipelineLayoutVK = *(PipelineLayoutVK*)graphicsPipelineDesc.pipelineLayout;
     const BindingInfo& bindingInfo = pipelineLayoutVK.GetBindingInfo();
-
     for (const DescriptorRangeDesc& range : bindingInfo.ranges) {
         if (range.descriptorType != DescriptorType::INPUT_ATTACHMENT)
             continue;
@@ -88,16 +91,16 @@ static bool FillPipelineRobustness(const DeviceVK& device, Robustness robustness
 }
 
 static inline void SetupDescriptorHeapShaderStages(const PipelineLayoutVK& pipelineLayout, VkPipelineShaderStageCreateInfo* stages, uint32_t stageNum, VkDescriptorSetAndBindingMappingEXT* mappings, VkShaderDescriptorSetAndBindingMappingInfoEXT* mappingInfos, DescriptorHeapMappingSamplerVK* samplers) {
-    const uint32_t mappingMaxNum = pipelineLayout.GetDescriptorHeapMappingMaxNum();
+    uint32_t mappingMaxNum = pipelineLayout.GetDescriptorHeapMappingMaxNum();
     if (!mappingMaxNum)
         return;
 
-    const uint32_t samplerMaxNum = pipelineLayout.GetDescriptorHeapSamplerMaxNum();
+    uint32_t samplerMaxNum = pipelineLayout.GetDescriptorHeapSamplerMaxNum();
     for (uint32_t i = 0; i < stageNum; i++) {
-        const uint32_t mappingOffset = i * mappingMaxNum;
-        const uint32_t samplerOffset = i * samplerMaxNum;
+        uint32_t mappingOffset = i * mappingMaxNum;
+        uint32_t samplerOffset = i * samplerMaxNum;
         DescriptorHeapMappingSamplerVK* stageSamplers = samplerMaxNum ? samplers + samplerOffset : nullptr;
-        const uint32_t mappingNum = pipelineLayout.SetupDescriptorHeapMappings((VkShaderStageFlagBits)stages[i].stage, mappings + mappingOffset, stageSamplers);
+        uint32_t mappingNum = pipelineLayout.SetupDescriptorHeapMappings((VkShaderStageFlagBits)stages[i].stage, mappings + mappingOffset, stageSamplers);
         if (!mappingNum)
             continue;
 
@@ -138,9 +141,9 @@ Result PipelineVK::Create(const GraphicsPipelineDesc& graphicsPipelineDesc) {
     }
 
     const PipelineLayoutVK& pipelineLayoutVK = *(PipelineLayoutVK*)graphicsPipelineDesc.pipelineLayout;
-    const bool isDescriptorHeap = pipelineLayoutVK.IsDescriptorHeap();
-    const uint32_t mappingMaxNum = pipelineLayoutVK.GetDescriptorHeapMappingMaxNum();
-    const uint32_t mappingSamplerMaxNum = pipelineLayoutVK.GetDescriptorHeapSamplerMaxNum();
+    bool isDescriptorHeap = pipelineLayoutVK.IsDescriptorHeap();
+    uint32_t mappingMaxNum = pipelineLayoutVK.GetDescriptorHeapMappingMaxNum();
+    uint32_t mappingSamplerMaxNum = pipelineLayoutVK.GetDescriptorHeapSamplerMaxNum();
     Scratch<VkDescriptorSetAndBindingMappingEXT> mappings = NRI_ALLOCATE_SCRATCH(m_Device, VkDescriptorSetAndBindingMappingEXT, mappingMaxNum * graphicsPipelineDesc.shaderNum);
     Scratch<VkShaderDescriptorSetAndBindingMappingInfoEXT> mappingInfos = NRI_ALLOCATE_SCRATCH(m_Device, VkShaderDescriptorSetAndBindingMappingInfoEXT, isDescriptorHeap ? graphicsPipelineDesc.shaderNum : 0);
     Scratch<DescriptorHeapMappingSamplerVK> mappingSamplers = NRI_ALLOCATE_SCRATCH(m_Device, DescriptorHeapMappingSamplerVK, mappingSamplerMaxNum * graphicsPipelineDesc.shaderNum);
@@ -151,10 +154,8 @@ Result PipelineVK::Create(const GraphicsPipelineDesc& graphicsPipelineDesc) {
     const VertexInputDesc* vi = graphicsPipelineDesc.vertexInput;
     uint32_t attributeNum = vi ? vi->attributeNum : 0u;
     uint32_t streamNum = vi ? vi->streamNum : 0u;
-
     Scratch<VkVertexInputAttributeDescription> vertexAttributeDescs = NRI_ALLOCATE_SCRATCH(m_Device, VkVertexInputAttributeDescription, attributeNum);
     Scratch<VkVertexInputBindingDescription> vertexBindingDescs = NRI_ALLOCATE_SCRATCH(m_Device, VkVertexInputBindingDescription, streamNum);
-
     Scratch<VkVertexInputBindingDivisorDescription> vertexBindingDivisors = NRI_ALLOCATE_SCRATCH(m_Device, VkVertexInputBindingDivisorDescription, streamNum);
     VkPipelineVertexInputDivisorStateCreateInfo vertexInputDivisorState = {VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_DIVISOR_STATE_CREATE_INFO};
     vertexInputDivisorState.pVertexBindingDivisors = vertexBindingDivisors;
@@ -321,13 +322,15 @@ Result PipelineVK::Create(const GraphicsPipelineDesc& graphicsPipelineDesc) {
             GetColorComponent(attachmentDesc.colorWriteMask),
         };
 
-        if (IsConstantColorReferenced(attachmentDesc.colorBlend.srcFactor) || IsConstantColorReferenced(attachmentDesc.colorBlend.dstFactor) || IsConstantColorReferenced(attachmentDesc.alphaBlend.srcFactor) || IsConstantColorReferenced(attachmentDesc.alphaBlend.dstFactor))
+        if (IsConstantColorReferenced(attachmentDesc.colorBlend.srcFactor)
+            || IsConstantColorReferenced(attachmentDesc.colorBlend.dstFactor)
+            || IsConstantColorReferenced(attachmentDesc.alphaBlend.srcFactor)
+            || IsConstantColorReferenced(attachmentDesc.alphaBlend.dstFactor))
             isConstantColorReferenced = true;
     }
 
     // Formats
     const FormatProps& depthStencilFormatProps = GetFormatProps(om.depthStencilFormat);
-
     Scratch<VkFormat> colorFormats = NRI_ALLOCATE_SCRATCH(m_Device, VkFormat, om.colorNum);
     for (uint32_t i = 0; i < om.colorNum; i++)
         colorFormats[i] = GetVkFormat(om.colors[i].format);
@@ -439,6 +442,7 @@ Result PipelineVK::Create(const GraphicsPipelineDesc& graphicsPipelineDesc) {
     };
 
     PNEXTCHAIN_SET(info.pNext);
+
     if (m_Device.m_IsSupported.dynamicRendering)
         PNEXTCHAIN_APPEND_STRUCT(pipelineRenderingCreateInfo);
 
@@ -473,7 +477,7 @@ Result PipelineVK::Create(const ComputePipelineDesc& computePipelineDesc) {
 
     const PipelineLayoutVK& pipelineLayoutVK = *(PipelineLayoutVK*)computePipelineDesc.pipelineLayout;
 
-    const VkShaderModuleCreateInfo moduleInfo = {
+    VkShaderModuleCreateInfo moduleInfo = {
         VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO,
         nullptr,
         (VkShaderModuleCreateFlags)0,
@@ -496,9 +500,9 @@ Result PipelineVK::Create(const ComputePipelineDesc& computePipelineDesc) {
         nullptr,
     };
 
-    const bool isDescriptorHeap = pipelineLayoutVK.IsDescriptorHeap();
-    const uint32_t mappingMaxNum = pipelineLayoutVK.GetDescriptorHeapMappingMaxNum();
-    const uint32_t mappingSamplerMaxNum = pipelineLayoutVK.GetDescriptorHeapSamplerMaxNum();
+    bool isDescriptorHeap = pipelineLayoutVK.IsDescriptorHeap();
+    uint32_t mappingMaxNum = pipelineLayoutVK.GetDescriptorHeapMappingMaxNum();
+    uint32_t mappingSamplerMaxNum = pipelineLayoutVK.GetDescriptorHeapSamplerMaxNum();
     Scratch<VkDescriptorSetAndBindingMappingEXT> mappings = NRI_ALLOCATE_SCRATCH(m_Device, VkDescriptorSetAndBindingMappingEXT, mappingMaxNum);
     VkShaderDescriptorSetAndBindingMappingInfoEXT mappingInfo = {VK_STRUCTURE_TYPE_SHADER_DESCRIPTOR_SET_AND_BINDING_MAPPING_INFO_EXT};
     Scratch<DescriptorHeapMappingSamplerVK> mappingSamplers = NRI_ALLOCATE_SCRATCH(m_Device, DescriptorHeapMappingSamplerVK, mappingSamplerMaxNum);
@@ -556,8 +560,7 @@ Result PipelineVK::Create(const RayTracingPipelineDesc& rayTracingPipelineDesc) 
     m_BindPoint = VK_PIPELINE_BIND_POINT_RAY_TRACING_KHR;
 
     const PipelineLayoutVK& pipelineLayoutVK = *(PipelineLayoutVK*)rayTracingPipelineDesc.pipelineLayout;
-
-    const uint32_t stageNum = rayTracingPipelineDesc.shaderLibrary->shaderNum;
+    uint32_t stageNum = rayTracingPipelineDesc.shaderLibrary->shaderNum;
     Scratch<VkPipelineShaderStageCreateInfo> stages = NRI_ALLOCATE_SCRATCH(m_Device, VkPipelineShaderStageCreateInfo, stageNum);
     Scratch<VkShaderModule> modules = NRI_ALLOCATE_SCRATCH(m_Device, VkShaderModule, stageNum);
 
@@ -575,9 +578,9 @@ Result PipelineVK::Create(const RayTracingPipelineDesc& rayTracingPipelineDesc) 
         stages[i].pName = shaderDesc.entryPointName ? shaderDesc.entryPointName : "main";
     }
 
-    const bool isDescriptorHeap = pipelineLayoutVK.IsDescriptorHeap();
-    const uint32_t mappingMaxNum = pipelineLayoutVK.GetDescriptorHeapMappingMaxNum();
-    const uint32_t mappingSamplerMaxNum = pipelineLayoutVK.GetDescriptorHeapSamplerMaxNum();
+    bool isDescriptorHeap = pipelineLayoutVK.IsDescriptorHeap();
+    uint32_t mappingMaxNum = pipelineLayoutVK.GetDescriptorHeapMappingMaxNum();
+    uint32_t mappingSamplerMaxNum = pipelineLayoutVK.GetDescriptorHeapSamplerMaxNum();
     Scratch<VkDescriptorSetAndBindingMappingEXT> mappings = NRI_ALLOCATE_SCRATCH(m_Device, VkDescriptorSetAndBindingMappingEXT, mappingMaxNum * stageNum);
     Scratch<VkShaderDescriptorSetAndBindingMappingInfoEXT> mappingInfos = NRI_ALLOCATE_SCRATCH(m_Device, VkShaderDescriptorSetAndBindingMappingInfoEXT, isDescriptorHeap ? stageNum : 0);
     Scratch<DescriptorHeapMappingSamplerVK> mappingSamplers = NRI_ALLOCATE_SCRATCH(m_Device, DescriptorHeapMappingSamplerVK, mappingSamplerMaxNum * stageNum);
@@ -597,9 +600,8 @@ Result PipelineVK::Create(const RayTracingPipelineDesc& rayTracingPipelineDesc) 
 
         for (uint32_t j = 0; j < GetCountOf(srcGroup.shaderIndices); j++) {
             if (srcGroup.shaderIndices[j]) {
-                const uint32_t index = srcGroup.shaderIndices[j] - 1;
+                uint32_t index = srcGroup.shaderIndices[j] - 1;
                 const VkPipelineShaderStageCreateInfo& stageInfo = stages[index];
-
                 switch (stageInfo.stage) {
                     case VK_SHADER_STAGE_RAYGEN_BIT_KHR:
                     case VK_SHADER_STAGE_MISS_BIT_KHR:
@@ -695,7 +697,7 @@ Result PipelineVK::Create(const PipelineVKDesc& pipelineVKDesc) {
 }
 
 Result PipelineVK::SetupShaderStage(VkPipelineShaderStageCreateInfo& stage, const ShaderDesc& shaderDesc, VkShaderModule& module) {
-    const VkShaderModuleCreateInfo moduleInfo = {
+    VkShaderModuleCreateInfo moduleInfo = {
         VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO,
         nullptr,
         (VkShaderModuleCreateFlags)0,
@@ -725,9 +727,8 @@ NRI_INLINE void PipelineVK::SetDebugName(const char* name) {
 }
 
 NRI_INLINE Result PipelineVK::WriteShaderGroupIdentifiers(uint32_t baseShaderGroupIndex, uint32_t shaderGroupNum, uint32_t dstStride, void* dst) const {
-    const size_t identifierSize = m_Device.GetDesc().shaderStage.rayTracing.shaderGroupIdentifierSize;
-    const size_t dataSize = (size_t)shaderGroupNum * identifierSize;
-
+    size_t identifierSize = m_Device.GetDesc().shaderStage.rayTracing.shaderGroupIdentifierSize;
+    size_t dataSize = (size_t)shaderGroupNum * identifierSize;
     const auto& vk = m_Device.GetDispatchTable();
     if (dstStride == identifierSize) {
         VkResult vkResult = vk.GetRayTracingShaderGroupHandlesKHR(m_Device, m_Handle, baseShaderGroupIndex, shaderGroupNum, dataSize, dst);

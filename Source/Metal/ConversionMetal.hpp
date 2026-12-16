@@ -128,10 +128,9 @@ MTL::VertexFormat nri::GetVertexFormatMetal(Format format) {
 
 // Metal Feature Set Tables (May 21, 2026): "Texture capabilities by pixel format" and "Texture buffer pixel formats" for Apple7+
 FormatSupportBits nri::GetFormatSupportMetal(MTL::Device& device, Format format) {
-    const MTL::PixelFormat pixelFormat = GetPixelFormatMetal(format);
-    const MTL::VertexFormat vertexFormat = GetVertexFormatMetal(format);
+    MTL::PixelFormat pixelFormat = GetPixelFormatMetal(format);
+    MTL::VertexFormat vertexFormat = GetVertexFormatMetal(format);
     const FormatProps& props = GetFormatProps(format);
-
     FormatSupportBits support = FormatSupportBits::UNSUPPORTED;
 
     if (vertexFormat != MTL::VertexFormatInvalid)
@@ -171,7 +170,7 @@ FormatSupportBits nri::GetFormatSupportMetal(MTL::Device& device, Format format)
     // Every ordinary and packed color format is a renderable MSAA target on Apple7+
     support |= FormatSupportBits::COLOR_ATTACHMENT | multisample;
 
-    const bool isPacked16 = props.stride == 2 && props.isPacked;
+    bool isPacked16 = props.stride == 2 && props.isPacked;
 
     if (!props.isInteger)
         support |= FormatSupportBits::BLEND;

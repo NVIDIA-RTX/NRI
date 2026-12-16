@@ -29,8 +29,8 @@ static VkVideoCodecOperationFlagBitsKHR GetVideoCodecOperation(const VideoSessio
 }
 
 static inline bool IsVideoCodecOperationSupported(const DeviceVK& device, const VideoSessionDesc& videoSessionDesc, VkVideoCodecOperationFlagBitsKHR operation) {
-    const bool decode = videoSessionDesc.type == VideoSessionType::DECODE;
-    const bool encode = videoSessionDesc.type == VideoSessionType::ENCODE;
+    bool decode = videoSessionDesc.type == VideoSessionType::DECODE;
+    bool encode = videoSessionDesc.type == VideoSessionType::ENCODE;
 
     return (device.GetVideoCodecOperations(decode, encode) & operation) != 0;
 }
@@ -171,12 +171,19 @@ static Result IsVideoFormatSupported(DeviceVK& device, const VideoSessionDesc& v
     if (vkResult == VK_INCOMPLETE)
         return Result::FAILURE;
 
-    const VkFormat format = GetVkFormat(videoSessionDesc.format);
+    VkFormat format = GetVkFormat(videoSessionDesc.format);
     for (uint32_t i = 0; i < formatNum; i++) {
         const VkVideoFormatPropertiesKHR& properties = formats[i];
         const VkComponentMapping& components = properties.componentMapping;
-        bool isIdentityMapping = components.r == VK_COMPONENT_SWIZZLE_IDENTITY && components.g == VK_COMPONENT_SWIZZLE_IDENTITY && components.b == VK_COMPONENT_SWIZZLE_IDENTITY && components.a == VK_COMPONENT_SWIZZLE_IDENTITY;
-        if (properties.format == format && properties.imageType == VK_IMAGE_TYPE_2D && properties.imageTiling == VK_IMAGE_TILING_OPTIMAL && (properties.imageUsageFlags & formatInfo.imageUsage) == formatInfo.imageUsage && isIdentityMapping) {
+        bool isIdentityMapping = components.r == VK_COMPONENT_SWIZZLE_IDENTITY
+            && components.g == VK_COMPONENT_SWIZZLE_IDENTITY
+            && components.b == VK_COMPONENT_SWIZZLE_IDENTITY
+            && components.a == VK_COMPONENT_SWIZZLE_IDENTITY;
+        if (properties.format == format
+            && properties.imageType == VK_IMAGE_TYPE_2D
+            && properties.imageTiling == VK_IMAGE_TILING_OPTIMAL
+            && (properties.imageUsageFlags & formatInfo.imageUsage) == formatInfo.imageUsage
+            && isIdentityMapping) {
             isSupported = true;
             break;
         }
@@ -186,12 +193,13 @@ static Result IsVideoFormatSupported(DeviceVK& device, const VideoSessionDesc& v
 }
 
 static inline void FillVideoEncodeFeedback(VideoEncodeFeedback& feedback, const uint64_t* queryResult) {
+    int64_t status = (int64_t)queryResult[2];
+
     feedback = {};
     feedback.encodedBitstreamOffset = queryResult[0];
     feedback.encodedBitstreamWrittenBytes = queryResult[1];
     feedback.writtenSubregionNum = 1;
 
-    const int64_t status = (int64_t)queryResult[2];
     if (status < 0)
         feedback.errorFlags = (uint64_t)status;
     else if (status != VK_QUERY_RESULT_STATUS_COMPLETE_KHR)
@@ -199,7 +207,7 @@ static inline void FillVideoEncodeFeedback(VideoEncodeFeedback& feedback, const 
 }
 
 static Result GetVideoCapabilities(DeviceVK& deviceVK, const VideoSessionDesc& videoSessionDesc, VideoCapabilities& videoCapabilities) {
-    const VkVideoCodecOperationFlagBitsKHR operation = GetVideoCodecOperation(videoSessionDesc);
+    VkVideoCodecOperationFlagBitsKHR operation = GetVideoCodecOperation(videoSessionDesc);
     if (!operation || !IsVideoCodecOperationSupported(deviceVK, videoSessionDesc, operation))
         return Result::UNSUPPORTED;
 
@@ -266,16 +274,14 @@ static Result GetVideoCapabilities(DeviceVK& deviceVK, const VideoSessionDesc& v
     }
 
     const auto& vk = deviceVK.GetDispatchTable();
-
     VkResult vkResult = vk.GetPhysicalDeviceVideoCapabilitiesKHR(deviceVK, &profile, &capabilities);
     NRI_RETURN_ON_BAD_VKRESULT(&deviceVK, vkResult, "vkGetPhysicalDeviceVideoCapabilitiesKHR");
 
     // Output/input ("VIDEO_OUTPUT_ONLY") and DPB ("VIDEO_REFERENCE_ONLY") textures are checked separately, the combined usage ("VIDEO_DECODE" or "VIDEO_ENCODE" alone) too.
     // Decode: coincide mode needs the combined usage, distinct mode the separate ones. Encode: either is enough
-    const bool isDecode = videoSessionDesc.type == VideoSessionType::DECODE;
-    const VkImageUsageFlags outputUsage = isDecode ? VK_IMAGE_USAGE_VIDEO_DECODE_DST_BIT_KHR : VK_IMAGE_USAGE_VIDEO_ENCODE_SRC_BIT_KHR;
-    const VkImageUsageFlags dpbUsage = isDecode ? VK_IMAGE_USAGE_VIDEO_DECODE_DPB_BIT_KHR : VK_IMAGE_USAGE_VIDEO_ENCODE_DPB_BIT_KHR;
-
+    bool isDecode = videoSessionDesc.type == VideoSessionType::DECODE;
+    VkImageUsageFlags outputUsage = isDecode ? VK_IMAGE_USAGE_VIDEO_DECODE_DST_BIT_KHR : VK_IMAGE_USAGE_VIDEO_ENCODE_SRC_BIT_KHR;
+    VkImageUsageFlags dpbUsage = isDecode ? VK_IMAGE_USAGE_VIDEO_DECODE_DPB_BIT_KHR : VK_IMAGE_USAGE_VIDEO_ENCODE_DPB_BIT_KHR;
     bool isOutputSupported = false;
     Result result = IsVideoFormatSupported(deviceVK, videoSessionDesc, profile, outputUsage, isOutputSupported);
     if (result != Result::SUCCESS)
@@ -320,7 +326,7 @@ static Result GetVideoCapabilities(DeviceVK& deviceVK, const VideoSessionDesc& v
         videoCapabilities.encodeFeedbackResolveRequired = true;
     }
 
-    const bool isExtentSupported = videoSessionDesc.width >= videoCapabilities.widthMin
+    bool isExtentSupported = videoSessionDesc.width >= videoCapabilities.widthMin
         && videoSessionDesc.height >= videoCapabilities.heightMin
         && videoSessionDesc.width <= videoCapabilities.widthMax
         && videoSessionDesc.height <= videoCapabilities.heightMax;
@@ -338,7 +344,7 @@ static Result GetVideoAV1Capabilities(DeviceVK& deviceVK, const VideoSessionDesc
     if (genericResult != Result::SUCCESS)
         return genericResult;
 
-    const VkVideoCodecOperationFlagBitsKHR operation = GetVideoCodecOperation(videoSessionDesc);
+    VkVideoCodecOperationFlagBitsKHR operation = GetVideoCodecOperation(videoSessionDesc);
     if (!operation)
         return Result::UNSUPPORTED;
 
@@ -436,14 +442,14 @@ NRI_INLINE Result VideoSessionVK::GetEncodeFeedback(BufferVK& resolvedMetadataRe
         return Result::UNSUPPORTED;
 
     constexpr uint64_t queryPayloadSize = sizeof(uint32_t);
-    const uint64_t queryPayloadOffset = resolvedMetadataOffset + sizeof(VideoEncodeFeedback);
+    uint64_t queryPayloadOffset = resolvedMetadataOffset + sizeof(VideoEncodeFeedback);
     NRI_CHECK(resolvedMetadataReadback.GetMappedMemory(), "'resolvedMetadataReadback' must be CPU-visible");
 
     const uint8_t* queryPayload = (const uint8_t*)resolvedMetadataReadback.Map(queryPayloadOffset, queryPayloadSize);
     if (!queryPayload)
         return Result::FAILURE;
 
-    const uint32_t queryIndex = *(const uint32_t*)queryPayload;
+    uint32_t queryIndex = *(const uint32_t*)queryPayload;
     if (queryIndex >= VIDEO_ENCODE_FEEDBACK_QUERY_NUM)
         return Result::FAILURE;
 
@@ -493,7 +499,7 @@ Result VideoSessionVK::Create(const VideoSessionDesc& videoSessionDesc) {
     }
 
     Queue* queue = nullptr;
-    const QueueType queueType = videoSessionDesc.type == VideoSessionType::DECODE ? QueueType::VIDEO_DECODE : QueueType::VIDEO_ENCODE;
+    QueueType queueType = videoSessionDesc.type == VideoSessionType::DECODE ? QueueType::VIDEO_DECODE : QueueType::VIDEO_ENCODE;
     Result result = m_Device.GetQueue(queueType, 0, queue);
     if (result != Result::SUCCESS) {
         NRI_REPORT_ERROR(&m_Device, "Failed to get Vulkan video queue for codec operation 0x%X", operation);
@@ -604,7 +610,9 @@ Result VideoSessionVK::Create(const VideoSessionDesc& videoSessionDesc) {
         }
     }
 
-    if (videoSessionDesc.width < capabilities.minCodedExtent.width || videoSessionDesc.height < capabilities.minCodedExtent.height || videoSessionDesc.width > capabilities.maxCodedExtent.width
+    if (videoSessionDesc.width < capabilities.minCodedExtent.width
+        || videoSessionDesc.height < capabilities.minCodedExtent.height
+        || videoSessionDesc.width > capabilities.maxCodedExtent.width
         || videoSessionDesc.height > capabilities.maxCodedExtent.height) {
         NRI_REPORT_ERROR(&m_Device, "Vulkan video coded extent %ux%u is outside supported range %ux%u..%ux%u", videoSessionDesc.width, videoSessionDesc.height, capabilities.minCodedExtent.width,
             capabilities.minCodedExtent.height, capabilities.maxCodedExtent.width, capabilities.maxCodedExtent.height);
@@ -615,8 +623,8 @@ Result VideoSessionVK::Create(const VideoSessionDesc& videoSessionDesc) {
     m_BitstreamSizeAlignment = (uint32_t)std::max<VkDeviceSize>(capabilities.minBitstreamBufferSizeAlignment, 1);
 
     VkVideoSessionCreateInfoKHR createInfo = {VK_STRUCTURE_TYPE_VIDEO_SESSION_CREATE_INFO_KHR};
-    const uint32_t maxActiveReferencePictures = std::min(videoSessionDesc.maxReferenceNum, capabilities.maxActiveReferencePictures);
-    const uint32_t maxDpbSlots = videoSessionDesc.maxReferenceNum ? std::min(videoSessionDesc.maxReferenceNum + 1u, capabilities.maxDpbSlots) : 0;
+    uint32_t maxActiveReferencePictures = std::min(videoSessionDesc.maxReferenceNum, capabilities.maxActiveReferencePictures);
+    uint32_t maxDpbSlots = videoSessionDesc.maxReferenceNum ? std::min(videoSessionDesc.maxReferenceNum + 1u, capabilities.maxDpbSlots) : 0;
     createInfo.queueFamilyIndex = ((QueueVK*)queue)->GetFamilyIndex();
     createInfo.pVideoProfile = &profile;
     createInfo.pictureFormat = GetVkFormat(videoSessionDesc.format);
@@ -663,6 +671,7 @@ Result VideoSessionVK::Create(const VideoSessionDesc& videoSessionDesc) {
     NRI_RETURN_ON_BAD_VKRESULT(&m_Device, vkResult, "vkGetVideoSessionMemoryRequirementsKHR");
 
     m_Memory.resize(memoryRequirementNum);
+
     Scratch<VkBindVideoSessionMemoryInfoKHR> bindInfos = NRI_ALLOCATE_SCRATCH(m_Device, VkBindVideoSessionMemoryInfoKHR, memoryRequirementNum);
     for (uint32_t i = 0; i < memoryRequirementNum; i++) {
         uint32_t memoryTypeIndex = 0;

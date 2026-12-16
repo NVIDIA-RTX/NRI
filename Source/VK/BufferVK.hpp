@@ -146,7 +146,7 @@ Result BufferVK::AllocateAndBindMemory(MemoryLocation memoryLocation, float prio
 
         // Use "vmaCreateBuffer()" so VMA sees the video usage flags before allocating. Generic
         // "vmaAllocateMemory()" lacks buffer usage context and can select a block with
-        // buffer-device-address allocation flags, which video bitstream buffers do not need.
+        // buffer-device-address allocation flags, which video bitstream buffers do not need
         VmaAllocationCreateInfo allocationCreateInfo = {};
         allocationCreateInfo.flags = VMA_ALLOCATION_CREATE_STRATEGY_MIN_MEMORY_BIT | VMA_ALLOCATION_CREATE_DEDICATED_MEMORY_BIT;
         allocationCreateInfo.flags |= IsHostVisibleMemory(memoryTypeInfo.location) ? VMA_ALLOCATION_CREATE_MAPPED_BIT : 0;
@@ -158,7 +158,6 @@ Result BufferVK::AllocateAndBindMemory(MemoryLocation memoryLocation, float prio
         VkBuffer handle = VK_NULL_HANDLE;
         VmaAllocation allocation = nullptr;
         VmaAllocationInfo allocationInfo = {};
-
         VkResult vkResult = vmaCreateBuffer(m_Device.GetVma(), &info, &allocationCreateInfo, &handle, &allocation, &allocationInfo);
         NRI_RETURN_ON_BAD_VKRESULT(&m_Device, vkResult, "vmaCreateBuffer");
 
@@ -282,6 +281,7 @@ void BufferVK::FillCreateInfo(VkBufferCreateInfo& info) const {
 
 void BufferVK::GetMemoryDesc(MemoryLocation memoryLocation, MemoryDesc& memoryDesc) const {
     VkMemoryDedicatedRequirements dedicatedRequirements = {VK_STRUCTURE_TYPE_MEMORY_DEDICATED_REQUIREMENTS};
+    const auto& vk = m_Device.GetDispatchTable();
 
     VkMemoryRequirements2 requirements = {VK_STRUCTURE_TYPE_MEMORY_REQUIREMENTS_2};
     requirements.pNext = &dedicatedRequirements;
@@ -289,7 +289,6 @@ void BufferVK::GetMemoryDesc(MemoryLocation memoryLocation, MemoryDesc& memoryDe
     VkBufferMemoryRequirementsInfo2 bufferMemoryRequirements = {VK_STRUCTURE_TYPE_BUFFER_MEMORY_REQUIREMENTS_INFO_2};
     bufferMemoryRequirements.buffer = m_Handle;
 
-    const auto& vk = m_Device.GetDispatchTable();
     vk.GetBufferMemoryRequirements2(m_Device, &bufferMemoryRequirements, &requirements);
 
     requirements.memoryRequirements.alignment = std::max(requirements.memoryRequirements.alignment, m_MemoryAlignment);
@@ -310,7 +309,6 @@ Result BufferVK::FlushMappedRange(uint64_t offset, uint64_t size) {
         vkResult = vmaFlushAllocation(m_Device.GetVma(), m_VmaAllocation, offset, size);
     else {
         VkMappedMemoryRange memoryRange = GetNonCoherentMappedMemoryRange(offset, size);
-
         const auto& vk = m_Device.GetDispatchTable();
         vkResult = vk.FlushMappedMemoryRanges(m_Device, 1, &memoryRange);
     }
@@ -353,7 +351,6 @@ NRI_INLINE void* BufferVK::Map(uint64_t offset, uint64_t size) {
             vkResult = vmaInvalidateAllocation(m_Device.GetVma(), m_VmaAllocation, offset, size);
         else {
             VkMappedMemoryRange memoryRange = GetNonCoherentMappedMemoryRange(offset, size);
-
             const auto& vk = m_Device.GetDispatchTable();
             vkResult = vk.InvalidateMappedMemoryRanges(m_Device, 1, &memoryRange);
         }
@@ -361,6 +358,7 @@ NRI_INLINE void* BufferVK::Map(uint64_t offset, uint64_t size) {
         if (vkResult < 0) {
             Result result = GetResultFromVkResult(vkResult);
             m_Device.ReportMessage(Message::ERROR, result, __FILE__, __LINE__, "vkInvalidateMappedMemoryRanges(): failed, result = 0x%08X (%d)!", vkResult, vkResult);
+
             return nullptr;
         }
     }

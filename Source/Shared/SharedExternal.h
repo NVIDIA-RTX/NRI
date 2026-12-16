@@ -228,6 +228,7 @@ struct ComPtr {
     inline T** operator&() {
         // Overwriting a live pointer would leak its reference. Use "GetInterface()" for direct access
         assert(m_ComPtr == nullptr);
+
         return &m_ComPtr;
     }
 
@@ -388,6 +389,7 @@ public:
 
     inline T& operator[](size_t i) const {
         assert(i < m_Num);
+
         return m_Mem[i];
     }
 
@@ -420,10 +422,12 @@ static inline void NRI_CALL DestroySharedHandle(SharedHandle& sharedHandle) {
         case SharedHandleType::D3D12_RESOURCE:
         case SharedHandleType::D3D12_FENCE:
             CloseHandle((HANDLE)sharedHandle.handle);
+
             break;
 #else
         case SharedHandleType::OPAQUE_FD:
             close((int)(intptr_t)sharedHandle.handle);
+
             break;
 #endif
         default:
@@ -444,7 +448,6 @@ constexpr uint64_t FNV_PRIME = 0x100000001B3ull;
 
 static inline uint64_t Fnv1a64(uint64_t hash, const void* data, size_t size) {
     const uint8_t* bytes = (const uint8_t*)data;
-
     for (size_t i = 0; i < size; i++) {
         hash ^= bytes[i];
         hash *= FNV_PRIME;
@@ -457,10 +460,10 @@ static inline void CopyTextureData(void* dstData, uint64_t dstRowPitch, uint64_t
     uint8_t* dst = (uint8_t*)dstData;
     const uint8_t* src = (const uint8_t*)srcData;
     uint64_t sliceSize = rowSize * rowNum;
-
     if (dstRowPitch == rowSize && srcRowPitch == rowSize) {
         if (dstSlicePitch == sliceSize && srcSlicePitch == sliceSize) {
             memcpy(dst, src, (size_t)(sliceSize * sliceNum));
+
             return;
         }
 
@@ -508,8 +511,8 @@ static inline T* Allocate(const AllocationCallbacks& allocationCallbacks, Args&&
 template <typename T>
 static inline void Destroy(const AllocationCallbacks& allocationCallbacks, T* object) {
     if (object) {
-        // FIXED BY AI: Preserve callbacks before destruction invalidates object-backed references.
-        const AllocationCallbacks allocationCallbacksCopy = allocationCallbacks;
+        // Preserve callbacks before destruction invalidates object-backed references
+        AllocationCallbacks allocationCallbacksCopy = allocationCallbacks;
         object->~T();
         allocationCallbacksCopy.Free(allocationCallbacksCopy.userArg, object);
     }
@@ -693,6 +696,7 @@ static inline void GetTextureRegionRowLayout(GraphicsAPI api, const TextureDesc&
     uint32_t blockWidth = 0;
     uint32_t blockHeight = 0;
     GetPlaneLayout(textureDesc.format, region.planes, stride, blockWidth, blockHeight);
+
     uint32_t planeDivisor = GetPlaneDivisor(textureDesc.format, region.planes);
 
     // Buffer transfers use full-image coordinates, while each row stores only the selected plane
@@ -805,7 +809,11 @@ void ConvertWcharToChar(const wchar_t* in, char* out, size_t outLen);
 struct DeviceBase;
 
 static inline Result GetDisplayRefreshInfoResult(const DisplayRefreshInfo& info) {
-    if (info.nominalRefreshRate || info.minRefreshRate || info.maxRefreshRate || info.refreshMode != DisplayRefreshMode::UNKNOWN || info.variableRefreshSupport != VariableRefreshSupport::UNKNOWN)
+    if (info.nominalRefreshRate
+        || info.minRefreshRate
+        || info.maxRefreshRate
+        || info.refreshMode != DisplayRefreshMode::UNKNOWN
+        || info.variableRefreshSupport != VariableRefreshSupport::UNKNOWN)
         return Result::SUCCESS;
 
     return Result::UNSUPPORTED;
@@ -866,7 +874,7 @@ static inline QueueType TrySelectPreferredQueueType(const QueueFamilyProps& prop
     constexpr uint32_t MAX_MINOR_SCORE = 11;
     constexpr uint32_t PREFERENCE_SCORE = ((QUEUE_COUNT_CAP * QUEUE_COUNT_WEIGHT + MAX_MINOR_SCORE) / 1000 + 1) * 1000;
     constexpr uint32_t MAJOR_SCORE = PREFERENCE_SCORE * 2;
-    const uint32_t queueCountScore = QUEUE_COUNT_WEIGHT * std::min(props.queueCount, QUEUE_COUNT_CAP);
+    uint32_t queueCountScore = QUEUE_COUNT_WEIGHT * std::min(props.queueCount, QUEUE_COUNT_CAP);
 
     { // Prefer graphics+compute, then more queues, then other features
         // Graphics queues support transfers even if Vulkan omits "VK_QUEUE_TRANSFER_BIT"

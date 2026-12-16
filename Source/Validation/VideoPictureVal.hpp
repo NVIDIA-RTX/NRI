@@ -27,7 +27,7 @@ NRI_INLINE VideoPictureUsage VideoPictureVal::GetUsage() const {
 
 NRI_INLINE bool VideoPictureVal::IsCompatibleWith(const VideoSessionDesc& sessionDesc) const {
     // VK: the film grain capability is part of the decode video profile of textures and sessions (encode profiles don't have it)
-    const bool isFilmGrainCompatible = sessionDesc.type != VideoSessionType::DECODE || m_IsAV1FilmGrain == sessionDesc.av1FilmGrain;
+    bool isFilmGrainCompatible = sessionDesc.type != VideoSessionType::DECODE || m_IsAV1FilmGrain == sessionDesc.av1FilmGrain;
 
     return m_Codec == sessionDesc.codec && isFilmGrainCompatible && IsVideoPictureCompatibleWithSession(m_Format, m_Width, m_Height, sessionDesc);
 }

@@ -24,8 +24,8 @@ static inline bool IsFormatReinterpretable(Format format, TextureUsageBits usage
 }
 
 MTL::TextureDescriptor* TextureMetal::NewNativeDesc(MemoryLocation location) const {
-    const Dim_t layerNum = std::max(m_Desc.layerNum, (Dim_t)1);
-    const Sample_t sampleNum = std::max(m_Desc.sampleNum, (Sample_t)1);
+    Dim_t layerNum = std::max(m_Desc.layerNum, (Dim_t)1);
+    Sample_t sampleNum = std::max(m_Desc.sampleNum, (Sample_t)1);
 
     // Converter maps 1D textures to height-one 2D textures. This also preserves NRI mipmaps, which Metal's native 1D textures can't represent
     MTL::TextureType type = MTL::TextureType2D;
@@ -141,6 +141,7 @@ Result TextureMetal::Create(const TextureMetalDesc& desc) {
 
 Result TextureMetal::Bind(MemoryMetal& memory, uint64_t offset) {
     Release();
+
     MTL::TextureDescriptor* desc = NewNativeDesc(memory.GetLocation());
     m_Texture = memory.GetNativeObject()->newTexture(desc, (NS::UInteger)offset);
     desc->release();

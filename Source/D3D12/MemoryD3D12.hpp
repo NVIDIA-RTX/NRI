@@ -2,7 +2,6 @@
 
 Result MemoryD3D12::Create(const AllocateMemoryDesc& allocateMemoryDesc) {
     MemoryTypeInfo memoryTypeInfo = Unpack(allocateMemoryDesc.type);
-
     D3D12_HEAP_FLAGS heapFlags = (D3D12_HEAP_FLAGS)memoryTypeInfo.heapFlags;
     if (!m_Device.IsMemoryZeroInitializationEnabled())
         heapFlags |= D3D12_HEAP_FLAG_CREATE_NOT_ZEROED;

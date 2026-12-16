@@ -59,9 +59,7 @@ struct DescriptorVal final : public ObjectVal {
     }
 
     inline bool IsShaderResourceStorage() const {
-        return m_Type == DescriptorTypeExt::STORAGE_TEXTURE
-            || m_Type == DescriptorTypeExt::STORAGE_BUFFER
-            || m_Type == DescriptorTypeExt::STORAGE_STRUCTURED_BUFFER;
+        return m_Type == DescriptorTypeExt::STORAGE_TEXTURE || m_Type == DescriptorTypeExt::STORAGE_BUFFER || m_Type == DescriptorTypeExt::STORAGE_STRUCTURED_BUFFER;
     }
 
     inline bool IsColorAttachment() const {
@@ -77,8 +75,7 @@ struct DescriptorVal final : public ObjectVal {
     }
 
     inline bool IsAttachment() const {
-        return m_Type == DescriptorTypeExt::COLOR_ATTACHMENT
-            || m_Type == DescriptorTypeExt::DEPTH_STENCIL_ATTACHMENT;
+        return m_Type == DescriptorTypeExt::COLOR_ATTACHMENT || m_Type == DescriptorTypeExt::DEPTH_STENCIL_ATTACHMENT;
     }
 
     inline Format GetFormat() const {

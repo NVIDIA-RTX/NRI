@@ -1,7 +1,7 @@
 // © 2021 NVIDIA Corporation
 
 static uint8_t QueryLatestInterface(ComPtr<ID3D12GraphicsCommandList>& in, ComPtr<ID3D12GraphicsCommandListBest>& out) {
-    static const IID versions[] = {
+    static constexpr IID versions[] = {
 #if NRI_ENABLE_AGILITY_SDK_SUPPORT
         __uuidof(ID3D12GraphicsCommandList12),
         __uuidof(ID3D12GraphicsCommandList11),
@@ -19,7 +19,7 @@ static uint8_t QueryLatestInterface(ComPtr<ID3D12GraphicsCommandList>& in, ComPt
         __uuidof(ID3D12GraphicsCommandList1),
         __uuidof(ID3D12GraphicsCommandList),
     };
-    const uint8_t n = (uint8_t)GetCountOf(versions);
+    constexpr uint8_t n = (uint8_t)GetCountOf(versions);
 
     uint8_t i = 0;
     for (; i < n; i++) {
@@ -34,7 +34,7 @@ static uint8_t QueryLatestInterface(ComPtr<ID3D12GraphicsCommandList>& in, ComPt
 }
 
 static uint8_t QueryLatestInterface(ComPtr<ID3D12VideoDecodeCommandList>& in, ComPtr<ID3D12VideoDecodeCommandListBest>& out) {
-    static const IID versions[] = {
+    static constexpr IID versions[] = {
 #if NRI_ENABLE_AGILITY_SDK_SUPPORT
         __uuidof(ID3D12VideoDecodeCommandList4),
         __uuidof(ID3D12VideoDecodeCommandList3),
@@ -44,7 +44,7 @@ static uint8_t QueryLatestInterface(ComPtr<ID3D12VideoDecodeCommandList>& in, Co
         __uuidof(ID3D12VideoDecodeCommandList1),
         __uuidof(ID3D12VideoDecodeCommandList),
     };
-    const uint8_t n = (uint8_t)GetCountOf(versions);
+    constexpr uint8_t n = (uint8_t)GetCountOf(versions);
 
     uint8_t i = 0;
     for (; i < n; i++) {
@@ -59,7 +59,7 @@ static uint8_t QueryLatestInterface(ComPtr<ID3D12VideoDecodeCommandList>& in, Co
 }
 
 static uint8_t QueryLatestInterface(ComPtr<ID3D12VideoEncodeCommandList>& in, ComPtr<ID3D12VideoEncodeCommandListBest>& out) {
-    static const IID versions[] = {
+    static constexpr IID versions[] = {
 #if NRI_ENABLE_AGILITY_SDK_SUPPORT
         __uuidof(ID3D12VideoEncodeCommandList5),
         __uuidof(ID3D12VideoEncodeCommandList4),
@@ -70,7 +70,7 @@ static uint8_t QueryLatestInterface(ComPtr<ID3D12VideoEncodeCommandList>& in, Co
         __uuidof(ID3D12VideoEncodeCommandList1),
         __uuidof(ID3D12VideoEncodeCommandList),
     };
-    const uint8_t n = (uint8_t)GetCountOf(versions);
+    constexpr uint8_t n = (uint8_t)GetCountOf(versions);
 
     uint8_t i = 0;
     for (; i < n; i++) {
@@ -94,7 +94,6 @@ static inline AccessLayoutStage GetResolveAttachmentState(AccessLayoutStage stat
     const FormatProps& formatProps = GetFormatProps(format);
     bool isDepthStencil = formatProps.isDepth || formatProps.isStencil;
     bool isReadOnly = (planes & PlaneBits::STENCIL) ? IsStencilReadOnly(state.layout) : IsDepthReadOnly(state.layout);
-
     if (!isDepthStencil) {
         state.access = AccessBits::COLOR_ATTACHMENT;
         state.stages = StageBits::COLOR_ATTACHMENT;
@@ -303,8 +302,7 @@ static inline D3D12_BARRIER_ACCESS GetBarrierAccessFlags(const AccessStage& stat
 }
 
 static inline D3D12_BARRIER_SYNC FixClearBarrierSync(D3D12_BARRIER_SYNC sync, D3D12_BARRIER_ACCESS access) {
-    if ((sync & D3D12_BARRIER_SYNC_CLEAR_UNORDERED_ACCESS_VIEW) &&
-        (access == D3D12_BARRIER_ACCESS_COMMON || access == D3D12_BARRIER_ACCESS_NO_ACCESS))
+    if ((sync & D3D12_BARRIER_SYNC_CLEAR_UNORDERED_ACCESS_VIEW) && (access == D3D12_BARRIER_ACCESS_COMMON || access == D3D12_BARRIER_ACCESS_NO_ACCESS))
         return D3D12_BARRIER_SYNC_ALL;
 
     return sync;
@@ -316,9 +314,9 @@ struct BufferBarrierScope {
 };
 
 static inline BufferBarrierScope GetBufferBarrierScope(D3D12_RESOURCE_FLAGS resourceFlags, const AccessStage& state, bool isAfter) {
-    const D3D12_BARRIER_SYNC sync = GetBarrierSyncFlags(state.stages, state.access);
+    D3D12_BARRIER_SYNC sync = GetBarrierSyncFlags(state.stages, state.access);
     if (state.access != AccessBits::NONE || state.stages == StageBits::NONE) {
-        const D3D12_BARRIER_ACCESS access = GetBarrierAccessFlags(state.access);
+        D3D12_BARRIER_ACCESS access = GetBarrierAccessFlags(state.access);
         return {FixClearBarrierSync(sync, access), access};
     }
 
@@ -335,8 +333,8 @@ static inline BufferBarrierScope GetBufferBarrierScope(D3D12_RESOURCE_FLAGS reso
         return {D3D12_BARRIER_SYNC_ALL, access};
     }
 
-    const bool canClear = (resourceFlags & D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS) != 0;
-    const D3D12_BARRIER_ACCESS access = GetBarrierAccessFlags(state, canClear);
+    bool canClear = (resourceFlags & D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS) != 0;
+    D3D12_BARRIER_ACCESS access = GetBarrierAccessFlags(state, canClear);
 
     // A copy can read stale data after a barrier with "SYNC_COPY" and "COMMON"
     if (isAfter && state.stages == StageBits::COPY && access == D3D12_BARRIER_ACCESS_COMMON)
@@ -476,9 +474,8 @@ static inline void SetTransitionResourceBarrier(ID3D12Resource* resource, D3D12_
 }
 
 static uint32_t AddResourceBarrier(D3D12_COMMAND_LIST_TYPE commandListType, ID3D12Resource* resource, AccessBits before, AccessBits after, D3D12_RESOURCE_BARRIER& resourceBarrier, uint32_t subresource) {
-    const D3D12_RESOURCE_STATES resourceStateBefore = GetResourceStates(before, commandListType);
-    const D3D12_RESOURCE_STATES resourceStateAfter = GetResourceStates(after, commandListType);
-
+    D3D12_RESOURCE_STATES resourceStateBefore = GetResourceStates(before, commandListType);
+    D3D12_RESOURCE_STATES resourceStateAfter = GetResourceStates(after, commandListType);
     if (resourceStateBefore == resourceStateAfter) {
         if (resourceStateBefore != D3D12_RESOURCE_STATE_UNORDERED_ACCESS)
             return 0;
@@ -493,9 +490,8 @@ static uint32_t AddResourceBarrier(D3D12_COMMAND_LIST_TYPE commandListType, ID3D
 }
 
 static inline uint32_t AddVideoBufferResourceBarriers(D3D12_COMMAND_LIST_TYPE commandListType, ID3D12Resource* resource, AccessBits before, AccessBits after, D3D12_RESOURCE_BARRIER* resourceBarriers, uint32_t subresource) {
-    const D3D12_RESOURCE_STATES resourceStateBefore = GetResourceStates(before, commandListType);
-    const D3D12_RESOURCE_STATES resourceStateAfter = GetResourceStates(after, commandListType);
-
+    D3D12_RESOURCE_STATES resourceStateBefore = GetResourceStates(before, commandListType);
+    D3D12_RESOURCE_STATES resourceStateAfter = GetResourceStates(after, commandListType);
     if (resourceStateBefore == resourceStateAfter && HasVideoResourceState(resourceStateBefore)) {
         SetTransitionResourceBarrier(resource, resourceStateBefore, D3D12_RESOURCE_STATE_COMMON, resourceBarriers[0], subresource);
         SetTransitionResourceBarrier(resource, D3D12_RESOURCE_STATE_COMMON, resourceStateAfter, resourceBarriers[1], subresource);
@@ -512,8 +508,8 @@ static inline bool HasVideoBufferUsage(BufferUsageBits usage) {
 
 static inline uint32_t GetLegacyBarrierPlaneNum(Format format, PlaneBits planes) {
     // Multi-planar YUV: "ALL", "COLOR" or "PLANE_0 | PLANE_1" requires a transition per plane subresource
-    const bool isMultiPlanar = format == Format::NV12_UNORM || format == Format::P010_UNORM || format == Format::P016_UNORM;
-    const bool isAllPlanes = planes == PlaneBits::ALL || (planes & PlaneBits::COLOR) || ((planes & PlaneBits::PLANE_0) && (planes & PlaneBits::PLANE_1));
+    bool isMultiPlanar = format == Format::NV12_UNORM || format == Format::P010_UNORM || format == Format::P016_UNORM;
+    bool isAllPlanes = planes == PlaneBits::ALL || (planes & PlaneBits::COLOR) || ((planes & PlaneBits::PLANE_0) && (planes & PlaneBits::PLANE_1));
 
     return (isMultiPlanar && isAllPlanes) ? 2 : 1;
 }
@@ -531,9 +527,10 @@ static inline void ConvertRects(const Rect* in, uint32_t rectNum, D3D12_RECT* ou
 static inline void FillResolveBarrier(bool isSource, DescriptorD3D12& descriptor, PlaneBits planeBits, D3D12_TEXTURE_BARRIER& textureBarrier) {
     const TexViewDesc& viewDesc = descriptor.GetTexViewDesc();
 
-    textureBarrier = {};
     AccessLayoutStage state = {isSource ? AccessBits::RESOLVE_ATTACHMENT_SOURCE : AccessBits::RESOLVE_ATTACHMENT_DESTINATION, viewDesc.layout, StageBits::ALL};
     state = GetResolveAttachmentState(state, descriptor.GetFormat(), planeBits, !(descriptor.GetResource()->GetDesc().Flags & D3D12_RESOURCE_FLAG_DENY_SHADER_RESOURCE));
+
+    textureBarrier = {};
     textureBarrier.SyncBefore = GetBarrierSyncFlags(state.stages, state.access);
     textureBarrier.SyncAfter = D3D12_BARRIER_SYNC_RESOLVE;
     textureBarrier.AccessBefore = GetBarrierAccessFlags(state.access);
@@ -551,11 +548,13 @@ static inline void FillResolveBarrier(bool isSource, DescriptorD3D12& descriptor
 #endif
 
 static inline void FillLegacyResolveBarrier(bool isSource, DescriptorD3D12& descriptor, PlaneBits planeBits, uint32_t subresource, D3D12_RESOURCE_BARRIER& resourceBarrier) {
+    AccessLayoutStage state = {isSource ? AccessBits::RESOLVE_ATTACHMENT_SOURCE : AccessBits::RESOLVE_ATTACHMENT_DESTINATION, descriptor.GetTexViewDesc().layout, StageBits::ALL};
+
+    state = GetResolveAttachmentState(state, descriptor.GetFormat(), planeBits, !(descriptor.GetResource()->GetDesc().Flags & D3D12_RESOURCE_FLAG_DENY_SHADER_RESOURCE));
+
     resourceBarrier = {};
     resourceBarrier.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
     resourceBarrier.Transition.pResource = descriptor.GetResource();
-    AccessLayoutStage state = {isSource ? AccessBits::RESOLVE_ATTACHMENT_SOURCE : AccessBits::RESOLVE_ATTACHMENT_DESTINATION, descriptor.GetTexViewDesc().layout, StageBits::ALL};
-    state = GetResolveAttachmentState(state, descriptor.GetFormat(), planeBits, !(descriptor.GetResource()->GetDesc().Flags & D3D12_RESOURCE_FLAG_DENY_SHADER_RESOURCE));
     resourceBarrier.Transition.StateBefore = GetResourceStates(state.access, D3D12_COMMAND_LIST_TYPE_DIRECT);
     resourceBarrier.Transition.StateAfter = isSource ? D3D12_RESOURCE_STATE_RESOLVE_SOURCE : D3D12_RESOURCE_STATE_RESOLVE_DEST;
     resourceBarrier.Transition.Subresource = subresource;
@@ -606,13 +605,11 @@ static inline void FillVideoDecodeAV1TileSizes(uint32_t miNum, uint32_t sbShift,
             sizes[i] = (USHORT)((miStarts[i + 1] - miStarts[i] + (1u << sbShift) - 1) >> sbShift);
     } else {
         // Uniform spacing (AV1 "tile_info"): "tileLog2 = tile_log2(1, tileNum)", all tiles but the last one have the same size
-        const uint32_t sbNum = (miNum + (1u << sbShift) - 1) >> sbShift;
-
-        const uint32_t tileLog2 = video::av1::TileLog2(1, tileNum);
-        const uint32_t tileSizeInSuperblocks = (sbNum + (1u << tileLog2) - 1) >> tileLog2;
-
+        uint32_t sbNum = (miNum + (1u << sbShift) - 1) >> sbShift;
+        uint32_t tileLog2 = video::av1::TileLog2(1, tileNum);
+        uint32_t tileSizeInSuperblocks = (sbNum + (1u << tileLog2) - 1) >> tileLog2;
         for (uint32_t i = 0; i < tileNum; i++) {
-            const uint32_t start = i * tileSizeInSuperblocks;
+            uint32_t start = i * tileSizeInSuperblocks;
             sizes[i] = (USHORT)(start < sbNum ? std::min(tileSizeInSuperblocks, sbNum - start) : 0);
         }
     }
@@ -621,7 +618,7 @@ static inline void FillVideoDecodeAV1TileSizes(uint32_t miNum, uint32_t sbShift,
 static inline bool GetVideoDecodeReferenceSlotCount(const VideoReference* references, uint32_t referenceNum, uint32_t& slotCount) {
     slotCount = 0;
     for (uint32_t i = 0; i < referenceNum; i++) {
-        const uint32_t slot = references[i].slot;
+        uint32_t slot = references[i].slot;
         if (slot > VIDEO_DECODE_MAX_PIC_ENTRY_SLOT)
             return false;
 
@@ -645,8 +642,8 @@ static bool BuildVideoDecodeH264Arguments(const VideoH264SessionParametersDesc& 
         if (reference.slot > 0x7F)
             return false;
 
-        const uint32_t wordIndex = reference.slot / 64;
-        const uint64_t slotBit = 1ull << (reference.slot % 64);
+        uint32_t wordIndex = reference.slot / 64;
+        uint64_t slotBit = 1ull << (reference.slot % 64);
         if (usedReferenceSlots[wordIndex] & slotBit)
             return false;
 
@@ -664,8 +661,8 @@ static bool BuildVideoDecodeH264Arguments(const VideoH264SessionParametersDesc& 
     if (bitstreamSize > UINT32_MAX)
         return false;
 
-    const bool frameMbsOnly = !!(sps->flags & VideoH264SequenceParameterSetBits::FRAME_MBS_ONLY);
-    const uint32_t frameHeightInMbs = (uint32_t)(sps->pictureHeightInMapUnitsMinus1 + 1u) * (frameMbsOnly ? 1u : 2u);
+    bool frameMbsOnly = !!(sps->flags & VideoH264SequenceParameterSetBits::FRAME_MBS_ONLY);
+    uint32_t frameHeightInMbs = (uint32_t)(sps->pictureHeightInMapUnitsMinus1 + 1u) * (frameMbsOnly ? 1u : 2u);
     if (frameHeightInMbs == 0 || frameHeightInMbs > UINT16_MAX)
         return false;
 
@@ -738,12 +735,12 @@ static bool BuildVideoDecodeH264Arguments(const VideoH264SessionParametersDesc& 
     std::memset(inverseQuantizationMatrix.bScalingLists8x8, 16, sizeof(inverseQuantizationMatrix.bScalingLists8x8));
 
     for (uint32_t i = 0; i < sliceNum; i++) {
-        const uint32_t offset = pictureDesc.sliceOffsets[i];
-        if (offset >= bitstreamSize || (i + 1 < sliceNum && pictureDesc.sliceOffsets[i + 1] <= offset))
+        uint32_t offset = pictureDesc.sliceOffsets[i];
+        if (offset >= bitstreamSize || ((i + 1) < sliceNum && pictureDesc.sliceOffsets[i + 1] <= offset))
             return false;
 
-        const uint64_t nextOffset = i + 1 < sliceNum ? pictureDesc.sliceOffsets[i + 1] : bitstreamSize;
-        const uint64_t size = nextOffset - offset;
+        uint64_t nextOffset = i + 1 < sliceNum ? pictureDesc.sliceOffsets[i + 1] : bitstreamSize;
+        uint64_t size = nextOffset - offset;
         if (size > UINT32_MAX)
             return false;
 
@@ -815,7 +812,7 @@ static bool BuildVideoDecodeH265Arguments(const VideoH265SessionParametersDesc& 
     if (!sps || pps->sequenceParameterSetId != sps->sequenceParameterSetId || pps->videoParameterSetId != sps->videoParameterSetId)
         return false;
 
-    const uint32_t log2MinCbSize = sps->log2MinLumaCodingBlockSizeMinus3 + 3u;
+    uint32_t log2MinCbSize = sps->log2MinLumaCodingBlockSizeMinus3 + 3u;
     if (log2MinCbSize >= 16 || sps->pictureWidthInLumaSamples == 0 || sps->pictureHeightInLumaSamples == 0)
         return false;
 
@@ -935,12 +932,12 @@ static bool BuildVideoDecodeH265Arguments(const VideoH265SessionParametersDesc& 
     FillVideoH265ScalingLists(inverseQuantizationMatrix, pps->scalingLists ? pps->scalingLists : sps->scalingLists, pictureParameters.scaling_list_enabled_flag);
 
     for (uint32_t i = 0; i < sliceNum; i++) {
-        const uint32_t offset = pictureDesc.sliceSegmentOffsets[i];
-        if (offset >= bitstreamSize || (i + 1 < sliceNum && pictureDesc.sliceSegmentOffsets[i + 1] <= offset))
+        uint32_t offset = pictureDesc.sliceSegmentOffsets[i];
+        if (offset >= bitstreamSize || ((i + 1) < sliceNum && pictureDesc.sliceSegmentOffsets[i + 1] <= offset))
             return false;
 
-        const uint64_t nextOffset = i + 1 < sliceNum ? pictureDesc.sliceSegmentOffsets[i + 1] : bitstreamSize;
-        const uint64_t size = nextOffset - offset;
+        uint64_t nextOffset = i + 1 < sliceNum ? pictureDesc.sliceSegmentOffsets[i + 1] : bitstreamSize;
+        uint64_t size = nextOffset - offset;
         if (size > UINT32_MAX)
             return false;
 
@@ -960,10 +957,12 @@ static inline D3D12_VIDEO_ENCODER_AV1_PICTURE_CONTROL_FLAGS GetVideoEncodeAV1Pic
     if (pictureFlags & VideoAV1PictureBits::ERROR_RESILIENT_MODE)
         flags |= D3D12_VIDEO_ENCODER_AV1_PICTURE_CONTROL_FLAG_ENABLE_ERROR_RESILIENT_MODE;
 
-    if (((featureFlags & D3D12_VIDEO_ENCODER_AV1_FEATURE_FLAG_FORCED_INTEGER_MOTION_VECTORS) && (pictureFlags & VideoAV1PictureBits::FORCE_INTEGER_MV)) || (requiredFeatureFlags & D3D12_VIDEO_ENCODER_AV1_FEATURE_FLAG_FORCED_INTEGER_MOTION_VECTORS))
+    if (((featureFlags & D3D12_VIDEO_ENCODER_AV1_FEATURE_FLAG_FORCED_INTEGER_MOTION_VECTORS) && (pictureFlags & VideoAV1PictureBits::FORCE_INTEGER_MV))
+        || (requiredFeatureFlags & D3D12_VIDEO_ENCODER_AV1_FEATURE_FLAG_FORCED_INTEGER_MOTION_VECTORS))
         flags |= D3D12_VIDEO_ENCODER_AV1_PICTURE_CONTROL_FLAG_FORCE_INTEGER_MOTION_VECTORS;
 
-    if (((featureFlags & D3D12_VIDEO_ENCODER_AV1_FEATURE_FLAG_AUTO_SEGMENTATION) && (pictureFlags & VideoAV1PictureBits::SEGMENTATION_ENABLED)) || (requiredFeatureFlags & D3D12_VIDEO_ENCODER_AV1_FEATURE_FLAG_AUTO_SEGMENTATION))
+    if (((featureFlags & D3D12_VIDEO_ENCODER_AV1_FEATURE_FLAG_AUTO_SEGMENTATION) && (pictureFlags & VideoAV1PictureBits::SEGMENTATION_ENABLED))
+        || (requiredFeatureFlags & D3D12_VIDEO_ENCODER_AV1_FEATURE_FLAG_AUTO_SEGMENTATION))
         flags |= D3D12_VIDEO_ENCODER_AV1_PICTURE_CONTROL_FLAG_ENABLE_FRAME_SEGMENTATION_AUTO;
 
     return flags;
@@ -994,6 +993,7 @@ static inline void EncodeVideoFrame(ID3D12VideoEncodeCommandListBest* commandLis
     const D3D12_VIDEO_ENCODER_ENCODEFRAME_INPUT_ARGUMENTS1& input, const D3D12_VIDEO_ENCODER_ENCODEFRAME_OUTPUT_ARGUMENTS1& output) {
     if (version >= 4) {
         commandList->EncodeFrame1(encoder, heap, &input, &output);
+
         return;
     }
 
@@ -1053,6 +1053,7 @@ static inline void ResolveVideoEncoderOutputMetadata(ID3D12VideoEncodeCommandLis
     const D3D12_VIDEO_ENCODER_RESOLVE_METADATA_INPUT_ARGUMENTS1& input, const D3D12_VIDEO_ENCODER_RESOLVE_METADATA_OUTPUT_ARGUMENTS1& output) {
     if (version >= 4) {
         commandList->ResolveEncoderOutputMetadata1(&input, &output);
+
         return;
     }
 
@@ -1209,7 +1210,6 @@ NRI_INLINE void CommandBufferD3D12::DecodeVideo(const VideoDecodeDesc& videoDeco
     const VideoSessionD3D12& session = *(VideoSessionD3D12*)videoDecodeDesc.session;
     const VideoSessionDesc& sessionDesc = session.GetDesc();
     const VideoSessionParametersD3D12* parameters = (VideoSessionParametersD3D12*)videoDecodeDesc.parameters;
-
     BufferD3D12& bitstream = *(BufferD3D12*)videoDecodeDesc.bitstream.buffer;
 
     D3D12_VIDEO_DECODE_INPUT_STREAM_ARGUMENTS input = {};
@@ -1227,8 +1227,8 @@ NRI_INLINE void CommandBufferD3D12::DecodeVideo(const VideoDecodeDesc& videoDeco
         if (!h264Parameters)
             return;
 
-        const uint32_t h264DstSlot = video::GetDecodeSetupSlot(videoDecodeDesc);
-        const bool areH264ArgumentsBuilt = BuildVideoDecodeH264Arguments(*h264Parameters, *videoDecodeDesc.h264PictureDesc, videoDecodeDesc.bitstream.size, h264DstSlot,
+        uint32_t h264DstSlot = video::GetDecodeSetupSlot(videoDecodeDesc);
+        bool areH264ArgumentsBuilt = BuildVideoDecodeH264Arguments(*h264Parameters, *videoDecodeDesc.h264PictureDesc, videoDecodeDesc.bitstream.size, h264DstSlot,
             h264PictureParameters, h264InverseQuantizationMatrix, h264Slices, videoDecodeDesc.h264PictureDesc->sliceOffsetNum);
         NRI_CHECK(areH264ArgumentsBuilt, "Failed to build D3D12 H.264 decode arguments from validated neutral descriptors");
         if (!areH264ArgumentsBuilt)
@@ -1251,7 +1251,7 @@ NRI_INLINE void CommandBufferD3D12::DecodeVideo(const VideoDecodeDesc& videoDeco
         if (!h265Parameters)
             return;
 
-        const bool areH265ArgumentsBuilt = BuildVideoDecodeH265Arguments(*h265Parameters, desc, videoDecodeDesc.bitstream.size, videoDecodeDesc.dstSlot,
+        bool areH265ArgumentsBuilt = BuildVideoDecodeH265Arguments(*h265Parameters, desc, videoDecodeDesc.bitstream.size, videoDecodeDesc.dstSlot,
             h265PictureParameters, h265InverseQuantizationMatrix, h265Slices, desc.sliceSegmentOffsetNum);
         NRI_CHECK(areH265ArgumentsBuilt, "Failed to build D3D12 H.265 decode arguments from validated neutral descriptors");
         if (!areH265ArgumentsBuilt)
@@ -1270,10 +1270,10 @@ NRI_INLINE void CommandBufferD3D12::DecodeVideo(const VideoDecodeDesc& videoDeco
     } else if (videoDecodeDesc.av1PictureDesc) {
         const VideoAV1DecodePictureDesc& desc = *videoDecodeDesc.av1PictureDesc;
 
-        const VideoAV1SessionParametersDesc defaultAV1Parameters = {GetDefaultVideoAV1SequenceDesc(sessionDesc.width, sessionDesc.height, sessionDesc.format)};
+        VideoAV1SessionParametersDesc defaultAV1Parameters = {GetDefaultVideoAV1SequenceDesc(sessionDesc.width, sessionDesc.height, sessionDesc.format)};
         const VideoAV1SessionParametersDesc& av1Parameters = (parameters && parameters->GetAV1Parameters()) ? *parameters->GetAV1Parameters() : defaultAV1Parameters;
         const VideoAV1SequenceDesc& sequence = av1Parameters.sequence;
-        const VideoAV1PictureBits pictureFlags = desc.flags == VideoAV1PictureBits::NONE ? video::av1::GetDefaultPictureFlags() : desc.flags;
+        VideoAV1PictureBits pictureFlags = desc.flags == VideoAV1PictureBits::NONE ? video::av1::GetDefaultPictureFlags() : desc.flags;
         av1PictureParameters.width = sessionDesc.width;
         av1PictureParameters.height = sessionDesc.height;
         av1PictureParameters.max_width = sequence.maxFrameWidthMinus1 + 1;
@@ -1283,9 +1283,9 @@ NRI_INLINE void CommandBufferD3D12::DecodeVideo(const VideoDecodeDesc& videoDeco
         av1PictureParameters.bitdepth = sequence.bitDepth;
         av1PictureParameters.seq_profile = sequence.seqProfile;
 
-        const uint32_t miCols = 2 * ((sessionDesc.width + 7) >> 3);
-        const uint32_t miRows = 2 * ((sessionDesc.height + 7) >> 3);
-        const uint32_t sbShift = (sequence.flags & VideoAV1SequenceBits::USE_128X128_SUPERBLOCK) ? 5 : 4;
+        uint32_t miCols = 2 * ((sessionDesc.width + 7) >> 3);
+        uint32_t miRows = 2 * ((sessionDesc.height + 7) >> 3);
+        uint32_t sbShift = (sequence.flags & VideoAV1SequenceBits::USE_128X128_SUPERBLOCK) ? 5 : 4;
         const VideoAV1TileLayoutDesc singleTileLayout = {1, 1};
         const VideoAV1TileLayoutDesc& tileLayout = desc.tileLayout ? *desc.tileLayout : singleTileLayout;
         av1PictureParameters.tiles.cols = tileLayout.columnNum;
@@ -1329,18 +1329,19 @@ NRI_INLINE void CommandBufferD3D12::DecodeVideo(const VideoDecodeDesc& videoDeco
         av1PictureParameters.order_hint = desc.orderHint;
         av1PictureParameters.order_hint_bits = (sequence.flags & VideoAV1SequenceBits::ENABLE_ORDER_HINT) ? (UCHAR)(sequence.orderHintBitsMinus1 + 1) : 0;
         std::memset(av1PictureParameters.RefFrameMapTextureIndex, 0xFF, sizeof(av1PictureParameters.RefFrameMapTextureIndex));
+
         for (uint32_t i = 0; i < video::av1::REFERENCE_NAME_NUM; i++)
             av1PictureParameters.frame_refs[i].Index = 0xFF;
         for (uint32_t i = 0; i < desc.referenceNum; i++) {
             const VideoAV1ReferenceDesc& reference = desc.references[i];
             av1PictureParameters.RefFrameMapTextureIndex[reference.refFrameIndex] = (UCHAR)reference.slot;
-            const uint32_t referenceNameIndex = video::av1::GetReferenceNameIndex(reference.name);
+            uint32_t referenceNameIndex = video::av1::GetReferenceNameIndex(reference.name);
             if (referenceNameIndex < video::av1::REFERENCE_NAME_NUM) {
                 av1PictureParameters.frame_refs[referenceNameIndex].Index = reference.refFrameIndex;
                 av1PictureParameters.frame_refs[referenceNameIndex].width = sessionDesc.width;
                 av1PictureParameters.frame_refs[referenceNameIndex].height = sessionDesc.height;
                 if (desc.globalMotion) {
-                    const uint32_t gmIndex = referenceNameIndex + 1;
+                    uint32_t gmIndex = referenceNameIndex + 1;
                     av1PictureParameters.frame_refs[referenceNameIndex].wminvalid = desc.globalMotion->invalid[gmIndex] != 0;
                     av1PictureParameters.frame_refs[referenceNameIndex].wmtype = desc.globalMotion->type[gmIndex];
                     std::memcpy(av1PictureParameters.frame_refs[referenceNameIndex].wmmat, desc.globalMotion->params[gmIndex], sizeof(av1PictureParameters.frame_refs[referenceNameIndex].wmmat));
@@ -1405,7 +1406,8 @@ NRI_INLINE void CommandBufferD3D12::DecodeVideo(const VideoDecodeDesc& videoDeco
                 av1PictureParameters.loop_filter.log2_restoration_unit_size[2] = 6 + desc.loopRestoration->lrUnitShift - desc.loopRestoration->lrUvShift;
             }
         }
-        if (!desc.loopRestoration || (!av1PictureParameters.loop_filter.log2_restoration_unit_size[0] && !av1PictureParameters.loop_filter.log2_restoration_unit_size[1] && !av1PictureParameters.loop_filter.log2_restoration_unit_size[2])) {
+        if (!desc.loopRestoration
+            || (!av1PictureParameters.loop_filter.log2_restoration_unit_size[0] && !av1PictureParameters.loop_filter.log2_restoration_unit_size[1] && !av1PictureParameters.loop_filter.log2_restoration_unit_size[2])) {
             av1PictureParameters.loop_filter.log2_restoration_unit_size[0] = 8;
             av1PictureParameters.loop_filter.log2_restoration_unit_size[1] = 8;
             av1PictureParameters.loop_filter.log2_restoration_unit_size[2] = 8;
@@ -1486,10 +1488,9 @@ NRI_INLINE void CommandBufferD3D12::DecodeVideo(const VideoDecodeDesc& videoDeco
 
     VideoPictureD3D12& dstPicture = *(VideoPictureD3D12*)videoDecodeDesc.dstPicture;
     VideoPictureD3D12& setupPicture = videoDecodeDesc.setupPicture ? *(VideoPictureD3D12*)videoDecodeDesc.setupPicture : dstPicture;
-    const uint32_t setupSlot = video::GetDecodeSetupSlot(videoDecodeDesc);
-
+    uint32_t setupSlot = video::GetDecodeSetupSlot(videoDecodeDesc);
     uint32_t referenceSlotCount = 0;
-    const bool isReferenceSlotCountValid = GetVideoDecodeReferenceSlotCount(videoDecodeDesc.references, videoDecodeDesc.referenceNum, referenceSlotCount);
+    bool isReferenceSlotCountValid = GetVideoDecodeReferenceSlotCount(videoDecodeDesc.references, videoDecodeDesc.referenceNum, referenceSlotCount);
     NRI_CHECK(isReferenceSlotCountValid, "D3D12 decode reference slot exceeds the native range after NRI validation");
     if (!isReferenceSlotCountValid)
         return;
@@ -1505,7 +1506,7 @@ NRI_INLINE void CommandBufferD3D12::DecodeVideo(const VideoDecodeDesc& videoDeco
 
     for (uint32_t i = 0; i < videoDecodeDesc.referenceNum; i++) {
         VideoPictureD3D12& reference = *(VideoPictureD3D12*)videoDecodeDesc.references[i].picture;
-        const uint32_t slot = videoDecodeDesc.references[i].slot;
+        uint32_t slot = videoDecodeDesc.references[i].slot;
         referenceResources[slot] = (ID3D12Resource*)reference.GetTexture();
         referenceSubresources[slot] = reference.GetSubresource();
     }
@@ -1526,7 +1527,7 @@ NRI_INLINE void CommandBufferD3D12::DecodeVideo(const VideoDecodeDesc& videoDeco
 
     // Distinct decode output: the reconstructed picture goes to the setup (DPB) picture, the output gets the same picture without colour conversion
     if (setupPicture.GetTexture() != dstPicture.GetTexture() || setupPicture.GetSubresource() != dstPicture.GetSubresource()) {
-        const DXGI_COLOR_SPACE_TYPE colorSpace = GetVideoDecodeColorSpace(session.GetDesc().format);
+        DXGI_COLOR_SPACE_TYPE colorSpace = GetVideoDecodeColorSpace(session.GetDesc().format);
 
         output.ConversionArguments.Enable = TRUE;
         output.ConversionArguments.pReferenceTexture2D = (ID3D12Resource*)setupPicture.GetTexture();
@@ -1542,12 +1543,11 @@ NRI_INLINE void CommandBufferD3D12::EncodeVideo(const VideoEncodeDesc& videoEnco
 #if NRI_ENABLE_AGILITY_SDK_SUPPORT
     VideoSessionD3D12& session = *(VideoSessionD3D12*)videoEncodeDesc.session;
     const VideoSessionDesc& sessionDesc = session.GetDesc();
-
     BufferD3D12& dstBitstream = *(BufferD3D12*)videoEncodeDesc.dstBitstream.buffer;
 
     Scratch<ID3D12Resource*> referenceResources = NRI_ALLOCATE_SCRATCH(m_Device, ID3D12Resource*, videoEncodeDesc.referenceNum);
     Scratch<uint32_t> referenceSubresources = NRI_ALLOCATE_SCRATCH(m_Device, uint32_t, videoEncodeDesc.referenceNum);
-    const uint32_t h264ReferenceNum = sessionDesc.codec == VideoCodec::H264 ? videoEncodeDesc.referenceNum : 0;
+    uint32_t h264ReferenceNum = sessionDesc.codec == VideoCodec::H264 ? videoEncodeDesc.referenceNum : 0;
     Scratch<UINT> h264List0References = NRI_ALLOCATE_SCRATCH(m_Device, UINT, h264ReferenceNum);
     Scratch<UINT> h264List1References = NRI_ALLOCATE_SCRATCH(m_Device, UINT, h264ReferenceNum);
     Scratch<D3D12_VIDEO_ENCODER_REFERENCE_PICTURE_DESCRIPTOR_H264> h264ReferenceDescriptors = NRI_ALLOCATE_SCRATCH(m_Device, D3D12_VIDEO_ENCODER_REFERENCE_PICTURE_DESCRIPTOR_H264, h264ReferenceNum);
@@ -1626,7 +1626,6 @@ NRI_INLINE void CommandBufferD3D12::EncodeVideo(const VideoEncodeDesc& videoEnco
 
     D3D12_VIDEO_ENCODER_RESOLVE_METADATA_INPUT_ARGUMENTS1 resolveInput = {};
     D3D12_VIDEO_ENCODER_RESOLVE_METADATA_OUTPUT_ARGUMENTS1 resolveOutput = {};
-
     D3D12_VIDEO_ENCODER_AV1_PROFILE resolveAv1Profile = D3D12_VIDEO_ENCODER_AV1_PROFILE_MAIN;
     D3D12_VIDEO_ENCODER_AV1_PICTURE_CONTROL_SUBREGIONS_LAYOUT_DATA_TILES av1Tiles = {};
     D3D12_VIDEO_ENCODER_AV1_PICTURE_CONTROL_CODEC_DATA av1Picture = {};
@@ -1738,7 +1737,7 @@ NRI_INLINE void CommandBufferD3D12::EncodeVideo(const VideoEncodeDesc& videoEnco
             return;
     }
 
-    const uint32_t h265ReferenceNum = sessionDesc.codec == VideoCodec::H265 ? videoEncodeDesc.referenceNum : 0;
+    uint32_t h265ReferenceNum = sessionDesc.codec == VideoCodec::H265 ? videoEncodeDesc.referenceNum : 0;
     Scratch<UINT> hevcList0References = NRI_ALLOCATE_SCRATCH(m_Device, UINT, h265ReferenceNum);
     Scratch<UINT> hevcList1References = NRI_ALLOCATE_SCRATCH(m_Device, UINT, h265ReferenceNum);
     video::h265::EncodeInitialLists hevcInitialLists = {};
@@ -1767,13 +1766,13 @@ NRI_INLINE void CommandBufferD3D12::EncodeVideo(const VideoEncodeDesc& videoEnco
         const VideoH265PictureParameterSetDesc* hevcPps = nullptr;
         if (encodeParameters && encodeParameters->GetH265Parameters()) {
             const VideoH265SessionParametersDesc& parameters = *encodeParameters->GetH265Parameters();
-            const uint8_t ppsId = videoEncodeDesc.h265PictureDesc ? videoEncodeDesc.h265PictureDesc->pictureParameterSetId : 0;
+            uint8_t ppsId = videoEncodeDesc.h265PictureDesc ? videoEncodeDesc.h265PictureDesc->pictureParameterSetId : 0;
             hevcPps = video::FindParameterSet(parameters.pictureParameterSets, parameters.pictureParameterSetNum, &VideoH265PictureParameterSetDesc::pictureParameterSetId, ppsId);
         }
 
         for (uint32_t i = 0; i < hevcReferenceLists.list0Num; i++) {
             // Short-term references only (validated): List0 holds the preceding, List1 the following pictures, the first entries of the initial lists
-            const bool isPrefix = hevcInitialLists.list0Entries[i] < hevcReferenceLists.list0Num;
+            bool isPrefix = hevcInitialLists.list0Entries[i] < hevcReferenceLists.list0Num;
             NRI_CHECK(isPrefix, "D3D12 H.265 encode 'List0' doesn't hold the first entries of the initial reference picture list");
             if (!isPrefix)
                 return;
@@ -1782,7 +1781,7 @@ NRI_INLINE void CommandBufferD3D12::EncodeVideo(const VideoEncodeDesc& videoEnco
         }
         for (uint32_t i = 0; i < hevcReferenceLists.list1Num; i++) {
             // Short-term references only (validated): List0 holds the preceding, List1 the following pictures, the first entries of the initial lists
-            const bool isPrefix = hevcInitialLists.list1Entries[i] < hevcReferenceLists.list1Num;
+            bool isPrefix = hevcInitialLists.list1Entries[i] < hevcReferenceLists.list1Num;
             NRI_CHECK(isPrefix, "D3D12 H.265 encode 'List1' doesn't hold the first entries of the initial reference picture list");
             if (!isPrefix)
                 return;
@@ -1818,8 +1817,8 @@ NRI_INLINE void CommandBufferD3D12::EncodeVideo(const VideoEncodeDesc& videoEnco
         hevcPicture.num_ref_idx_l1_active_minus1 = hevcReferenceLists.list1Num ? hevcReferenceLists.list1Num - 1 : 0;
         bool isInterPicture = pictureDesc.frameType == VideoFrameType::P || pictureDesc.frameType == VideoFrameType::B;
         if (isInterPicture) {
-            const uint32_t l0Default = hevcPps ? hevcPps->refIndexL0DefaultActiveMinus1 + 1u : 1;
-            const uint32_t l1Default = hevcPps ? hevcPps->refIndexL1DefaultActiveMinus1 + 1u : 1;
+            uint32_t l0Default = hevcPps ? hevcPps->refIndexL0DefaultActiveMinus1 + 1u : 1;
+            uint32_t l1Default = hevcPps ? hevcPps->refIndexL1DefaultActiveMinus1 + 1u : 1;
             bool isL0Different = hevcReferenceLists.list0Num != l0Default;
             bool isL1Different = pictureDesc.frameType == VideoFrameType::B && hevcReferenceLists.list1Num != l1Default;
             if (isL0Different || isL1Different)
@@ -1840,8 +1839,7 @@ NRI_INLINE void CommandBufferD3D12::EncodeVideo(const VideoEncodeDesc& videoEnco
         for (auto& referenceDescriptor : av1Picture.ReferenceFramesReconPictureDescriptors)
             referenceDescriptor.ReconstructedPictureResourceIndex = 0xFF;
         std::array<bool, video::av1::REFERENCE_NAME_NUM> av1ReferenceNameSpecified = {};
-
-        const VideoAV1PictureBits pictureFlags = (videoEncodeDesc.av1PictureDesc && videoEncodeDesc.av1PictureDesc->flags != VideoAV1PictureBits::NONE)
+        VideoAV1PictureBits pictureFlags = (videoEncodeDesc.av1PictureDesc && videoEncodeDesc.av1PictureDesc->flags != VideoAV1PictureBits::NONE)
             ? videoEncodeDesc.av1PictureDesc->flags
             : video::av1::GetDefaultPictureFlags();
         if (session.GetAV1FeatureFlags() & D3D12_VIDEO_ENCODER_AV1_FEATURE_FLAG_LOOP_RESTORATION_FILTER) {
@@ -1939,9 +1937,8 @@ NRI_INLINE void CommandBufferD3D12::EncodeVideo(const VideoEncodeDesc& videoEnco
         if (videoEncodeDesc.av1PictureDesc) {
             for (uint32_t i = 0; i < videoEncodeDesc.av1PictureDesc->referenceNum; i++) {
                 const VideoAV1ReferenceDesc& reference = videoEncodeDesc.av1PictureDesc->references[i];
-                const uint32_t referenceNameIndex = video::av1::GetReferenceNameIndex(reference.name);
-
-                const uint32_t resourceIndex = video::FindReferenceIndex(videoEncodeDesc.references, videoEncodeDesc.referenceNum, reference.slot);
+                uint32_t referenceNameIndex = video::av1::GetReferenceNameIndex(reference.name);
+                uint32_t resourceIndex = video::FindReferenceIndex(videoEncodeDesc.references, videoEncodeDesc.referenceNum, reference.slot);
                 av1Picture.ReferenceFramesReconPictureDescriptors[reference.refFrameIndex] = {};
                 av1Picture.ReferenceFramesReconPictureDescriptors[reference.refFrameIndex].ReconstructedPictureResourceIndex = resourceIndex;
                 av1Picture.ReferenceFramesReconPictureDescriptors[reference.refFrameIndex].TemporalLayerIndexPlus1 = reference.frameType == VideoFrameType::MAX_NUM ? 0 : 1;
@@ -1963,8 +1960,8 @@ NRI_INLINE void CommandBufferD3D12::EncodeVideo(const VideoEncodeDesc& videoEnco
                     break;
                 }
             }
-            const uint32_t primaryReferenceNameIndex = video::av1::GetReferenceNameIndex(videoEncodeDesc.av1PictureDesc->primaryReferenceName);
-            const uint32_t unusedReferenceIndex = primaryReferenceNameIndex < video::av1::REFERENCE_NAME_NUM ? av1Picture.ReferenceIndices[primaryReferenceNameIndex] : invalidReferenceIndex;
+            uint32_t primaryReferenceNameIndex = video::av1::GetReferenceNameIndex(videoEncodeDesc.av1PictureDesc->primaryReferenceName);
+            uint32_t unusedReferenceIndex = primaryReferenceNameIndex < video::av1::REFERENCE_NAME_NUM ? av1Picture.ReferenceIndices[primaryReferenceNameIndex] : invalidReferenceIndex;
             av1Picture.PrimaryRefFrame = primaryReferenceNameIndex < video::av1::REFERENCE_NAME_NUM ? (UCHAR)primaryReferenceNameIndex : video::av1::REFERENCE_NAME_NUM;
             for (uint32_t i = 0; i < video::av1::REFERENCE_NAME_NUM; i++) {
                 if (av1ReferenceNameSpecified[i])
@@ -2000,7 +1997,7 @@ NRI_INLINE void CommandBufferD3D12::EncodeVideo(const VideoEncodeDesc& videoEnco
         pictureCodecData.pAV1PicData = &av1Picture;
     }
 
-    const bool isUsedAsReferencePicture = video::IsEncodePictureUsedAsReference(sessionDesc.codec, pictureDesc.frameType, sessionDesc.maxReferenceNum,
+    bool isUsedAsReferencePicture = video::IsEncodePictureUsedAsReference(sessionDesc.codec, pictureDesc.frameType, sessionDesc.maxReferenceNum,
         videoEncodeDesc.reconstructedPicture != nullptr, av1RefreshFrameFlags);
 
     if (isUsedAsReferencePicture)
@@ -2157,7 +2154,6 @@ NRI_INLINE void CommandBufferD3D12::ClearAttachments(const ClearAttachmentDesc* 
 
     for (uint32_t i = 0; i < clearAttachmentDescNum; i++) {
         const ClearAttachmentDesc& clearAttachmentDesc = clearAttachmentDescs[i];
-
         if (clearAttachmentDescs[i].planes & PlaneBits::COLOR) {
             const DescriptorD3D12* attachment = m_RenderTargets[clearAttachmentDesc.colorAttachmentIndex].attachment;
             D3D12_CPU_DESCRIPTOR_HANDLE handle = {attachment->GetDescriptorHandleCPU()};
@@ -2185,7 +2181,6 @@ NRI_INLINE void CommandBufferD3D12::ClearStorage(const ClearStorageDesc& clearSt
     const FormatProps& formatProps = GetFormatProps(descriptorD3D12.GetFormat());
     DescriptorHandleGPU handleGPU = descriptorSet->GetDescriptorHandleGPU(clearStorageDesc.rangeIndex, clearStorageDesc.descriptorIndex);
     DescriptorHandleCPU handleCPU = descriptorD3D12.GetDescriptorHandleCPU();
-
     if (formatProps.isInteger)
         GetGraphicsCommandList()->ClearUnorderedAccessViewUint({handleGPU}, {handleCPU}, descriptorD3D12.GetResource(), &clearStorageDesc.value.ui.x, 0, nullptr);
     else
@@ -2231,7 +2226,6 @@ NRI_INLINE void CommandBufferD3D12::BeginRendering(const RenderingDesc& renderin
 
     for (uint32_t i = 0; i < renderingDesc.colorNum; i++) {
         const AttachmentDesc& attachmentDesc = renderingDesc.colors[i];
-
         if (attachmentDesc.loadOp == LoadOp::CLEAR) {
             Color32f color = GetRenderTargetClearColorD3D(m_RenderTargets[i].attachment->GetFormat(), attachmentDesc.clearValue.color);
             GetGraphicsCommandList()->ClearRenderTargetView(renderTargets[i], &color.x, 0, nullptr);
@@ -2365,7 +2359,6 @@ NRI_INLINE void CommandBufferD3D12::EndRendering() {
 
             D3D12_RESOLVE_MODE resolveMode = GetResolveOp(attachmentDesc->resolveOp);
             const DxgiFormat& format = GetDxgiFormat(attachmentDesc->resolveDst->GetFormat());
-
             ID3D12Resource* srcResource = attachmentDesc->attachment->GetResource();
             D3D12_RESOURCE_DESC srcResourceDesc = srcResource->GetDesc();
             const TexViewDesc& srcDesc = attachmentDesc->attachment->GetTexViewDesc();
@@ -2375,7 +2368,6 @@ NRI_INLINE void CommandBufferD3D12::EndRendering() {
             D3D12_RESOURCE_DESC dstResourceDesc = dstResource->GetDesc();
             const TexViewDesc& dstDesc = attachmentDesc->resolveDst->GetTexViewDesc();
             uint32_t dstSubresource = GetSubresourceIndex(dstDesc.layerOffset, dstResourceDesc.DepthOrArraySize, dstDesc.mipOffset, dstResourceDesc.MipLevels, planeBits);
-
             for (uint32_t layer = 0; layer < srcDesc.layerNum; layer++) {
                 GetGraphicsCommandList()->ResolveSubresourceRegion(dstResource, dstSubresource, 0, 0, srcResource, srcSubresource, nullptr, format.typed, resolveMode);
                 srcSubresource += srcResourceDesc.MipLevels;
@@ -2417,7 +2409,6 @@ NRI_INLINE void CommandBufferD3D12::SetVertexBuffers(uint32_t baseSlot, const Ve
     Scratch<D3D12_VERTEX_BUFFER_VIEW> vertexBufferViews = NRI_ALLOCATE_SCRATCH(m_Device, D3D12_VERTEX_BUFFER_VIEW, vertexBufferNum);
     for (uint32_t i = 0; i < vertexBufferNum; i++) {
         const VertexBufferDesc& vertexBufferDesc = vertexBufferDescs[i];
-
         const BufferD3D12* bufferD3D12 = (BufferD3D12*)vertexBufferDesc.buffer;
         if (bufferD3D12) {
             vertexBufferViews[i].BufferLocation = bufferD3D12->GetDeviceAddress() + vertexBufferDesc.offset;
@@ -2543,7 +2534,6 @@ NRI_INLINE void CommandBufferD3D12::CopyBuffer(Buffer& dstBuffer, uint64_t dstOf
 NRI_INLINE void CommandBufferD3D12::CopyTexture(Texture& dstTexture, const TextureRegionDesc* dstRegion, const Texture& srcTexture, const TextureRegionDesc* srcRegion) {
     const TextureD3D12& dst = (TextureD3D12&)dstTexture;
     const TextureD3D12& src = (TextureD3D12&)srcTexture;
-
     bool isWholeResource = !dstRegion && !srcRegion;
     if (isWholeResource)
         GetGraphicsCommandList()->CopyResource(dst, src);
@@ -2562,7 +2552,7 @@ NRI_INLINE void CommandBufferD3D12::CopyTexture(Texture& dstTexture, const Textu
         D3D12_TEXTURE_COPY_LOCATION srcTextureCopyLocation = {src, D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX};
         srcTextureCopyLocation.SubresourceIndex = GetSubresourceIndex(srcRegion->layerOffset, srcDesc.layerNum, srcRegion->mipOffset, srcDesc.mipNum, srcRegion->planes);
 
-        const uint32_t planeDivisor = GetPlaneDivisor(srcDesc.format, srcRegion->planes);
+        uint32_t planeDivisor = GetPlaneDivisor(srcDesc.format, srcRegion->planes);
         uint32_t w = srcRegion->width == WHOLE_SIZE ? (src.GetSize(0, srcRegion->mipOffset) + planeDivisor - 1) / planeDivisor : srcRegion->width;
         uint32_t h = srcRegion->height == WHOLE_SIZE ? (src.GetSize(1, srcRegion->mipOffset) + planeDivisor - 1) / planeDivisor : srcRegion->height;
         uint32_t d = srcRegion->depth == WHOLE_SIZE ? src.GetSize(2, srcRegion->mipOffset) : srcRegion->depth;
@@ -2623,7 +2613,6 @@ NRI_INLINE void CommandBufferD3D12::ResolveTexture(Texture& dstTexture, const Te
 
         uint32_t dstSubresource = GetSubresourceIndex(dstRegion->layerOffset, dstDesc.layerNum, dstRegion->mipOffset, dstDesc.mipNum, dstRegion->planes);
         uint32_t srcSubresource = GetSubresourceIndex(srcRegion->layerOffset, srcDesc.layerNum, srcRegion->mipOffset, srcDesc.mipNum, srcRegion->planes);
-
         Dim_t w = srcRegion->width == WHOLE_SIZE ? src.GetSize(0, srcRegion->mipOffset) : srcRegion->width;
         Dim_t h = srcRegion->height == WHOLE_SIZE ? src.GetSize(1, srcRegion->mipOffset) : srcRegion->height;
 
@@ -2647,14 +2636,14 @@ NRI_INLINE void CommandBufferD3D12::UploadBufferToTexture(Texture& dstTexture, c
     D3D12_TEXTURE_COPY_LOCATION dstTextureCopyLocation = {dst, D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX};
     dstTextureCopyLocation.SubresourceIndex = GetSubresourceIndex(dstRegion.layerOffset, dstDesc.layerNum, dstRegion.mipOffset, dstDesc.mipNum, dstRegion.planes);
 
-    const uint32_t planeDivisor = GetPlaneDivisor(dstDesc.format, dstRegion.planes);
-    const uint32_t size[3] = {
+    uint32_t planeDivisor = GetPlaneDivisor(dstDesc.format, dstRegion.planes);
+    uint32_t size[3] = {
         (dstRegion.width == WHOLE_SIZE ? dst.GetSize(0, dstRegion.mipOffset) : dstRegion.width) / planeDivisor,
         (dstRegion.height == WHOLE_SIZE ? dst.GetSize(1, dstRegion.mipOffset) : dstRegion.height) / planeDivisor,
         dstRegion.depth == WHOLE_SIZE ? dst.GetSize(2, dstRegion.mipOffset) : dstRegion.depth,
     };
-    const uint32_t x = dstRegion.x / planeDivisor;
-    const uint32_t y = dstRegion.y / planeDivisor;
+    uint32_t x = dstRegion.x / planeDivisor;
+    uint32_t y = dstRegion.y / planeDivisor;
 
     D3D12_TEXTURE_COPY_LOCATION srcTextureCopyLocation = {};
     srcTextureCopyLocation.pResource = (BufferD3D12&)srcBuffer;
@@ -2676,12 +2665,12 @@ NRI_INLINE void CommandBufferD3D12::ReadbackTextureToBuffer(Buffer& dstBuffer, c
     D3D12_TEXTURE_COPY_LOCATION srcTextureCopyLocation = {src, D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX};
     srcTextureCopyLocation.SubresourceIndex = GetSubresourceIndex(srcRegion.layerOffset, srcDesc.layerNum, srcRegion.mipOffset, srcDesc.mipNum, srcRegion.planes);
 
-    const uint32_t planeDivisor = GetPlaneDivisor(srcDesc.format, srcRegion.planes);
+    uint32_t planeDivisor = GetPlaneDivisor(srcDesc.format, srcRegion.planes);
     uint32_t w = (srcRegion.width == WHOLE_SIZE ? src.GetSize(0, srcRegion.mipOffset) : srcRegion.width) / planeDivisor;
     uint32_t h = (srcRegion.height == WHOLE_SIZE ? src.GetSize(1, srcRegion.mipOffset) : srcRegion.height) / planeDivisor;
     uint32_t d = srcRegion.depth == WHOLE_SIZE ? src.GetSize(2, srcRegion.mipOffset) : srcRegion.depth;
-    const uint32_t x = srcRegion.x / planeDivisor;
-    const uint32_t y = srcRegion.y / planeDivisor;
+    uint32_t x = srcRegion.x / planeDivisor;
+    uint32_t y = srcRegion.y / planeDivisor;
 
     D3D12_TEXTURE_COPY_LOCATION dstTextureCopyLocation = {};
     dstTextureCopyLocation.pResource = (BufferD3D12&)dstBuffer;
@@ -2725,13 +2714,11 @@ NRI_INLINE void CommandBufferD3D12::Barrier(const BarrierDesc& barrierDesc) {
 
         D3D12_BARRIER_GROUP barrierGroups[3] = {};
         uint32_t barriersGroupsNum = 0;
-
         Scratch<D3D12_RESOURCE_BARRIER> videoBufferResourceBarriers = NRI_ALLOCATE_SCRATCH(m_Device, D3D12_RESOURCE_BARRIER, barrierDesc.bufferNum * 2);
         uint32_t videoBufferResourceBarrierNum = 0;
 
         // Global
         Scratch<D3D12_GLOBAL_BARRIER> globalBarriers = NRI_ALLOCATE_SCRATCH(m_Device, D3D12_GLOBAL_BARRIER, barrierDesc.globalNum);
-
         uint32_t globalBarrierNum = 0;
         for (uint32_t i = 0; i < barrierDesc.globalNum; i++) {
             const GlobalBarrierDesc& in = barrierDesc.globals[i];
@@ -2740,9 +2727,9 @@ NRI_INLINE void CommandBufferD3D12::Barrier(const BarrierDesc& barrierDesc) {
             if ((in.before.access | in.after.access) == AccessBits::NONE && in.after.stages == StageBits::NONE)
                 continue;
 
-            const D3D12_BARRIER_ACCESS accessBefore = GetBarrierAccessFlags(in.before, true);
+            D3D12_BARRIER_ACCESS accessBefore = GetBarrierAccessFlags(in.before, true);
             // Global "COMMON" access before a barrier requires "COMMON" after it
-            const D3D12_BARRIER_ACCESS accessAfter = accessBefore == D3D12_BARRIER_ACCESS_COMMON ? D3D12_BARRIER_ACCESS_COMMON : GetBarrierAccessFlags(in.after, true);
+            D3D12_BARRIER_ACCESS accessAfter = accessBefore == D3D12_BARRIER_ACCESS_COMMON ? D3D12_BARRIER_ACCESS_COMMON : GetBarrierAccessFlags(in.after, true);
 
             D3D12_GLOBAL_BARRIER& out = globalBarriers[globalBarrierNum++];
             out.SyncBefore = FixClearBarrierSync(GetGlobalBarrierSyncFlags(in.before.stages, in.before.access), accessBefore);
@@ -2779,11 +2766,11 @@ NRI_INLINE void CommandBufferD3D12::Barrier(const BarrierDesc& barrierDesc) {
                 continue;
             }
 
-            const bool needsResourceFlags = (in.before.access == AccessBits::NONE && in.before.stages != StageBits::NONE) ||
-                                            (in.after.access == AccessBits::NONE && in.after.stages != StageBits::NONE);
-            const D3D12_RESOURCE_FLAGS resourceFlags = needsResourceFlags ? ((ID3D12Resource*)buffer)->GetDesc().Flags : D3D12_RESOURCE_FLAG_NONE;
-            const BufferBarrierScope before = GetBufferBarrierScope(resourceFlags, in.before, false);
-            const BufferBarrierScope after = GetBufferBarrierScope(resourceFlags, in.after, true);
+            bool needsResourceFlags = (in.before.access == AccessBits::NONE && in.before.stages != StageBits::NONE)
+                || (in.after.access == AccessBits::NONE && in.after.stages != StageBits::NONE);
+            D3D12_RESOURCE_FLAGS resourceFlags = needsResourceFlags ? ((ID3D12Resource*)buffer)->GetDesc().Flags : D3D12_RESOURCE_FLAG_NONE;
+            BufferBarrierScope before = GetBufferBarrierScope(resourceFlags, in.before, false);
+            BufferBarrierScope after = GetBufferBarrierScope(resourceFlags, in.after, true);
 
             D3D12_BUFFER_BARRIER& out = bufferBarriers[bufferBarrierNum++];
             out.SyncBefore = before.sync;
@@ -2803,7 +2790,7 @@ NRI_INLINE void CommandBufferD3D12::Barrier(const BarrierDesc& barrierDesc) {
         }
 
         // Texture
-        const bool isCopyList = m_CommandListType == D3D12_COMMAND_LIST_TYPE_COPY;
+        bool isCopyList = m_CommandListType == D3D12_COMMAND_LIST_TYPE_COPY;
         Scratch<D3D12_TEXTURE_BARRIER> textureBarriers = NRI_ALLOCATE_SCRATCH(m_Device, D3D12_TEXTURE_BARRIER, barrierDesc.textureNum * 2);
         if (barrierDesc.textureNum) {
             D3D12_BARRIER_GROUP* barrierGroup = &barrierGroups[barriersGroupsNum++];
@@ -2815,9 +2802,9 @@ NRI_INLINE void CommandBufferD3D12::Barrier(const BarrierDesc& barrierDesc) {
                 const TextureBarrierDesc& in = barrierDesc.textures[i];
                 const TextureD3D12& texture = *(TextureD3D12*)in.texture;
                 const TextureDesc& textureDesc = texture.GetDesc();
-
                 Dim_t mipNum = in.mipNum == REMAINING ? (textureDesc.mipNum - in.mipOffset) : in.mipNum;
                 Dim_t layerNum = in.layerNum == REMAINING ? (textureDesc.layerNum - in.layerOffset) : in.layerNum;
+                const FormatProps& formatProps = GetFormatProps(textureDesc.format);
 
                 D3D12_TEXTURE_BARRIER out = {};
                 out.pResource = texture;
@@ -2826,12 +2813,10 @@ NRI_INLINE void CommandBufferD3D12::Barrier(const BarrierDesc& barrierDesc) {
                 out.Subresources.FirstArraySlice = in.layerOffset;
                 out.Subresources.NumArraySlices = layerNum;
 
-                const FormatProps& formatProps = GetFormatProps(textureDesc.format);
-
                 if (textureDesc.format == Format::NV12_UNORM || textureDesc.format == Format::P010_UNORM || textureDesc.format == Format::P016_UNORM) {
-                    const bool isAllPlanes = in.planes == PlaneBits::ALL || (in.planes & PlaneBits::COLOR);
-                    const bool plane0 = isAllPlanes || (in.planes & PlaneBits::PLANE_0);
-                    const bool plane1 = isAllPlanes || (in.planes & PlaneBits::PLANE_1);
+                    bool isAllPlanes = in.planes == PlaneBits::ALL || (in.planes & PlaneBits::COLOR);
+                    bool plane0 = isAllPlanes || (in.planes & PlaneBits::PLANE_0);
+                    bool plane1 = isAllPlanes || (in.planes & PlaneBits::PLANE_1);
                     out.Subresources.FirstPlane = plane0 ? 0 : 1;
                     out.Subresources.NumPlanes = (plane0 && plane1) ? 2 : 1;
                 } else {
@@ -2867,8 +2852,8 @@ NRI_INLINE void CommandBufferD3D12::Barrier(const BarrierDesc& barrierDesc) {
                     PlaneBits planes = dst.Subresources.FirstPlane ? PlaneBits::STENCIL : PlaneBits::DEPTH;
                     AccessLayoutStage before = GetResolveAttachmentState(in.before, textureDesc.format, planes, shaderResource);
                     AccessLayoutStage after = GetResolveAttachmentState(in.after, textureDesc.format, planes, shaderResource);
-                    const D3D12_BARRIER_ACCESS accessBefore = GetTextureBarrierAccessFlags(before);
-                    const D3D12_BARRIER_ACCESS accessAfter = GetTextureBarrierAccessFlags(after);
+                    D3D12_BARRIER_ACCESS accessBefore = GetTextureBarrierAccessFlags(before);
+                    D3D12_BARRIER_ACCESS accessAfter = GetTextureBarrierAccessFlags(after);
                     dst.SyncBefore = FixClearBarrierSync(GetBarrierSyncFlags(before.stages, before.access), accessBefore);
                     dst.SyncAfter = FixClearBarrierSync(GetBarrierSyncFlags(after.stages, after.access), accessAfter);
                     dst.AccessBefore = accessBefore;
@@ -2908,10 +2893,8 @@ NRI_INLINE void CommandBufferD3D12::Barrier(const BarrierDesc& barrierDesc) {
             const TextureBarrierDesc& barrier = barrierDesc.textures[i];
             const TextureD3D12& texture = *(TextureD3D12*)barrier.texture;
             const TextureDesc& textureDesc = texture.GetDesc();
-
             Dim_t mipNum = barrier.mipNum == REMAINING ? (textureDesc.mipNum - barrier.mipOffset) : barrier.mipNum;
             Dim_t layerNum = barrier.layerNum == REMAINING ? (textureDesc.layerNum - barrier.layerOffset) : barrier.layerNum;
-
             bool attachmentResolve = (barrier.before.access | barrier.after.access) & RESOLVE_ATTACHMENT_ACCESS;
             if (attachmentResolve)
                 barrierNum += layerNum * mipNum * 2;
@@ -2950,15 +2933,13 @@ NRI_INLINE void CommandBufferD3D12::Barrier(const BarrierDesc& barrierDesc) {
             const TextureBarrierDesc& barrier = barrierDesc.textures[i];
             const TextureD3D12& texture = *(TextureD3D12*)barrier.texture;
             const TextureDesc& textureDesc = texture.GetDesc();
-
             Dim_t mipNum = barrier.mipNum == REMAINING ? (textureDesc.mipNum - barrier.mipOffset) : barrier.mipNum;
             Dim_t layerNum = barrier.layerNum == REMAINING ? (textureDesc.layerNum - barrier.layerOffset) : barrier.layerNum;
-
             bool attachmentResolve = (barrier.before.access | barrier.after.access) & RESOLVE_ATTACHMENT_ACCESS;
             if (attachmentResolve) {
                 bool shaderResource = !(((ID3D12Resource*)texture)->GetDesc().Flags & D3D12_RESOURCE_FLAG_DENY_SHADER_RESOURCE);
                 const FormatProps& formatProps = GetFormatProps(textureDesc.format);
-                const PlaneBits planes[] = {formatProps.isDepth ? PlaneBits::DEPTH : PlaneBits::COLOR, PlaneBits::STENCIL};
+                PlaneBits planes[] = {formatProps.isDepth ? PlaneBits::DEPTH : PlaneBits::COLOR, PlaneBits::STENCIL};
                 uint32_t planeNum = formatProps.isStencil ? 2 : 1;
                 for (uint32_t plane = 0; plane < planeNum; plane++) {
                     if (barrier.planes != PlaneBits::ALL && !(barrier.planes & planes[plane]))
@@ -2976,11 +2957,9 @@ NRI_INLINE void CommandBufferD3D12::Barrier(const BarrierDesc& barrierDesc) {
             } else if (layerNum == textureDesc.layerNum && mipNum == textureDesc.mipNum && barrier.planes == PlaneBits::ALL)
                 ptr += AddResourceBarrier(commandListType, texture, barrier.before.access, barrier.after.access, *ptr, D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES);
             else {
-                const uint32_t planeNum = GetLegacyBarrierPlaneNum(textureDesc.format, barrier.planes);
-
+                uint32_t planeNum = GetLegacyBarrierPlaneNum(textureDesc.format, barrier.planes);
                 for (uint32_t plane = 0; plane < planeNum; plane++) {
-                    const PlaneBits planes = planeNum == 1 ? barrier.planes : (plane ? PlaneBits::PLANE_1 : PlaneBits::PLANE_0);
-
+                    PlaneBits planes = planeNum == 1 ? barrier.planes : (plane ? PlaneBits::PLANE_1 : PlaneBits::PLANE_0);
                     for (Dim_t layer = 0; layer < layerNum; layer++) {
                         for (Dim_t mip = 0; mip < mipNum; mip++) {
                             uint32_t subresource = GetSubresourceIndex(barrier.layerOffset + layer, textureDesc.layerNum, barrier.mipOffset + mip, textureDesc.mipNum, planes);
@@ -3059,10 +3038,9 @@ NRI_INLINE void CommandBufferD3D12::EndQuery(QueryPool& queryPool, uint32_t offs
 NRI_INLINE void CommandBufferD3D12::CopyQueries(const QueryPool& queryPool, uint32_t offset, uint32_t num, Buffer& buffer, uint64_t alignedBufferOffset) {
     QueryPoolD3D12& queryPoolD3D12 = (QueryPoolD3D12&)queryPool;
     const BufferD3D12& bufferD3D12 = (BufferD3D12&)buffer;
-
     if (queryPoolD3D12.GetType() >= QUERY_TYPE_ACCELERATION_STRUCTURE_SIZE) {
-        const uint64_t srcOffset = offset * queryPoolD3D12.GetQuerySize();
-        const uint64_t size = num * queryPoolD3D12.GetQuerySize();
+        uint64_t srcOffset = offset * queryPoolD3D12.GetQuerySize();
+        uint64_t size = num * queryPoolD3D12.GetQuerySize();
         ID3D12Resource* bufferSrc = queryPoolD3D12.GetBufferForAccelerationStructuresSizes();
 
         // TODO: "bufferForAccelerationStructuresSizes" is completely hidden from a user, transition needs to be done under the hood.
@@ -3127,7 +3105,6 @@ NRI_INLINE void CommandBufferD3D12::BuildTopLevelAccelerationStructures(const Bu
 
     for (uint32_t i = 0; i < buildTopLevelAccelerationStructureDescNum; i++) {
         const BuildTopLevelAccelerationStructureDesc& in = buildTopLevelAccelerationStructureDescs[i];
-
         AccelerationStructureD3D12* dst = (AccelerationStructureD3D12*)in.dst;
         AccelerationStructureD3D12* src = (AccelerationStructureD3D12*)in.src;
 
@@ -3156,7 +3133,6 @@ NRI_INLINE void CommandBufferD3D12::BuildBottomLevelAccelerationStructures(const
 
     for (uint32_t i = 0; i < buildBottomLevelAccelerationStructureDescNum; i++) {
         const BuildBottomLevelAccelerationStructureDesc& desc = buildBottomLevelAccelerationStructureDescs[i];
-
         uint32_t micromapNum = 0;
         for (uint32_t j = 0; j < desc.geometryNum; j++) {
             const BottomLevelGeometryDesc& geometryDesc = desc.geometries[j];
@@ -3175,7 +3151,6 @@ NRI_INLINE void CommandBufferD3D12::BuildBottomLevelAccelerationStructures(const
     // 1 by 1
     for (uint32_t i = 0; i < buildBottomLevelAccelerationStructureDescNum; i++) {
         const BuildBottomLevelAccelerationStructureDesc& in = buildBottomLevelAccelerationStructureDescs[i];
-
         AccelerationStructureD3D12* dst = (AccelerationStructureD3D12*)in.dst;
         AccelerationStructureD3D12* src = (AccelerationStructureD3D12*)in.src;
 
@@ -3208,10 +3183,8 @@ NRI_INLINE void CommandBufferD3D12::BuildMicromaps(const BuildMicromapDesc* buil
         usageMaxNum = std::max(usageMaxNum, ((MicromapD3D12*)buildMicromapDescs[i].dst)->GetUsageNum());
 
     Scratch<D3D12_RAYTRACING_OPACITY_MICROMAP_HISTOGRAM_ENTRY> usages = NRI_ALLOCATE_SCRATCH(m_Device, D3D12_RAYTRACING_OPACITY_MICROMAP_HISTOGRAM_ENTRY, usageMaxNum);
-
     for (uint32_t i = 0; i < buildMicromapDescNum; i++) {
         const BuildMicromapDesc& in = buildMicromapDescs[i];
-
         MicromapD3D12* dst = (MicromapD3D12*)in.dst;
 
         for (uint32_t j = 0; j < dst->GetUsageNum(); j++)

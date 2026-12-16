@@ -245,7 +245,10 @@ static bool ReadVideoAV1SequenceSyntax(const uint8_t* payload, size_t payloadSiz
 
         uint32_t bufferDelayLengthMinus1 = 0;
         if (syntax.decoderModelInfoPresent) {
-            if (!reader.ReadBits(5, bufferDelayLengthMinus1) || !reader.ReadBits(32, ignored) || !reader.ReadBits(5, syntax.bufferRemovalTimeLengthMinus1) || !reader.ReadBits(5, syntax.framePresentationTimeLengthMinus1))
+            if (!reader.ReadBits(5, bufferDelayLengthMinus1)
+                || !reader.ReadBits(32, ignored)
+                || !reader.ReadBits(5, syntax.bufferRemovalTimeLengthMinus1)
+                || !reader.ReadBits(5, syntax.framePresentationTimeLengthMinus1))
                 return false;
         } else
             syntax.equalPictureInterval = 0; // used only with the decoder model
@@ -438,6 +441,7 @@ NRI_INLINE Result VideoSessionParametersVK::Create(const VideoSessionParametersD
 
     Scratch<StdVideoH264PictureParameterSet> h264Pps = NRI_ALLOCATE_SCRATCH(m_Device, StdVideoH264PictureParameterSet, h264Parameters.pictureParameterSetNum);
     m_ReferenceIndexDefaults.resize(h264Parameters.pictureParameterSetNum);
+
     for (uint32_t i = 0; i < h264Parameters.pictureParameterSetNum; i++) {
         h264Pps[i] = GetVideoH264PictureParameterSet(h264Parameters.pictureParameterSets[i]);
         h264Pps[i].pScalingLists = &defaultScalingLists;
@@ -476,7 +480,7 @@ NRI_INLINE Result VideoSessionParametersVK::CreateH265(VideoSessionVK& session, 
     VideoH265PictureParameterSetDesc defaultPps = {};
     VideoH265SessionParametersDesc defaultParameters = {};
     if (!parameters) {
-        const uint8_t bitDepthMinus8 = (session.GetDesc().format == Format::P010_UNORM || session.GetDesc().format == Format::P016_UNORM) ? 2 : 0;
+        uint8_t bitDepthMinus8 = (session.GetDesc().format == Format::P010_UNORM || session.GetDesc().format == Format::P016_UNORM) ? 2 : 0;
         defaultVps.flags = VideoH265VideoParameterSetBits::TEMPORAL_ID_NESTING;
         defaultVps.profileTierLevel.generalProfileIdc = (uint8_t)((session.GetDesc().format == Format::P010_UNORM || session.GetDesc().format == Format::P016_UNORM)
                 ? STD_VIDEO_H265_PROFILE_IDC_MAIN_10
@@ -546,6 +550,7 @@ NRI_INLINE Result VideoSessionParametersVK::CreateH265(VideoSessionVK& session, 
 
         FillVideoH265ProfileTierLevel(spsProfileTierLevels[i], sps.profileTierLevel);
         FillVideoH265DecPicBufMgr(spsDecPicBufMgrs[i], sps.decPicBufMgr);
+
         const StdVideoH265ScalingLists* scalingLists = nullptr;
         if (sps.scalingLists) {
             spsScalingLists[i] = GetVideoH265ScalingLists(*sps.scalingLists);
@@ -563,6 +568,7 @@ NRI_INLINE Result VideoSessionParametersVK::CreateH265(VideoSessionVK& session, 
     }
 
     m_ReferenceIndexDefaults.resize(parameters->pictureParameterSetNum);
+
     for (uint32_t i = 0; i < parameters->pictureParameterSetNum; i++) {
         const VideoH265PictureParameterSetDesc& pps = parameters->pictureParameterSets[i];
         const StdVideoH265ScalingLists* scalingLists = nullptr;

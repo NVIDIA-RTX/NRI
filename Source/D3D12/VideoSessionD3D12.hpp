@@ -52,7 +52,7 @@ static Result GetVideoCapabilities(DeviceD3D12& device, const VideoSessionDesc& 
             return Result::UNSUPPORTED;
 
         // Reference-only allocations rule out coincide mode, distinct mode needs decode conversion support
-        const bool isReferenceOnlyRequired = (decodeSupport.ConfigurationFlags & D3D12_VIDEO_DECODE_CONFIGURATION_FLAG_REFERENCE_ONLY_ALLOCATIONS_REQUIRED) != 0;
+        bool isReferenceOnlyRequired = (decodeSupport.ConfigurationFlags & D3D12_VIDEO_DECODE_CONFIGURATION_FLAG_REFERENCE_ONLY_ALLOCATIONS_REQUIRED) != 0;
         videoCapabilities.decodeDpbAndOutputCoincide = !isReferenceOnlyRequired;
         videoCapabilities.decodeDpbAndOutputDistinct = IsVideoDecodeConversionSupported(videoDevice.GetInterface(), configuration, videoSessionDesc.width, videoSessionDesc.height, videoSessionDesc.format);
         videoCapabilities.decodeReferenceOnlyRequired = isReferenceOnlyRequired;
@@ -164,14 +164,14 @@ static Result GetVideoAV1EncodeDecodeInfo(const VideoSessionD3D12& session, Buff
     if (tilesLayout.ColCount != 1 || tilesLayout.RowCount != 1)
         return Result::FAILURE;
 
-    const uint64_t tilePayloadSize = subregion.bSize - subregion.bStartOffset;
+    uint64_t tilePayloadSize = subregion.bSize - subregion.bStartOffset;
     if (tilePayloadSize > std::numeric_limits<uint32_t>::max())
         return Result::FAILURE;
 
     info.sequence = *desc.sequence;
     info.sequence.flags |= VideoAV1SequenceBits::ENABLE_CDEF | VideoAV1SequenceBits::ENABLE_RESTORATION;
-    const uint32_t width = info.sequence.maxFrameWidthMinus1 + 1;
-    const uint32_t height = info.sequence.maxFrameHeightMinus1 + 1;
+    uint32_t width = info.sequence.maxFrameWidthMinus1 + 1;
+    uint32_t height = info.sequence.maxFrameHeightMinus1 + 1;
     video::av1::BindPointers(info);
     video::av1::FillSingleTileLayout(info, width, height);
     info.tileLayout.contextUpdateTileId = (uint16_t)tilesLayout.ContextUpdateTileId;
@@ -205,8 +205,8 @@ static Result GetVideoAV1EncodeDecodeInfo(const VideoSessionD3D12& session, Buff
 
     // Without references the encode was forced to a key frame ("FORCE_KEY_FRAME" is not part of "desc")
     const VideoAV1EncodePictureDesc& av1PictureDesc = *desc.av1PictureDesc;
-    const bool isKeyFrame = desc.pictureDesc->frameType == VideoFrameType::IDR || desc.pictureDesc->frameType == VideoFrameType::I || !desc.references || !desc.referenceNum;
-    const VideoFrameType encodedFrameType = isKeyFrame ? VideoFrameType::IDR : desc.pictureDesc->frameType;
+    bool isKeyFrame = desc.pictureDesc->frameType == VideoFrameType::IDR || desc.pictureDesc->frameType == VideoFrameType::I || !desc.references || !desc.referenceNum;
+    VideoFrameType encodedFrameType = isKeyFrame ? VideoFrameType::IDR : desc.pictureDesc->frameType;
 
     info.picture.frameType = isKeyFrame ? VideoFrameType::IDR : VideoFrameType::P;
     info.picture.orderHint = av1PictureDesc.orderHint;
@@ -231,8 +231,8 @@ static Result GetVideoAV1EncodeDecodeInfo(const VideoSessionD3D12& session, Buff
         info.picture.primaryReferenceName = video::av1::GetReferenceNameFromReferenceIndex((uint32_t)post.PrimaryRefFrame); // driver-reported
 
         // Only the flags passed to D3D12 ("CmdEncodeVideo"), the others are not coded
-        const VideoAV1PictureBits pictureFlags = av1PictureDesc.flags != VideoAV1PictureBits::NONE ? av1PictureDesc.flags : video::av1::GetDefaultPictureFlags();
-        const D3D12_VIDEO_ENCODER_AV1_PICTURE_CONTROL_FLAGS controlFlags = GetVideoEncodeAV1PictureControlFlags(pictureFlags, session.GetAV1FeatureFlags(), session.GetAV1RequiredFeatureFlags());
+        VideoAV1PictureBits pictureFlags = av1PictureDesc.flags != VideoAV1PictureBits::NONE ? av1PictureDesc.flags : video::av1::GetDefaultPictureFlags();
+        D3D12_VIDEO_ENCODER_AV1_PICTURE_CONTROL_FLAGS controlFlags = GetVideoEncodeAV1PictureControlFlags(pictureFlags, session.GetAV1FeatureFlags(), session.GetAV1RequiredFeatureFlags());
         info.picture.flags = VideoAV1PictureBits::SHOW_FRAME;
 
         if (controlFlags & D3D12_VIDEO_ENCODER_AV1_PICTURE_CONTROL_FLAG_ENABLE_ERROR_RESILIENT_MODE)
@@ -340,8 +340,8 @@ D3D12_VIDEO_ENCODER_SEQUENCE_CONTROL_FLAGS VideoSessionD3D12::UpdateEncodeGop(co
         return D3D12_VIDEO_ENCODER_SEQUENCE_CONTROL_FLAG_NONE; // AV1 uses a fixed sequence structure
 
     // Reset may discard recorded changes that never reached the encoder. Reassert the GOP if native reconfiguration is supported
-    const bool forceUpdate = m_EncodeGopChangePending && (GetEncodeSupportFlags(rateControlMode) & D3D12_VIDEO_ENCODER_SUPPORT_FLAG_SEQUENCE_GOP_RECONFIGURATION_AVAILABLE);
-    const bool changed = forceUpdate || (m_EncodeGopInitialized && state != m_EncodeGop);
+    bool forceUpdate = m_EncodeGopChangePending && (GetEncodeSupportFlags(rateControlMode) & D3D12_VIDEO_ENCODER_SUPPORT_FLAG_SEQUENCE_GOP_RECONFIGURATION_AVAILABLE);
+    bool changed = forceUpdate || (m_EncodeGopInitialized && state != m_EncodeGop);
     m_EncodeGop = state;
     m_EncodeGopInitialized = true;
     m_EncodeGopChangePending = false;
@@ -379,7 +379,8 @@ Result VideoSessionD3D12::Create(const VideoSessionDesc& videoSessionDesc) {
         }
 
         bool isReferenceOnlyRequired = (decodeSupport.ConfigurationFlags & D3D12_VIDEO_DECODE_CONFIGURATION_FLAG_REFERENCE_ONLY_ALLOCATIONS_REQUIRED) != 0;
-        if ((isReferenceOnlyRequired || videoSessionDesc.av1FilmGrain) && !IsVideoDecodeConversionSupported(videoDevice.GetInterface(), configuration, videoSessionDesc.width, videoSessionDesc.height, videoSessionDesc.format)) {
+        if ((isReferenceOnlyRequired || videoSessionDesc.av1FilmGrain)
+            && !IsVideoDecodeConversionSupported(videoDevice.GetInterface(), configuration, videoSessionDesc.width, videoSessionDesc.height, videoSessionDesc.format)) {
             NRI_REPORT_WARNING(&m_Device, "D3D12 video decode requires distinct output for reference-only allocations or AV1 film grain");
             return Result::UNSUPPORTED;
         }
@@ -489,7 +490,7 @@ Result VideoSessionD3D12::Create(const VideoSessionDesc& videoSessionDesc) {
                 return Result::UNSUPPORTED;
             }
 
-            const uint32_t supportedFeatureFlags = (av1Caps.RequiredFeatureFlags | av1Caps.SupportedFeatureFlags) & (uint32_t)GetSupportedVideoEncodeAV1FeatureFlags();
+            uint32_t supportedFeatureFlags = (av1Caps.RequiredFeatureFlags | av1Caps.SupportedFeatureFlags) & (uint32_t)GetSupportedVideoEncodeAV1FeatureFlags();
             av1Config.FeatureFlags = (D3D12_VIDEO_ENCODER_AV1_FEATURE_FLAGS)(av1Caps.RequiredFeatureFlags | supportedFeatureFlags);
             m_AV1FeatureFlags = av1Config.FeatureFlags;
             m_AV1RequiredFeatureFlags = av1Caps.RequiredFeatureFlags;

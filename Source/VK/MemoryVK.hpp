@@ -14,7 +14,6 @@ MemoryVK::~MemoryVK() {
 
 Result MemoryVK::Create(const MemoryVKDesc& memoryVKDesc) {
     MemoryTypeInfo memoryTypeInfo = {};
-
     bool found = m_Device.GetMemoryTypeByIndex(memoryVKDesc.memoryTypeIndex, memoryTypeInfo);
     NRI_RETURN_ON_FAILURE(&m_Device, found, Result::INVALID_ARGUMENT, "Can't find memory by index");
 

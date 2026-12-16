@@ -28,16 +28,15 @@ static inline Result FlushDescriptorWrites(BufferVK& heap, VkHostAddressRangeEXT
     // Sort writes by address so each non-coherent atom is flushed only once
     std::sort(writes, writes + writeNum, [](const VkHostAddressRangeEXT& a, const VkHostAddressRangeEXT& b) { return (uintptr_t)a.address < (uintptr_t)b.address; });
 
-    const uint64_t atomSize = heap.GetDevice().GetNonCoherentAtomSize();
-    const uintptr_t heapAddress = (uintptr_t)heap.GetMappedMemory();
+    uint64_t atomSize = heap.GetDevice().GetNonCoherentAtomSize();
+    uintptr_t heapAddress = (uintptr_t)heap.GetMappedMemory();
     uint64_t flushBegin = (uintptr_t)writes[0].address - heapAddress;
     uint64_t flushEnd = flushBegin + writes[0].size;
     uint64_t alignedFlushEnd = Align(flushEnd, atomSize);
-
     for (uint32_t i = 1; i < writeNum; i++) {
-        const uint64_t writeBegin = (uintptr_t)writes[i].address - heapAddress;
-        const uint64_t writeEnd = writeBegin + writes[i].size;
-        const uint64_t alignedWriteBegin = writeBegin & ~(atomSize - 1);
+        uint64_t writeBegin = (uintptr_t)writes[i].address - heapAddress;
+        uint64_t writeEnd = writeBegin + writes[i].size;
+        uint64_t alignedWriteBegin = writeBegin & ~(atomSize - 1);
         if (alignedWriteBegin <= alignedFlushEnd) {
             flushEnd = std::max(flushEnd, writeEnd);
             alignedFlushEnd = Align(flushEnd, atomSize);
@@ -72,7 +71,7 @@ Result DescriptorHeapVK::Create(const DescriptorHeapDesc& descriptorHeapDesc) {
     m_ResourceDescriptorSize = std::max(props.imageDescriptorSize, props.bufferDescriptorSize);
     m_SamplerDescriptorSize = props.samplerDescriptorSize;
 
-    const uint64_t resourceReservedSize = descriptorHeapDesc.resourceDescriptorNum ? props.minResourceHeapReservedRange : 0;
+    uint64_t resourceReservedSize = descriptorHeapDesc.resourceDescriptorNum ? props.minResourceHeapReservedRange : 0;
     Result result = CreateHeap(m_ResourceHeap, m_ResourceBindInfo, descriptorHeapDesc.resourceDescriptorNum, m_ResourceDescriptorSize, resourceReservedSize, props.resourceHeapAlignment);
 
     if (result == Result::SUCCESS)
@@ -90,9 +89,9 @@ Result DescriptorHeapVK::CreateHeap(BufferVK*& heap, VkBindHeapInfoEXT& bindInfo
     if (!descriptorNum && !reservedSize)
         return Result::SUCCESS;
 
-    const uint64_t applicationSize = descriptorNum * descriptorSize;
-    const uint64_t reservedOffset = applicationSize;
-    const uint64_t heapSize = reservedOffset + reservedSize;
+    uint64_t applicationSize = descriptorNum * descriptorSize;
+    uint64_t reservedOffset = applicationSize;
+    uint64_t heapSize = reservedOffset + reservedSize;
 
     heap = Allocate<BufferVK>(m_Device.GetAllocationCallbacks(), m_Device);
     if (!heap)
@@ -127,11 +126,10 @@ Result DescriptorHeapVK::WriteResourceDescriptorsInternal(const WriteResourceDes
     Scratch<VkResourceDescriptorInfoEXT> resources = NRI_ALLOCATE_SCRATCH(m_Device, VkResourceDescriptorInfoEXT, writeDescNum);
     Scratch<VkHostAddressRangeEXT> outputs = NRI_ALLOCATE_SCRATCH(m_Device, VkHostAddressRangeEXT, writeDescNum);
     Scratch<ResourceDescriptorWriteDataVK> writeData = NRI_ALLOCATE_SCRATCH(m_Device, ResourceDescriptorWriteDataVK, writeDescNum);
-
     for (uint32_t i = 0; i < writeDescNum; i++) {
         const DescriptorVK& descriptor = *(DescriptorVK*)writeDescs[i].resource;
-        const DescriptorType type = descriptor.GetType();
-        const uint64_t offset = uint64_t(writeDescs[i].descriptorIndex) * m_ResourceDescriptorSize;
+        DescriptorType type = descriptor.GetType();
+        uint64_t offset = uint64_t(writeDescs[i].descriptorIndex) * m_ResourceDescriptorSize;
         ResourceDescriptorWriteDataVK& data = writeData[i];
 
         resources[i] = {VK_STRUCTURE_TYPE_RESOURCE_DESCRIPTOR_INFO_EXT};
@@ -150,7 +148,7 @@ Result DescriptorHeapVK::WriteResourceDescriptorsInternal(const WriteResourceDes
             resources[i].data.pImage = &data.image.descriptor;
         } else if (descriptor.GetFormat() != Format::UNKNOWN) {
             data.texelBuffer = {VK_STRUCTURE_TYPE_TEXEL_BUFFER_DESCRIPTOR_INFO_EXT};
-            const VkDescriptorBufferInfo bufferInfo = descriptor.GetBufferInfo();
+            VkDescriptorBufferInfo bufferInfo = descriptor.GetBufferInfo();
             data.texelBuffer.format = GetVkFormat(descriptor.GetFormat());
             data.texelBuffer.addressRange.address = descriptor.GetDeviceAddress();
             data.texelBuffer.addressRange.size = bufferInfo.range;
@@ -192,13 +190,12 @@ Result DescriptorHeapVK::WriteSamplerDescriptorsInternal(const WriteSamplerDescr
     Scratch<VkSamplerCreateInfo> samplers = NRI_ALLOCATE_SCRATCH(m_Device, VkSamplerCreateInfo, writeDescNum);
     Scratch<VkHostAddressRangeEXT> outputs = NRI_ALLOCATE_SCRATCH(m_Device, VkHostAddressRangeEXT, writeDescNum);
     Scratch<SamplerDescriptorWriteDataVK> writeData = NRI_ALLOCATE_SCRATCH(m_Device, SamplerDescriptorWriteDataVK, writeDescNum);
-
     const auto& vk = m_Device.GetDispatchTable();
     bool hasNewCustomBorderColors = false;
     bool hasCustomBorderColorUpdates = false;
     for (uint32_t i = 0; i < writeDescNum; i++) {
         const DescriptorVK& descriptor = *(DescriptorVK*)writeDescs[i].sampler;
-        const uint64_t offset = uint64_t(writeDescs[i].descriptorIndex) * m_SamplerDescriptorSize;
+        uint64_t offset = uint64_t(writeDescs[i].descriptorIndex) * m_SamplerDescriptorSize;
         SamplerDescriptorWriteDataVK& data = writeData[i];
 
         samplers[i] = {VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO};
@@ -212,6 +209,7 @@ Result DescriptorHeapVK::WriteSamplerDescriptorsInternal(const WriteSamplerDescr
         SamplerDesc samplerDesc = {};
         descriptor.FillSamplerDesc(samplerDesc);
         m_Device.FillCreateInfo(samplerDesc, samplers[i], data.reduction, data.borderColor);
+
         if (IsCustomBorderColor(samplers[i].borderColor)) {
             VkResult vkResult = vk.RegisterCustomBorderColorEXT(m_Device, &data.borderColor, VK_FALSE, &data.registeredIndex);
             if (vkResult != VK_SUCCESS) {
@@ -251,7 +249,7 @@ Result DescriptorHeapVK::WriteSamplerDescriptorsInternal(const WriteSamplerDescr
     }
 
     if (hasCustomBorderColorUpdates) {
-        // Commit registration ownership only after the descriptor write succeeds, so a failure leaves existing registrations intact.
+        // Commit registration ownership only after the descriptor write succeeds, so a failure leaves existing registrations intact
         for (uint32_t i = 0; i < writeDescNum; i++) {
             uint32_t& registeredIndex = m_CustomBorderColorIndices[writeDescs[i].descriptorIndex];
             if (registeredIndex != UINT32_MAX)

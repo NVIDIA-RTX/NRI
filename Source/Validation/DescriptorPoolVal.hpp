@@ -60,9 +60,8 @@ NRI_INLINE Result DescriptorPoolVal::AllocateDescriptorSets(const PipelineLayout
     }
 
     if (!m_SkipValidation) {
-        const bool allowUpdateAfterSet = HasUpdateAfterSetRanges(descriptorSetDesc);
-        NRI_RETURN_ON_FAILURE(&m_Device, !allowUpdateAfterSet || (m_Desc.flags & DescriptorPoolBits::ALLOW_UPDATE_AFTER_SET), Result::INVALID_ARGUMENT,
-            "'descriptorPoolDesc.flags' must include 'ALLOW_UPDATE_AFTER_SET' for this descriptor set");
+        bool allowUpdateAfterSet = HasUpdateAfterSetRanges(descriptorSetDesc);
+        NRI_RETURN_ON_FAILURE(&m_Device, !allowUpdateAfterSet || (m_Desc.flags & DescriptorPoolBits::ALLOW_UPDATE_AFTER_SET), Result::INVALID_ARGUMENT, "'descriptorPoolDesc.flags' must include 'ALLOW_UPDATE_AFTER_SET' for this descriptor set");
 
         for (uint32_t j = 0; j < descriptorSetDesc.rangeNum; j++) {
             const DescriptorRangeDesc& rangeDesc = descriptorSetDesc.ranges[j];
@@ -71,11 +70,9 @@ NRI_INLINE Result DescriptorPoolVal::AllocateDescriptorSets(const PipelineLayout
             bool isVariableSized = rangeDesc.flags & DescriptorRangeBits::VARIABLE_SIZED_ARRAY;
             uint32_t descriptorNum = isVariableSized ? variableDescriptorNum : rangeDesc.descriptorNum;
             uint64_t requiredDescriptorNum = uint64_t(descriptorNum) * instanceNum;
-
             uint32_t descriptorType = (uint32_t)rangeDesc.descriptorType;
             uint32_t descriptorMaxNum = GetDescriptorMaxNum(m_Desc, rangeDesc.descriptorType);
             uint32_t& allocatedDescriptorNum = descriptorNums[descriptorType];
-
             bool enoughDescriptors = allocatedDescriptorNum <= descriptorMaxNum && requiredDescriptorNum <= descriptorMaxNum - allocatedDescriptorNum;
             NRI_RETURN_ON_FAILURE(&m_Device, enoughDescriptors, Result::INVALID_ARGUMENT, "the maximum number of '%s' descriptors in DescriptorPool exceeded", GetDescriptorTypeName(rangeDesc.descriptorType));
 
@@ -84,7 +81,6 @@ NRI_INLINE Result DescriptorPoolVal::AllocateDescriptorSets(const PipelineLayout
     }
 
     PipelineLayout* pipelineLayoutImpl = NRI_GET_IMPL(PipelineLayout, &pipelineLayout);
-
     Result result = GetCoreInterfaceImpl().AllocateDescriptorSets(*GetImpl(), *pipelineLayoutImpl, setIndex, descriptorSets, instanceNum, variableDescriptorNum);
     if (result != Result::SUCCESS)
         return result;

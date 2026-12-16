@@ -74,8 +74,8 @@ static inline bool HasWriteAccess(AccessBits access) {
 }
 
 static inline MTL::ScissorRect GetScissorRect(const nri::Rect& rect) {
-    const int32_t x = std::max<int32_t>(0, rect.x);
-    const int32_t y = std::max<int32_t>(0, rect.y);
+    int32_t x = std::max<int32_t>(0, rect.x);
+    int32_t y = std::max<int32_t>(0, rect.y);
 
     return {(NS::UInteger)x, (NS::UInteger)y, (NS::UInteger)std::max<int32_t>(0, int32_t(rect.x) + rect.width - x), (NS::UInteger)std::max<int32_t>(0, int32_t(rect.y) + rect.height - y)};
 }
@@ -111,7 +111,6 @@ static inline MTL::Size GetRegionSize(const TextureMetal& t, const TextureRegion
 
 static inline MTL::BlitOption GetTextureCopyOptions(const TextureMetal& texture, PlaneBits planes) {
     const FormatProps& props = GetFormatProps(texture.GetDesc().format);
-
     if (props.isDepth && props.isStencil) {
         if (planes == PlaneBits::DEPTH)
             return MTL::BlitOptionDepthFromDepthStencil;
@@ -150,7 +149,7 @@ static inline InternalKernelMetal GetClearStorageKernel(MTL::Texture* texture, F
             break;
     }
 
-    const uint32_t type = (uint32_t)GetColorType(format);
+    uint32_t type = (uint32_t)GetColorType(format);
 
     return (InternalKernelMetal)((uint32_t)InternalKernelMetal::CLEAR_STORAGE_TEXTURE + dimension * 3 + type);
 }
@@ -358,7 +357,6 @@ void CommandBufferMetal::EndRenderEncoder(bool isSuspended) {
     // Debug groups can't span encoders
     for (size_t i = m_Annotations.size(); i > 0; i--) {
         Annotation& annotation = m_Annotations[i - 1];
-
         if (annotation.location == AnnotationLocation::RENDER_ENCODER) {
             m_RenderEncoder->popDebugGroup();
             annotation.location = isSuspended ? AnnotationLocation::SUSPENDED : AnnotationLocation::CLOSED;
@@ -402,7 +400,7 @@ void CommandBufferMetal::RecordFailure(Result result) {
 }
 
 MTL::GPUAddress CommandBufferMetal::Upload(const void* data, uint64_t size) {
-    const MTL::GPUAddress address = m_Allocator->Upload(data, size);
+    MTL::GPUAddress address = m_Allocator->Upload(data, size);
 
     if (!address && size)
         RecordFailure(Result::OUT_OF_MEMORY);
@@ -439,10 +437,9 @@ NRI_INLINE void CommandBufferMetal::CmdSetRootConstants(const SetRootConstantsDe
 }
 
 NRI_INLINE void CommandBufferMetal::CmdSetRootDescriptor(const SetRootDescriptorDesc& desc) {
-    State& s = GetState(desc.bindPoint);
     const DescriptorMetal& descriptor = *(DescriptorMetal*)desc.descriptor;
-
-    const uint64_t address = descriptor.GetBuffer()->gpuAddress() + descriptor.GetBufferOffset() + desc.offset;
+    State& s = GetState(desc.bindPoint);
+    uint64_t address = descriptor.GetBuffer()->gpuAddress() + descriptor.GetBufferOffset() + desc.offset;
     memcpy(s.root.data() + s.layout->GetRootDescriptorOffset(desc.rootDescriptorIndex), &address, sizeof(address));
     s.rootAddress = 0;
 }
@@ -455,7 +452,7 @@ CommandBufferMetal::State& CommandBufferMetal::GetState(BindPoint bindPoint) {
 }
 
 NRI_INLINE void CommandBufferMetal::CmdSetPipeline(const Pipeline& pipeline) {
-    const bool hadSampleLocations = m_Pipeline && m_Pipeline->HasSampleLocations();
+    bool hadSampleLocations = m_Pipeline && m_Pipeline->HasSampleLocations();
     m_Pipeline = (const PipelineMetal*)&pipeline;
     m_RenderPipelineDirty = true;
 
@@ -496,7 +493,7 @@ NRI_INLINE void CommandBufferMetal::CmdBarrier(const BarrierDesc& desc) {
         return;
 
     // Read-to-write (WAR) dependencies need only an execution barrier
-    const MTL4::VisibilityOptions visibility = hasWrites ? MTL4::VisibilityOptionDevice : MTL4::VisibilityOptionNone;
+    MTL4::VisibilityOptions visibility = hasWrites ? MTL4::VisibilityOptionDevice : MTL4::VisibilityOptionNone;
 
     // Without an open encoder (also inside rendering before the first draw) the barrier is emitted at the beginning of the next encoder,
     // saving an encoder which would contain only barriers
@@ -510,7 +507,7 @@ NRI_INLINE void CommandBufferMetal::CmdBarrier(const BarrierDesc& desc) {
 
     if (m_RenderEncoder) {
         const MTL::Stages preRasterStages = MTL::StageVertex | MTL::StageObject | MTL::StageMesh;
-        const MTL::Stages renderStages = preRasterStages | MTL::StageFragment;
+        MTL::Stages renderStages = preRasterStages | MTL::StageFragment;
 
         // Work in this pass: only pre-rasterization stages can be waited for (TBDR). Framebuffer-local fragment to fragment dependencies
         // (including input attachments) are implicitly ordered per pixel in primitive order
@@ -530,7 +527,6 @@ NRI_INLINE void CommandBufferMetal::CmdBarrier(const BarrierDesc& desc) {
     m_ComputeEncoder->barrierAfterQueueStages(before, after, visibility);
 
     const MTL::Stages computeStages = MTL::StageDispatch | MTL::StageBlit | MTL::StageAccelerationStructure;
-
     if ((before & computeStages) && (after & computeStages))
         m_ComputeEncoder->barrierAfterEncoderStages(before & computeStages, after & computeStages, visibility);
 
@@ -640,7 +636,7 @@ NRI_INLINE void CommandBufferMetal::CmdBeginRendering(const RenderingDesc& desc)
 
     auto updateExtent = [&](const DescriptorMetal& descriptor) {
         MTL::Texture* texture = descriptor.GetTexture();
-        const uint32_t mipOffset = descriptor.GetTextureViewDesc().mipOffset;
+        uint32_t mipOffset = descriptor.GetTextureViewDesc().mipOffset;
 
         m_HasMemorylessAttachment = m_HasMemorylessAttachment || texture->storageMode() == MTL::StorageModeMemoryless;
 
@@ -654,7 +650,6 @@ NRI_INLINE void CommandBufferMetal::CmdBeginRendering(const RenderingDesc& desc)
         const AttachmentDesc& a = desc.colors[i];
         const DescriptorMetal& d = *(DescriptorMetal*)a.descriptor;
         const TextureViewDesc& viewDesc = d.GetTextureViewDesc();
-
         auto* n = pass->colorAttachments()->object(i);
         n->setTexture(d.GetTexture());
         n->setLevel(viewDesc.mipOffset);
@@ -668,7 +663,6 @@ NRI_INLINE void CommandBufferMetal::CmdBeginRendering(const RenderingDesc& desc)
         updateExtent(d);
 
         const FormatProps& props = GetFormatProps(viewDesc.format);
-
         if (props.isInteger && props.isSigned)
             n->setClearColor(MTL::ClearColor(a.clearValue.color.i.x, a.clearValue.color.i.y, a.clearValue.color.i.z, a.clearValue.color.i.w));
         else if (props.isInteger)
@@ -701,7 +695,6 @@ NRI_INLINE void CommandBufferMetal::CmdBeginRendering(const RenderingDesc& desc)
         const AttachmentDesc& a = *depthAttachmentDesc;
         const DescriptorMetal& d = *(DescriptorMetal*)a.descriptor;
         const TextureViewDesc& viewDesc = d.GetTextureViewDesc();
-
         MTL::RenderPassDepthAttachmentDescriptor* n = pass->depthAttachment();
         n->setTexture(d.GetTexture());
         n->setLevel(viewDesc.mipOffset);
@@ -728,7 +721,6 @@ NRI_INLINE void CommandBufferMetal::CmdBeginRendering(const RenderingDesc& desc)
         const AttachmentDesc& a = *stencilAttachmentDesc;
         const DescriptorMetal& d = *(DescriptorMetal*)a.descriptor;
         const TextureViewDesc& viewDesc = d.GetTextureViewDesc();
-
         MTL::RenderPassStencilAttachmentDescriptor* n = pass->stencilAttachment();
         n->setTexture(d.GetTexture());
         n->setLevel(viewDesc.mipOffset);
@@ -784,7 +776,7 @@ NRI_INLINE void CommandBufferMetal::CmdBeginRendering(const RenderingDesc& desc)
 
 void CommandBufferMetal::ApplyRasterState() {
     // Metal resets the state for a new encoder, but "CmdClearAttachments" overrides it. Without user state the defaults cover the render area
-    const bool hasRenderArea = m_RenderWidth != UINT32_MAX && m_RenderHeight != UINT32_MAX;
+    bool hasRenderArea = m_RenderWidth != UINT32_MAX && m_RenderHeight != UINT32_MAX;
 
     if (m_ViewportNum)
         m_RenderEncoder->setViewports(m_Viewports, m_ViewportNum);
@@ -809,7 +801,7 @@ void CommandBufferMetal::BindArguments(BindPoint point) {
             MTL::VertexAmplificationViewMapping mappings[32] = {};
             uint32_t viewIndices[32] = {};
             uint32_t count = 0;
-            const Multiview multiview = m_Pipeline->GetMultiview();
+            Multiview multiview = m_Pipeline->GetMultiview();
             uint32_t mask = multiview == Multiview::LAYER_BASED ? m_Pipeline->GetViewMask() : m_ViewMask;
 
             // Amplification IDs are dense and map to the set bits of the view mask
@@ -937,10 +929,11 @@ NRI_INLINE void CommandBufferMetal::CmdClearAttachments(const ClearAttachmentDes
         if (key.planes & PlaneBits::COLOR)
             key.colorType = GetColorType(m_RenderColorFormats[desc.colorAttachmentIndex]);
 
-        const ClearPipelineMetal clear = m_Device.GetInternalShaders().GetClearPipeline(key);
+        ClearPipelineMetal clear = m_Device.GetInternalShaders().GetClearPipeline(key);
 
         if (!clear.pipeline) {
             RecordFailure(Result::FAILURE);
+
             continue;
         }
 
@@ -1009,13 +1002,14 @@ NRI_INLINE void CommandBufferMetal::CmdDrawIndexed(const DrawIndexedDesc& d) {
     }
 #endif
     BindArguments(BindPoint::GRAPHICS);
+
     uint64_t o = uint64_t(d.baseIndex) * (m_IndexType == MTL::IndexTypeUInt16 ? 2 : 4);
     m_RenderEncoder->drawIndexedPrimitives(m_Pipeline->GetPrimitiveType(), d.indexNum, m_IndexType, m_IndexAddress + o, m_IndexLength - o, d.instanceNum, d.baseVertex, d.baseInstance);
 }
 
 NRI_INLINE void CommandBufferMetal::CmdDrawIndirect(const Buffer& b, uint64_t o, uint32_t n, uint32_t s, const Buffer* c, uint64_t co) {
-    const bool emulatedParameters = m_Graphics.layout->IsDrawParametersEmulationEnabled();
-    const uint32_t argumentSize = emulatedParameters ? sizeof(DrawBaseDesc) : sizeof(DrawDesc);
+    bool emulatedParameters = m_Graphics.layout->IsDrawParametersEmulationEnabled();
+    uint32_t argumentSize = emulatedParameters ? sizeof(DrawBaseDesc) : sizeof(DrawDesc);
     MTL::GPUAddress address = PrepareIndirectArguments(b, o, n, s, argumentSize, c, co);
 
     if (!address)
@@ -1043,8 +1037,8 @@ NRI_INLINE void CommandBufferMetal::CmdDrawIndirect(const Buffer& b, uint64_t o,
 }
 
 NRI_INLINE void CommandBufferMetal::CmdDrawIndexedIndirect(const Buffer& b, uint64_t o, uint32_t n, uint32_t s, const Buffer* c, uint64_t co) {
-    const bool emulatedParameters = m_Graphics.layout->IsDrawParametersEmulationEnabled();
-    const uint32_t argumentSize = emulatedParameters ? sizeof(DrawIndexedBaseDesc) : sizeof(DrawIndexedDesc);
+    bool emulatedParameters = m_Graphics.layout->IsDrawParametersEmulationEnabled();
+    uint32_t argumentSize = emulatedParameters ? sizeof(DrawIndexedBaseDesc) : sizeof(DrawIndexedDesc);
     MTL::GPUAddress address = PrepareIndirectArguments(b, o, n, s, argumentSize, c, co);
 
     if (!address)
@@ -1079,12 +1073,11 @@ void CommandBufferMetal::DrawIndirect(MTL::GPUAddress arguments, MTL::GPUAddress
     // O(drawNum), draws after "count" are empty. GPU-encoded indirect command buffers can't replace the loop: an ICB draw with a pipeline
     // created without "supportIndirectCommandBuffers" silently draws nothing, and per-draw roots and draw arguments require
     // "inheritBuffers = false", which drops all other argument table bindings
-    const MTL::PrimitiveType primitiveType = m_Pipeline->GetPrimitiveType();
-    const uint64_t rootSize = m_Graphics.layout->GetRootDataSize();
-    const bool isConverted = m_Pipeline->IsConverted();
-
+    MTL::PrimitiveType primitiveType = m_Pipeline->GetPrimitiveType();
+    uint64_t rootSize = m_Graphics.layout->GetRootDataSize();
+    bool isConverted = m_Pipeline->IsConverted();
     for (uint32_t i = 0; i < drawNum; i++) {
-        const MTL::GPUAddress drawArguments = arguments + uint64_t(i) * stride;
+        MTL::GPUAddress drawArguments = arguments + uint64_t(i) * stride;
 
         if (roots)
             SetArgumentAddress(ARGUMENT_SLOT_ROOT, roots + i * rootSize);
@@ -1105,7 +1098,7 @@ NRI_INLINE void CommandBufferMetal::CmdDrawMeshTasks(const DrawMeshTasksDesc& d)
 }
 
 NRI_INLINE void CommandBufferMetal::CmdDrawMeshTasksIndirect(const Buffer& b, uint64_t offset, uint32_t drawNum, uint32_t stride, const Buffer* countBuffer, uint64_t countOffset) {
-    const MTL::GPUAddress address = PrepareIndirectArguments(b, offset, drawNum, stride, sizeof(DrawMeshTasksDesc), countBuffer, countOffset);
+    MTL::GPUAddress address = PrepareIndirectArguments(b, offset, drawNum, stride, sizeof(DrawMeshTasksDesc), countBuffer, countOffset);
 
     if (!address)
         return;
@@ -1122,7 +1115,7 @@ bool CommandBufferMetal::DispatchInternal(InternalKernelMetal kernel, const void
     if (!pipeline)
         return false;
 
-    const MTL::GPUAddress constantsAddress = Upload(constants, constantsSize);
+    MTL::GPUAddress constantsAddress = Upload(constants, constantsSize);
 
     if (!constantsAddress) {
         RecordFailure(Result::OUT_OF_MEMORY);
@@ -1178,12 +1171,12 @@ bool CommandBufferMetal::SuspendRendering() {
 }
 
 MTL::GPUAddress CommandBufferMetal::PrepareIndirectArguments(const Buffer& buffer, uint64_t offset, uint32_t drawNum, uint32_t& stride, uint32_t argumentSize, const Buffer* countBuffer, uint64_t countOffset) {
-    const MTL::GPUAddress source = ((const BufferMetal&)buffer).GetGpuAddress() + offset;
+    MTL::GPUAddress source = ((const BufferMetal&)buffer).GetGpuAddress() + offset;
 
     if (!drawNum || !countBuffer)
         return drawNum ? source : 0;
 
-    const MTL::GPUAddress destination = Upload(nullptr, uint64_t(drawNum) * argumentSize);
+    MTL::GPUAddress destination = Upload(nullptr, uint64_t(drawNum) * argumentSize);
 
     if (!destination) {
         RecordFailure(Result::OUT_OF_MEMORY);
@@ -1230,7 +1223,6 @@ NRI_INLINE void CommandBufferMetal::CmdEndRendering() {
 
     for (uint32_t i = 0; i < m_AttachmentResolveNum; i++) {
         const AttachmentResolveMetal& resolve = m_AttachmentResolves[i];
-
         for (uint32_t layer = 0; layer < resolve.layerNum; layer++) {
             TextureRegionDesc srcRegion = {}, dstRegion = {};
             srcRegion.mipOffset = resolve.srcMip;
@@ -1250,7 +1242,6 @@ void CommandBufferMetal::SetDrawArguments(const void* data, uint64_t size, bool 
     if (layout.IsDrawParametersEmulationEnabled()) {
         uint8_t* dst = m_Graphics.root.data() + layout.GetDrawParametersOffset();
         const uint8_t* src = (const uint8_t*)data + (indexed ? 12 : 8);
-
         if (memcmp(dst, src, 8)) {
             memcpy(dst, src, 8);
             m_Graphics.rootAddress = 0;
@@ -1260,7 +1251,6 @@ void CommandBufferMetal::SetDrawArguments(const void* data, uint64_t size, bool 
     if (layout.IsDrawIndexEmulationEnabled()) {
         uint8_t* dst = m_Graphics.root.data() + layout.GetDrawIndexOffset();
         const uint32_t drawIndex = 0;
-
         if (memcmp(dst, &drawIndex, sizeof(drawIndex))) {
             memcpy(dst, &drawIndex, sizeof(drawIndex));
             m_Graphics.rootAddress = 0;
@@ -1283,20 +1273,20 @@ void CommandBufferMetal::SetDrawArguments(const void* data, uint64_t size, bool 
 }
 
 bool CommandBufferMetal::PrepareIndirectDrawRoots(MTL::GPUAddress arguments, uint32_t drawNum, uint32_t stride, MTL::GPUAddress& roots) {
-    const bool parameters = m_Graphics.layout->IsDrawParametersEmulationEnabled();
-    const bool index = m_Graphics.layout->IsDrawIndexEmulationEnabled();
+    bool parameters = m_Graphics.layout->IsDrawParametersEmulationEnabled();
+    bool index = m_Graphics.layout->IsDrawIndexEmulationEnabled();
 
     roots = 0;
 
     if (!parameters && !index)
         return true;
 
-    const uint32_t rootSize = m_Graphics.layout->GetRootDataSize();
+    uint32_t rootSize = m_Graphics.layout->GetRootDataSize();
 
     if (!m_Graphics.rootAddress)
         m_Graphics.rootAddress = Upload(m_Graphics.root.data(), rootSize);
 
-    const MTL::GPUAddress destination = Upload(nullptr, uint64_t(drawNum) * rootSize);
+    MTL::GPUAddress destination = Upload(nullptr, uint64_t(drawNum) * rootSize);
 
     if (!m_Graphics.rootAddress || !destination) {
         RecordFailure(Result::OUT_OF_MEMORY);
@@ -1324,7 +1314,7 @@ bool CommandBufferMetal::PrepareIndirectDrawRoots(MTL::GPUAddress arguments, uin
 
 #if NRI_ENABLE_METAL_SHADER_CONVERTER
 IRRuntimeDrawInfo CommandBufferMetal::PrepareEmulationDraw(bool indexed, MTL::Size& objectGroup, MTL::Size& meshGroup) {
-    const IRRuntimePrimitiveType primitive = m_Pipeline->GetEmulationPrimitive();
+    IRRuntimePrimitiveType primitive = m_Pipeline->GetEmulationPrimitive();
     IRRuntimeDrawInfo info = {};
     uint32_t objectThreads = 0, meshThreads = 0;
 
@@ -1332,7 +1322,8 @@ IRRuntimeDrawInfo CommandBufferMetal::PrepareEmulationDraw(bool indexed, MTL::Si
         const auto& config = m_Pipeline->GetTessellationConfig();
         info = IRRuntimeCalculateDrawInfoForGSTSEmulation(primitive, m_IndexType, config.outputPrimitiveType, config.gsMaxInputPrimitivesPerMeshThreadgroup, config.hsMaxPatchesPerObjectThreadgroup, config.hsInputControlPointCount, config.hsMaxObjectThreadsPerThreadgroup, config.gsInstanceCount);
         IRRuntimeCalculateThreadgroupSizeForTessellationAndGeometry(config.hsMaxPatchesPerObjectThreadgroup, config.hsMaxObjectThreadsPerThreadgroup, config.gsMaxInputPrimitivesPerMeshThreadgroup, &objectThreads, &meshThreads);
-        const MTL::GPUAddress tables = m_Device.GetTessellatorTables();
+
+        MTL::GPUAddress tables = m_Device.GetTessellatorTables();
 
         if (!tables) {
             RecordFailure(Result::OUT_OF_MEMORY);
@@ -1358,18 +1349,18 @@ IRRuntimeDrawInfo CommandBufferMetal::PrepareEmulationDraw(bool indexed, MTL::Si
 }
 
 void CommandBufferMetal::DrawEmulated(const void* arguments, uint64_t size, bool indexed, uint32_t vertexNum, uint32_t instanceNum) {
-    const IRRuntimePrimitiveType primitive = m_Pipeline->GetEmulationPrimitive();
+    IRRuntimePrimitiveType primitive = m_Pipeline->GetEmulationPrimitive();
 
     if (!instanceNum || vertexNum <= IRRuntimePrimitiveTypeVertexOverlap(primitive))
         return;
 
     MTL::Size objectThreads, meshThreads;
-    const IRRuntimeDrawInfo info = PrepareEmulationDraw(indexed, objectThreads, meshThreads);
+    IRRuntimeDrawInfo info = PrepareEmulationDraw(indexed, objectThreads, meshThreads);
 
     if (!info.objectThreadgroupVertexStride)
         return;
 
-    const MTL::Size groups = IRRuntimeCalculateObjectTgCountForTessellationAndGeometryEmulation(vertexNum, info.objectThreadgroupVertexStride, primitive, instanceNum);
+    MTL::Size groups = IRRuntimeCalculateObjectTgCountForTessellationAndGeometryEmulation(vertexNum, info.objectThreadgroupVertexStride, primitive, instanceNum);
     SetArgumentAddress(kIRArgumentBufferDrawArgumentsBindPoint, Upload(arguments, size));
     BindArguments(BindPoint::GRAPHICS);
 
@@ -1381,12 +1372,12 @@ void CommandBufferMetal::DrawEmulated(const void* arguments, uint64_t size, bool
 
 void CommandBufferMetal::DrawEmulatedIndirect(MTL::GPUAddress arguments, MTL::GPUAddress roots, uint32_t drawNum, uint32_t stride, bool indexed) {
     MTL::Size objectThreads, meshThreads;
-    const IRRuntimeDrawInfo info = PrepareEmulationDraw(indexed, objectThreads, meshThreads);
+    IRRuntimeDrawInfo info = PrepareEmulationDraw(indexed, objectThreads, meshThreads);
 
     if (!info.objectThreadgroupVertexStride)
         return;
 
-    const MTL::GPUAddress grids = Upload(nullptr, uint64_t(drawNum) * sizeof(DrawMeshTasksDesc));
+    MTL::GPUAddress grids = Upload(nullptr, uint64_t(drawNum) * sizeof(DrawMeshTasksDesc));
 
     if (!grids) {
         RecordFailure(Result::OUT_OF_MEMORY);
@@ -1458,10 +1449,10 @@ NRI_INLINE void CommandBufferMetal::CmdCopyTexture(Texture& d, const TextureRegi
 
         NRI_CHECK(sr->planes == dr->planes, "Planes must match"); // validated
 
-        const MTL::Size size = GetRegionSize((TextureMetal&)s, *sr);
-        const bool stencil = sr->planes == PlaneBits::STENCIL;
-        const uint64_t rowPitch = Align(size.width * (stencil ? 1 : 4), m_Device.GetDesc().memoryAlignment.uploadBufferTextureRow);
-        const uint64_t slicePitch = Align(rowPitch * size.height, m_Device.GetDesc().memoryAlignment.uploadBufferTextureSlice);
+        MTL::Size size = GetRegionSize((TextureMetal&)s, *sr);
+        bool stencil = sr->planes == PlaneBits::STENCIL;
+        uint64_t rowPitch = Align(size.width * (stencil ? 1 : 4), m_Device.GetDesc().memoryAlignment.uploadBufferTextureRow);
+        uint64_t slicePitch = Align(rowPitch * size.height, m_Device.GetDesc().memoryAlignment.uploadBufferTextureSlice);
         MTL::Buffer* staging = m_Allocator->CreateTransientBuffer(slicePitch * size.depth);
 
         if (!staging) {
@@ -1470,7 +1461,7 @@ NRI_INLINE void CommandBufferMetal::CmdCopyTexture(Texture& d, const TextureRegi
             return;
         }
 
-        const MTL::BlitOption option = stencil ? MTL::BlitOptionStencilFromDepthStencil : MTL::BlitOptionDepthFromDepthStencil;
+        MTL::BlitOption option = stencil ? MTL::BlitOptionStencilFromDepthStencil : MTL::BlitOptionDepthFromDepthStencil;
         MTL4::ComputeCommandEncoder* encoder = BeginCompute();
         encoder->copyFromTexture(((TextureMetal&)s).GetNativeObject(), sr->layerOffset, sr->mipOffset, MTL::Origin(sr->x, sr->y, sr->z), size, staging, 0, rowPitch, slicePitch, option);
         encoder->barrierAfterEncoderStages(MTL::StageBlit, MTL::StageBlit, MTL4::VisibilityOptionDevice);
@@ -1510,11 +1501,11 @@ NRI_INLINE void CommandBufferMetal::CmdZeroBuffer(Buffer& b, uint64_t o, uint64_
 }
 
 void CommandBufferMetal::ResolveColor(MTL::Texture* dst, const TextureRegionDesc& dstRegion, MTL::Texture* src, const TextureRegionDesc& srcRegion, ResolveOp op, Format format, bool attachmentResolve) {
-    const uint32_t srcWidth = std::max(1u, (uint32_t)src->width() >> srcRegion.mipOffset);
-    const uint32_t srcHeight = std::max(1u, (uint32_t)src->height() >> srcRegion.mipOffset);
-    const uint32_t width = srcRegion.width ? srcRegion.width : srcWidth;
-    const uint32_t height = srcRegion.height ? srcRegion.height : srcHeight;
-    const bool isNative = op == ResolveOp::AVERAGE && m_Device.IsNativeAverageResolveSupported(format);
+    uint32_t srcWidth = std::max(1u, (uint32_t)src->width() >> srcRegion.mipOffset);
+    uint32_t srcHeight = std::max(1u, (uint32_t)src->height() >> srcRegion.mipOffset);
+    uint32_t width = srcRegion.width ? srcRegion.width : srcWidth;
+    uint32_t height = srcRegion.height ? srcRegion.height : srcHeight;
+    bool isNative = op == ResolveOp::AVERAGE && m_Device.IsNativeAverageResolveSupported(format);
     MTL::Texture* transient = attachmentResolve ? dst : m_Allocator->CreateTransientTexture(src->pixelFormat(), isNative ? srcWidth : width, isNative ? srcHeight : height);
 
     if (!transient) {
@@ -1549,7 +1540,7 @@ void CommandBufferMetal::ResolveColor(MTL::Texture* dst, const TextureRegionDesc
         encoder->barrierAfterQueueStages(MTL::StageFragment, MTL::StageFragment, MTL4::VisibilityOptionDevice);
 
     if (!isNative) {
-        const bool isArray = src->textureType() == MTL::TextureType2DMultisampleArray;
+        bool isArray = src->textureType() == MTL::TextureType2DMultisampleArray;
         MTL::RenderPipelineState* pipeline = m_Device.GetInternalShaders().GetResolvePipeline(src->pixelFormat(), GetColorType(format), isArray);
 
         if (!pipeline) {
@@ -1585,7 +1576,8 @@ void CommandBufferMetal::ResolveColor(MTL::Texture* dst, const TextureRegionDesc
 
     MTL4::ComputeCommandEncoder* blit = BeginCompute();
     blit->barrierAfterQueueStages(MTL::StageFragment, MTL::StageBlit, MTL4::VisibilityOptionDevice);
-    const MTL::Origin transientOrigin = isNative ? MTL::Origin(srcRegion.x, srcRegion.y, 0) : MTL::Origin(0, 0, 0);
+
+    MTL::Origin transientOrigin = isNative ? MTL::Origin(srcRegion.x, srcRegion.y, 0) : MTL::Origin(0, 0, 0);
     blit->copyFromTexture(transient, 0, 0, transientOrigin, MTL::Size(width, height, 1), dst, dstRegion.layerOffset, dstRegion.mipOffset, MTL::Origin(dstRegion.x, dstRegion.y, dstRegion.z));
 }
 
@@ -1596,7 +1588,11 @@ NRI_INLINE void CommandBufferMetal::CmdResolveTexture(Texture& dst, const Textur
     // Depth-stencil resolves are only supported for attachments (rejected by validation)
     NRI_CHECK(!GetFormatProps(source.GetDesc().format).isDepth && !GetFormatProps(source.GetDesc().format).isStencil, "Depth-stencil textures can't be resolved by 'CmdResolveTexture'");
 
-    if (!dstRegion && !srcRegion && op == ResolveOp::AVERAGE && m_Device.IsNativeAverageResolveSupported(source.GetDesc().format) && (destination.GetNativeObject()->usage() & MTL::TextureUsageRenderTarget)) {
+    if (!dstRegion
+        && !srcRegion
+        && op == ResolveOp::AVERAGE
+        && m_Device.IsNativeAverageResolveSupported(source.GetDesc().format)
+        && (destination.GetNativeObject()->usage() & MTL::TextureUsageRenderTarget)) {
         MTL4::RenderPassDescriptor* pass = MTL4::RenderPassDescriptor::alloc()->init();
 
         for (uint32_t layer = 0; layer < source.GetDesc().layerNum; layer++) {
@@ -1607,6 +1603,7 @@ NRI_INLINE void CommandBufferMetal::CmdResolveTexture(Texture& dst, const Textur
             attachment->setStoreAction(MTL::StoreActionStoreAndMultisampleResolve);
             attachment->setResolveTexture(destination.GetNativeObject());
             attachment->setResolveSlice(layer);
+
             MTL4::RenderCommandEncoder* encoder = BeginRenderEncoder(pass);
             encoder->endEncoding();
             encoder->release();
@@ -1635,7 +1632,6 @@ NRI_INLINE void CommandBufferMetal::CmdClearStorage(const ClearStorageDesc& desc
     const DescriptorMetal& descriptor = *(const DescriptorMetal*)desc.descriptor;
     MTL::Texture* texture = descriptor.GetTexture();
     MTL::TextureType textureType = texture ? texture->textureType() : MTL::TextureTypeTextureBuffer;
-
     MTL::ComputePipelineState* pipeline = m_Device.GetInternalShaders().GetKernel(GetClearStorageKernel(texture, descriptor.GetFormat()));
 
     if (!pipeline) {
@@ -1662,7 +1658,7 @@ NRI_INLINE void CommandBufferMetal::CmdClearStorage(const ClearStorageDesc& desc
             offset = view.sliceOffset;
             grid.depth = view.sliceNum == REMAINING ? grid.depth - offset : view.sliceNum;
         } else if (textureType == MTL::TextureTypeTextureBuffer) {
-            const uint32_t stride = GetFormatProps(descriptor.GetFormat()).stride;
+            uint32_t stride = GetFormatProps(descriptor.GetFormat()).stride;
             offset = uint32_t((descriptor.GetBufferOffset() - texture->bufferOffset()) / stride);
             grid.width = descriptor.GetBufferSize() / stride;
         }
@@ -1718,7 +1714,6 @@ NRI_INLINE void CommandBufferMetal::CmdBeginQuery(QueryPool& p, uint32_t o) {
 
 NRI_INLINE void CommandBufferMetal::CmdEndQuery(QueryPool& p, uint32_t o) {
     QueryPoolMetal& q = (QueryPoolMetal&)p;
-
     if (q.GetCounterHeap()) {
         if (m_RenderPass)
             GetRenderEncoder()->writeTimestamp(MTL4::TimestampGranularityPrecise, MTL::RenderStageFragment, q.GetCounterHeap(), o);
@@ -1850,7 +1845,6 @@ MTL::ComputePipelineState* CommandBufferMetal::GetInternalKernel(InternalKernelM
 
 NRI_INLINE void CommandBufferMetal::CmdBuildBottomLevelAccelerationStructures(const BuildBottomLevelAccelerationStructureDesc* descs, uint32_t num) {
     auto* encoder = BeginCompute();
-
     for (uint32_t i = 0; i < num; i++) {
         const auto& desc = descs[i];
         auto& dst = *(AccelerationStructureMetal*)desc.dst;
@@ -1875,12 +1869,13 @@ NRI_INLINE void CommandBufferMetal::CmdBuildTopLevelAccelerationStructures(const
     // These dispatches are part of the "ACCELERATION_STRUCTURE" stage from the NRI perspective
     Scratch<MTL::GPUAddress> instances = NRI_ALLOCATE_SCRATCH(m_Device, MTL::GPUAddress, num);
     SetComputeState(m_InternalArguments, convertInstances);
+
     MTL4::ComputeCommandEncoder* encoder = m_ComputeEncoder;
 
     for (uint32_t i = 0; i < num; i++) {
         const auto& desc = descs[i];
         const auto& dst = *(const AccelerationStructureMetal*)desc.dst;
-        const uint32_t threadNum = std::max(desc.instanceNum, 1u); // thread 0 writes the header
+        uint32_t threadNum = std::max(desc.instanceNum, 1u); // thread 0 writes the header
         instances[i] = Upload(nullptr, threadNum * sizeof(MTL::IndirectAccelerationStructureInstanceDescriptor));
 
         if (!instances[i])
@@ -1917,7 +1912,6 @@ NRI_INLINE void CommandBufferMetal::CmdBuildTopLevelAccelerationStructures(const
 NRI_INLINE void CommandBufferMetal::CmdCopyAccelerationStructure(AccelerationStructure& dst, const AccelerationStructure& src, CopyMode mode) {
     auto& destination = (AccelerationStructureMetal&)dst;
     const auto& source = (const AccelerationStructureMetal&)src;
-
     MTL::ComputePipelineState* copyHeader = source.GetShaderBindingHeaderBuffer() ? GetInternalKernel(InternalKernelMetal::COPY_TOP_LEVEL_HEADER) : nullptr;
 
     if (source.GetShaderBindingHeaderBuffer() && !copyHeader)
@@ -1938,7 +1932,7 @@ NRI_INLINE void CommandBufferMetal::CmdCopyAccelerationStructure(AccelerationStr
         args.dstAccelerationStructure = destination.GetHandle();
         args.num = std::min(source.GetInstanceNum(), destination.GetInstanceNum());
 
-        const uint32_t threadNum = std::max(args.num, 1u); // thread 0 writes the header
+        uint32_t threadNum = std::max(args.num, 1u); // thread 0 writes the header
         m_InternalArguments->setAddress(Upload(&args, sizeof(args)), INTERNAL_SLOT_CONSTANTS);
         SetComputeState(m_InternalArguments, copyHeader);
         encoder->dispatchThreads(MTL::Size(threadNum, 1, 1), MTL::Size(std::min(threadNum, 64u), 1, 1));
@@ -1947,12 +1941,11 @@ NRI_INLINE void CommandBufferMetal::CmdCopyAccelerationStructure(AccelerationStr
 
 NRI_INLINE void CommandBufferMetal::CmdWriteAccelerationStructureSizes(const AccelerationStructure* const* structures, uint32_t num, QueryPool& pool, uint32_t offset) {
     auto& queries = (QueryPoolMetal&)pool;
-    const MTL::GPUAddress dst = queries.GetVisibilityBuffer()->gpuAddress() + uint64_t(offset) * sizeof(uint64_t);
+    MTL::GPUAddress dst = queries.GetVisibilityBuffer()->gpuAddress() + uint64_t(offset) * sizeof(uint64_t);
 
     // "writeCompactedAccelerationStructureSize" writes a 64-bit value
     if (queries.GetType() == QueryType::ACCELERATION_STRUCTURE_COMPACTED_SIZE) {
         auto* encoder = BeginCompute();
-
         for (uint32_t i = 0; i < num; i++) {
             const auto& structure = *(const AccelerationStructureMetal*)structures[i];
             encoder->writeCompactedAccelerationStructureSize(structure.GetNativeObject(), MTL4::BufferRange(dst + i * sizeof(uint64_t), sizeof(uint64_t)));
@@ -1979,7 +1972,7 @@ NRI_INLINE void CommandBufferMetal::CmdWriteAccelerationStructureSizes(const Acc
     if (!args.src)
         return;
 
-    const uint32_t threadNum = num * 2;
+    uint32_t threadNum = num * 2;
     auto* encoder = BeginCompute();
     m_InternalArguments->setAddress(Upload(&args, sizeof(args)), INTERNAL_SLOT_CONSTANTS);
     SetComputeState(m_InternalArguments, copyWords);
@@ -1993,7 +1986,7 @@ MTL::GPUAddress CommandBufferMetal::SetRayDispatchArgumentsNative(const RayDispa
 
     // "nri_ray_dispatch" always declares heaps and root data, Metal validation requires them to be bound even if unused (no descriptor pool,
     // no samplers or an empty layout). Bind zeros instead (like tessellation emulation does)
-    const MTL::GPUAddress zeros = m_Device.GetConstantsAddress();
+    MTL::GPUAddress zeros = m_Device.GetConstantsAddress();
     if (!m_DescriptorPool || !m_DescriptorPool->GetResourceHeapAddress()) {
         SetArgumentAddress(ARGUMENT_SLOT_RESOURCE_HEAP, zeros);
         m_AreHeapsDirty = true;
@@ -2007,7 +2000,7 @@ MTL::GPUAddress CommandBufferMetal::SetRayDispatchArgumentsNative(const RayDispa
     if (!m_Compute.layout || m_Compute.root.empty())
         SetArgumentAddress(ARGUMENT_SLOT_ROOT, zeros);
 
-    const MTL::GPUAddress address = Upload(&args, sizeof(args));
+    MTL::GPUAddress address = Upload(&args, sizeof(args));
     if (address)
         SetArgumentAddress(ARGUMENT_SLOT_RAY_DISPATCH, address);
 
@@ -2062,7 +2055,7 @@ NRI_INLINE void CommandBufferMetal::CmdDispatchRaysIndirect(const Buffer& buffer
     if (!args.dst || !args.dispatch)
         return;
 
-    const MTL::GPUAddress constants = Upload(&args, sizeof(args));
+    MTL::GPUAddress constants = Upload(&args, sizeof(args));
 
     if (!constants)
         return;
@@ -2088,7 +2081,7 @@ MTL::GPUAddress CommandBufferMetal::SetRayDispatchArguments(const IRDispatchRays
     args.VisibleFunctionTable = m_Pipeline->GetVisibleFunctionTableResourceID();
     args.IntersectionFunctionTable = m_Pipeline->GetIntersectionFunctionTableResourceID();
 
-    const MTL::GPUAddress address = Upload(&args, sizeof(args));
+    MTL::GPUAddress address = Upload(&args, sizeof(args));
     SetArgumentAddress(kIRRayDispatchArgumentsBindPoint, address);
 
     return address;
@@ -2097,6 +2090,7 @@ MTL::GPUAddress CommandBufferMetal::SetRayDispatchArguments(const IRDispatchRays
 NRI_INLINE void CommandBufferMetal::CmdDispatchRays(const DispatchRaysDesc& desc) {
     if (!m_Pipeline->IsConverted()) {
         DispatchRaysNative(desc);
+
         return;
     }
 

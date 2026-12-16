@@ -64,7 +64,6 @@ Result MicromapVK::BindMemory(const MemoryVK* memory, uint64_t offset) {
         desc.memoryOffset = offset;
 
         Result result = m_Device.BindBufferMemory(&desc, 1);
-
         if (result != Result::SUCCESS)
             return result;
     }

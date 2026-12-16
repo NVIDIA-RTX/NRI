@@ -50,7 +50,6 @@ InternalShadersMetal::InternalShadersMetal(DeviceMetal& device)
 InternalShadersMetal::~InternalShadersMetal() {
     for (std::atomic<MTL::ComputePipelineState*>& kernel : m_Kernels) {
         MTL::ComputePipelineState* pipeline = kernel.load(std::memory_order_relaxed);
-
         if (pipeline)
             pipeline->release();
     }
@@ -99,7 +98,6 @@ MTL4::FunctionDescriptor* InternalShadersMetal::NewFunction(const char* name) co
 
 MTL::ComputePipelineState* InternalShadersMetal::GetKernel(InternalKernelMetal kernel) {
     std::atomic<MTL::ComputePipelineState*>& slot = m_Kernels[(size_t)kernel];
-
     MTL::ComputePipelineState* pipeline = slot.load(std::memory_order_acquire);
 
     if (pipeline)
@@ -149,14 +147,12 @@ ClearPipelineMetal InternalShadersMetal::GetClearPipeline(const ClearPipelineKey
     {
         std::shared_lock<std::shared_mutex> lock(m_RenderPipelineLock);
         const ClearPipelineMetal* clear = FindClearPipeline(key);
-
         if (clear)
             return *clear;
     }
 
     std::unique_lock<std::shared_mutex> lock(m_RenderPipelineLock);
     const ClearPipelineMetal* existing = FindClearPipeline(key);
-
     if (existing)
         return *existing;
 
@@ -167,7 +163,6 @@ ClearPipelineMetal InternalShadersMetal::GetClearPipeline(const ClearPipelineKey
 
     MTL4::FunctionDescriptor* vertex = NewFunction("nri_clear_vs");
     MTL4::FunctionDescriptor* fragment = (key.planes & PlaneBits::COLOR) ? NewFunction(name) : nullptr;
-
     MTL4::RenderPipelineDescriptor* pipelineDesc = MTL4::RenderPipelineDescriptor::alloc()->init();
     pipelineDesc->setVertexFunctionDescriptor(vertex);
     pipelineDesc->setFragmentFunctionDescriptor(fragment);
@@ -237,14 +232,12 @@ MTL::RenderPipelineState* InternalShadersMetal::GetResolvePipeline(MTL::PixelFor
     {
         std::shared_lock<std::shared_mutex> lock(m_RenderPipelineLock);
         MTL::RenderPipelineState* pipeline = FindResolvePipeline(format, colorType, isArray);
-
         if (pipeline)
             return pipeline;
     }
 
     std::unique_lock<std::shared_mutex> lock(m_RenderPipelineLock);
     MTL::RenderPipelineState* existing = FindResolvePipeline(format, colorType, isArray);
-
     if (existing)
         return existing;
 
@@ -255,7 +248,6 @@ MTL::RenderPipelineState* InternalShadersMetal::GetResolvePipeline(MTL::PixelFor
 
     MTL4::FunctionDescriptor* vertex = NewFunction("nri_resolve_vs");
     MTL4::FunctionDescriptor* fragment = NewFunction(name);
-
     MTL4::RenderPipelineDescriptor* pipelineDesc = MTL4::RenderPipelineDescriptor::alloc()->init();
     pipelineDesc->setVertexFunctionDescriptor(vertex);
     pipelineDesc->setFragmentFunctionDescriptor(fragment);

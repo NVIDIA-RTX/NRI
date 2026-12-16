@@ -12,10 +12,12 @@ PipelineLayoutVal::PipelineLayoutVal(DeviceVal& device, PipelineLayout* pipeline
 
     m_DescriptorSetDescs.insert(m_DescriptorSetDescs.begin(), pipelineLayoutDesc.descriptorSets, pipelineLayoutDesc.descriptorSets + pipelineLayoutDesc.descriptorSetNum);
     m_RootConstantDescs.insert(m_RootConstantDescs.begin(), pipelineLayoutDesc.rootConstants, pipelineLayoutDesc.rootConstants + pipelineLayoutDesc.rootConstantNum);
+
     if (pipelineLayoutDesc.rootDescriptorNum)
         m_RootDescriptorDescs.insert(m_RootDescriptorDescs.begin(), pipelineLayoutDesc.rootDescriptors, pipelineLayoutDesc.rootDescriptors + pipelineLayoutDesc.rootDescriptorNum);
 
     m_DescriptorRangeDescs.reserve(descriptorRangeDescNum);
+
     for (uint32_t i = 0; i < pipelineLayoutDesc.descriptorSetNum; i++) {
         m_DescriptorSetDescs[i].ranges = m_DescriptorRangeDescs.data() + m_DescriptorRangeDescs.size();
 

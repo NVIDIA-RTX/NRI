@@ -56,8 +56,8 @@ NRI_INLINE Result VideoSessionParametersD3D12::Create(const VideoSessionParamete
 
         m_H265ShortTermRefPicSets.resize(shortTermRefPicSetNum);
         m_H265LongTermRefPicsSps.resize(m_H265SequenceParameterSets.size());
-        size_t shortTermRefPicSetOffset = 0;
 
+        size_t shortTermRefPicSetOffset = 0;
         for (size_t i = 0; i < m_H265SequenceParameterSets.size(); i++) {
             VideoH265SequenceParameterSetDesc& sequenceParameterSet = m_H265SequenceParameterSets[i];
 

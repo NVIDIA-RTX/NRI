@@ -326,7 +326,6 @@ uint32_t nri::ConvertPriority(float priority) {
 
     float p = priority * 0.5f + 0.5f;
     float level = 0.0f;
-
     uint32_t result = 0;
     if (p < 0.2f) {
         result = DXGI_RESOURCE_PRIORITY_MINIMUM;

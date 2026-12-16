@@ -26,14 +26,14 @@ constexpr std::array<DXGI_COLOR_SPACE_TYPE, (size_t)SwapChainFormat::MAX_NUM> g_
 NRI_VALIDATE_ARRAY(g_colorSpace);
 
 static inline uint8_t QueryLatestInterface(IDXGISwapChain* in, ComPtr<IDXGISwapChainBest>& out) {
-    static const IID versions[] = {
+    static constexpr IID versions[] = {
         __uuidof(IDXGISwapChain4),
         __uuidof(IDXGISwapChain3),
         __uuidof(IDXGISwapChain2),
         __uuidof(IDXGISwapChain1),
         __uuidof(IDXGISwapChain),
     };
-    const uint8_t n = (uint8_t)GetCountOf(versions);
+    constexpr uint8_t n = (uint8_t)GetCountOf(versions);
 
     uint8_t i = 0;
     for (; i < n; i++) {
@@ -205,8 +205,7 @@ Result SwapChainD3D12::CreateTextures(uint32_t textureNum) {
         textureDesc.d3d12Resource = textureNative;
 
         TextureD3D12* texture = nullptr;
-        const Result result = m_Device.CreateImplementation<TextureD3D12>(texture, textureDesc);
-
+        Result result = m_Device.CreateImplementation<TextureD3D12>(texture, textureDesc);
         if (result != Result::SUCCESS)
             return result;
 
@@ -266,7 +265,6 @@ NRI_INLINE Result SwapChainD3D12::Present(uint64_t presentId) {
         hr = m_SwapChain->Present(vsync ? 1 : 0, flags);
 
         uint32_t presentCount = 0;
-
         if (SUCCEEDED(hr) && presentId != 0 && SUCCEEDED(m_SwapChain->GetLastPresentCount(&presentCount))) {
             ExclusiveScope lock(m_Lock);
             m_PresentCounts[m_PresentCountNum++ % m_PresentCounts.size()] = {presentId, presentCount};
@@ -338,10 +336,8 @@ NRI_INLINE Result SwapChainD3D12::GetPresentTimings(PresentTiming* presentTiming
         return Result::SUCCESS;
 
     uint32_t historyNum = std::min(m_PresentCountNum, (uint32_t)m_PresentCounts.size());
-
     for (uint32_t i = 0; i < historyNum; i++) {
         const PresentCountD3D12& entry = m_PresentCounts[(m_PresentCountNum - 1 - i) % m_PresentCounts.size()];
-
         if (entry.presentCount == frameStatistics.PresentCount && entry.presentId > m_ReportedPresentId) {
             LARGE_INTEGER frequency = {};
             QueryPerformanceFrequency(&frequency);

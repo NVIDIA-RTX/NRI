@@ -141,7 +141,7 @@ WGPUTextureView DescriptorBindingWGPU::GetTextureView() {
     ReleaseTextureView();
 
     const TextureDesc& textureDesc = m_Texture->GetDesc();
-    const Format format = m_TextureViewDesc.format == Format::UNKNOWN ? textureDesc.format : m_TextureViewDesc.format;
+    Format format = m_TextureViewDesc.format == Format::UNKNOWN ? textureDesc.format : m_TextureViewDesc.format;
 
     WGPUTextureViewDescriptor desc = WGPU_TEXTURE_VIEW_DESCRIPTOR_INIT;
     desc.aspect = GetTextureAspect(m_TextureViewDesc.planes);

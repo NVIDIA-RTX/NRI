@@ -17,26 +17,25 @@ NRI_INLINE void DescriptorSetMetal::GetOffsets(uint32_t& resourceOffset, uint32_
 }
 
 uint64_t DescriptorSetMetal::GetResourceAddress() const {
-    const uint64_t heap = m_Pool->GetResourceHeapAddress();
+    uint64_t heap = m_Pool->GetResourceHeapAddress();
 
     return heap ? heap + m_ResourceOffset * DESCRIPTOR_ENTRY_SIZE : 0;
 }
 
 uint64_t DescriptorSetMetal::GetSamplerAddress() const {
-    const uint64_t heap = m_Pool->GetSamplerHeapAddress();
+    uint64_t heap = m_Pool->GetSamplerHeapAddress();
 
     return heap ? heap + m_SamplerOffset * DESCRIPTOR_ENTRY_SIZE : 0;
 }
 
 uint8_t* DescriptorSetMetal::GetEntry(const DescriptorRangeMappingMetal& range, uint32_t index) const {
-    const uint32_t base = range.sampler ? m_SamplerOffset : m_ResourceOffset;
+    uint32_t base = range.sampler ? m_SamplerOffset : m_ResourceOffset;
 
     return m_Pool->GetEntry(range.sampler, base + range.offset + index);
 }
 
 void DescriptorSetMetal::Update(uint32_t rangeIndex, uint32_t baseDescriptor, const Descriptor* const* descriptors, uint32_t num) {
     const DescriptorRangeMappingMetal& range = m_Mapping->ranges[rangeIndex];
-
     for (uint32_t i = 0; i < num; i++)
         ((const DescriptorMetal*)descriptors[i])->WriteEntry(GetEntry(range, baseDescriptor + i));
 }

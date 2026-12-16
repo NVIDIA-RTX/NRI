@@ -20,8 +20,8 @@ NRI_INLINE const VideoCapabilities& VideoSessionVal::GetCapabilities() const {
 
 NRI_INLINE bool VideoSessionVal::IsResolvedMetadataRangeValid(const BufferVal& buffer, uint64_t offset) const {
     const BufferDesc& bufferDesc = buffer.GetDesc();
-    const bool isOffsetAligned = m_Capabilities.resolvedMetadataOffsetAlignment <= 1 || offset % m_Capabilities.resolvedMetadataOffsetAlignment == 0;
-    const bool isRangeValid = offset <= bufferDesc.size && m_Capabilities.resolvedMetadataSize <= bufferDesc.size - offset;
+    bool isOffsetAligned = m_Capabilities.resolvedMetadataOffsetAlignment <= 1 || offset % m_Capabilities.resolvedMetadataOffsetAlignment == 0;
+    bool isRangeValid = offset <= bufferDesc.size && m_Capabilities.resolvedMetadataSize <= bufferDesc.size - offset;
 
     return isOffsetAligned && isRangeValid;
 }

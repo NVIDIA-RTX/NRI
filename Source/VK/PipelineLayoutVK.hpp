@@ -1,16 +1,15 @@
 // © 2021 NVIDIA Corporation
 
 static inline VkShaderStageFlags GetSupportedShaderStageFlags(const DeviceVK& device, StageBits shaderStages, StageBits pipelineLayoutShaderStages) {
-    const StageBits stages = GetEffectiveShaderStages(shaderStages, pipelineLayoutShaderStages);
+    StageBits stages = GetEffectiveShaderStages(shaderStages, pipelineLayoutShaderStages);
     return GetShaderStageFlags(stages) & GetShaderStageFlags(device.GetSupportedShaderStages());
 }
 
 static inline SamplerDesc GetEmbeddedSamplerDesc(const SamplerDesc& samplerDesc) {
     SamplerDesc embeddedSamplerDesc = samplerDesc;
     const Color& borderColor = samplerDesc.borderColor;
-    const bool isZeroColor = borderColor.ui.x == 0 && borderColor.ui.y == 0 && borderColor.ui.z == 0;
-    const bool isZeroAlpha = borderColor.ui.w == 0;
-
+    bool isZeroColor = borderColor.ui.x == 0 && borderColor.ui.y == 0 && borderColor.ui.z == 0;
+    bool isZeroAlpha = borderColor.ui.w == 0;
     if (samplerDesc.isInteger)
         embeddedSamplerDesc.borderColor.ui = isZeroColor ? Color32ui{0, 0, 0, 1} : Color32ui{1, 1, 1, 1};
     else if (isZeroColor && isZeroAlpha)
@@ -23,7 +22,7 @@ static inline SamplerDesc GetEmbeddedSamplerDesc(const SamplerDesc& samplerDesc)
 
 PipelineLayoutVK::~PipelineLayoutVK() {
     const auto& vk = m_Device.GetDispatchTable();
-    const auto allocationCallbacks = m_Device.GetVkAllocationCallbacks();
+    auto allocationCallbacks = m_Device.GetVkAllocationCallbacks();
 
     if (m_Handle)
         vk.DestroyPipelineLayout(m_Device, m_Handle, allocationCallbacks);
@@ -128,7 +127,6 @@ Result PipelineLayoutVK::Create(const PipelineLayoutDesc& pipelineLayoutDesc) {
 
     // Root constants
     Scratch<VkPushConstantRange> pushConstantRanges = NRI_ALLOCATE_SCRATCH(m_Device, VkPushConstantRange, pipelineLayoutDesc.rootConstantNum);
-
     uint32_t offset = 0;
     for (uint32_t i = 0; i < pipelineLayoutDesc.rootConstantNum; i++) {
         const RootConstantDesc& pushConstantDesc = pipelineLayoutDesc.rootConstants[i];
@@ -194,7 +192,6 @@ Result PipelineLayoutVK::Create(const PipelineLayoutDesc& pipelineLayoutDesc) {
     // Allocate temp memory for ALL "register spaces" making the entire range consecutive (thanks to VK API!)
     setNum++;
     Scratch<VkDescriptorSetLayout> descriptorSetLayouts = NRI_ALLOCATE_SCRATCH(m_Device, VkDescriptorSetLayout, setNum);
-
     bool hasGaps = setNum > (pipelineLayoutDesc.descriptorSetNum + (hasRootSet ? 1 : 0));
     if (hasGaps) {
         // Create a "dummy" set layout
@@ -235,7 +232,7 @@ Result PipelineLayoutVK::Create(const PipelineLayoutDesc& pipelineLayoutDesc) {
 }
 
 uint32_t PipelineLayoutVK::SetupDescriptorHeapMappings(VkShaderStageFlagBits stage, VkDescriptorSetAndBindingMappingEXT* mappings, DescriptorHeapMappingSamplerVK* samplers) const {
-    const VKBindingOffsets bindingOffsets = m_BindingInfo.ignoreGlobalSPIRVOffsets ? VKBindingOffsets{} : m_Device.GetBindingOffsets();
+    VKBindingOffsets bindingOffsets = m_BindingInfo.ignoreGlobalSPIRVOffsets ? VKBindingOffsets{} : m_Device.GetBindingOffsets();
     uint32_t mappingNum = 0;
     uint32_t samplerNum = 0;
 
@@ -291,7 +288,7 @@ uint32_t PipelineLayoutVK::SetupDescriptorHeapMappings(VkShaderStageFlagBits sta
         if (!(GetSupportedShaderStageFlags(m_Device, desc.shaderStages, m_ShaderStages) & stage))
             continue;
 
-        const SamplerDesc samplerDesc = GetEmbeddedSamplerDesc(desc.desc);
+        SamplerDesc samplerDesc = GetEmbeddedSamplerDesc(desc.desc);
         DescriptorHeapMappingSamplerVK& sampler = samplers[samplerNum];
         sampler = {};
         sampler.sampler.sType = VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO;
@@ -357,12 +354,10 @@ Result PipelineLayoutVK::CreateSetLayout(VkDescriptorSetLayout* setLayout, const
         VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
         VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR,
     };
-    const VkMutableDescriptorTypeListEXT mutableTypeList = {deviceDesc.tiers.rayTracing ? 7u : 6u, mutableTypes};
-
+    VkMutableDescriptorTypeListEXT mutableTypeList = {deviceDesc.tiers.rayTracing ? 7u : 6u, mutableTypes};
     for (uint32_t i = 0; i < descriptorSetDesc.rangeNum; i++) {
         const DescriptorRangeDesc& range = descriptorSetDesc.ranges[i];
         uint32_t baseBindingIndex = range.baseRegisterIndex + bindingOffsets[(uint32_t)range.descriptorType];
-
         VkDescriptorBindingFlags flags = 0;
         if (range.flags & DescriptorRangeBits::PARTIALLY_BOUND)
             flags |= VK_DESCRIPTOR_BINDING_PARTIALLY_BOUND_BIT;

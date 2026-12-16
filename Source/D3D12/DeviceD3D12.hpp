@@ -1,7 +1,7 @@
 // © 2021 NVIDIA Corporation
 
 static uint8_t QueryLatestInterface(ComPtr<ID3D12Device>& in, ComPtr<ID3D12DeviceBest>& out) {
-    static const IID versions[] = {
+    static constexpr IID versions[] = {
 #if NRI_ENABLE_AGILITY_SDK_SUPPORT
         __uuidof(ID3D12Device16),
         __uuidof(ID3D12Device15),
@@ -23,7 +23,7 @@ static uint8_t QueryLatestInterface(ComPtr<ID3D12Device>& in, ComPtr<ID3D12Devic
         __uuidof(ID3D12Device1),
         __uuidof(ID3D12Device),
     };
-    const uint8_t n = (uint8_t)GetCountOf(versions);
+    constexpr uint8_t n = (uint8_t)GetCountOf(versions);
 
     uint8_t i = 0;
     for (; i < n; i++) {
@@ -180,6 +180,7 @@ static const char* GetDredObjectName(const char* ansiName, const wchar_t* wideNa
 
     if (wideName && wideName[0] != L'\0') {
         ConvertWcharToChar(wideName, storage, storageSize);
+
         return storage;
     }
 
@@ -514,6 +515,7 @@ Result DeviceD3D12::Create(const DeviceCreationDesc& desc, const DeviceCreationD
 
     // Extensions
     InitializePixExt();
+
     if (m_Desc.adapterDesc.vendor == Vendor::NVIDIA)
         InitializeNvExt(descD3D12.disableNVAPIInitialization, descD3D12.d3d12Device != nullptr);
     else if (m_Desc.adapterDesc.vendor == Vendor::AMD)
@@ -545,7 +547,6 @@ Result DeviceD3D12::Create(const DeviceCreationDesc& desc, const DeviceCreationD
     if (!m_IsWrapped) {
         bool isShaderAtomicsI64Supported = false;
         bool isShaderClockSupported = false;
-
         uint32_t d3dShaderExtRegister = desc.d3dShaderExtRegister ? desc.d3dShaderExtRegister : NRI_SHADER_EXT_REGISTER;
         MaybeUnused(d3dShaderExtRegister);
 
@@ -592,7 +593,6 @@ Result DeviceD3D12::Create(const DeviceCreationDesc& desc, const DeviceCreationD
     if (desc.enableGraphicsAPIValidation) {
         ComPtr<ID3D12InfoQueueBest> pInfoQueue;
         HRESULT hr = m_Device->QueryInterface(&pInfoQueue);
-
         if (SUCCEEDED(hr)) {
             if (!desc.disableD3D12BreakOnError) {
                 hr = pInfoQueue->SetBreakOnSeverity(D3D12_MESSAGE_SEVERITY_CORRUPTION, true);
@@ -633,11 +633,11 @@ Result DeviceD3D12::Create(const DeviceCreationDesc& desc, const DeviceCreationD
 
     // Create queues
     memset(m_Desc.adapterDesc.queueNum, 0, sizeof(m_Desc.adapterDesc.queueNum)); // patch to reflect available queues
+
     if (m_IsWrapped) {
         for (uint32_t i = 0; i < descD3D12.queueFamilyNum; i++) {
             const QueueFamilyD3D12Desc& queueFamilyD3D12Desc = descD3D12.queueFamilies[i];
             auto& queueFamily = m_QueueFamilies[(size_t)queueFamilyD3D12Desc.queueType];
-
             for (uint32_t j = 0; j < queueFamilyD3D12Desc.queueNum; j++) {
                 QueueD3D12* queue = nullptr;
                 Result result = Result::FAILURE;
@@ -657,10 +657,8 @@ Result DeviceD3D12::Create(const DeviceCreationDesc& desc, const DeviceCreationD
         for (uint32_t i = 0; i < desc.queueFamilyNum; i++) {
             const QueueFamilyDesc& queueFamilyDesc = desc.queueFamilies[i];
             auto& queueFamily = m_QueueFamilies[(size_t)queueFamilyDesc.queueType];
-
             for (uint32_t j = 0; j < queueFamilyDesc.queueNum; j++) {
                 float priority = queueFamilyDesc.queuePriorities ? queueFamilyDesc.queuePriorities[j] : 0.0f;
-
                 QueueD3D12* queue = nullptr;
                 Result result = CreateImplementation<QueueD3D12>(queue, queueFamilyDesc.queueType, priority);
                 if (result == Result::SUCCESS)
@@ -683,7 +681,6 @@ Result DeviceD3D12::Create(const DeviceCreationDesc& desc, const DeviceCreationD
         // Enable ray tracing validation
         if (desc.enableD3D12RayTracingValidation) {
             NvAPI_Status status = NvAPI_D3D12_EnableRaytracingValidation(m_Device, NVAPI_D3D12_RAYTRACING_VALIDATION_FLAG_NONE);
-
             if (status != NVAPI_OK)
                 NRI_REPORT_WARNING(this, "Ray tracing validation is disabled, because 'NvAPI_D3D12_EnableRaytracingValidation()' failed, result = %d (requires envvar \"NV_ALLOW_RAYTRACING_VALIDATION=1\")", (int32_t)status);
             else {
@@ -822,7 +819,7 @@ void DeviceD3D12::FillDesc(bool disableD3D12EnhancedBarrier) {
     hr = CheckFeatureSupport(D3D12_FEATURE_SHADER_CACHE, &shaderCache, sizeof(shaderCache));
     if (FAILED(hr))
         NRI_REPORT_WARNING(this, "ID3D12Device::CheckFeatureSupport(shaderCache) failed, result = 0x%08X!", hr);
-    const bool isPipelineLibrarySupported = (shaderCache.SupportFlags & D3D12_SHADER_CACHE_SUPPORT_LIBRARY) != 0;
+    bool isPipelineLibrarySupported = (shaderCache.SupportFlags & D3D12_SHADER_CACHE_SUPPORT_LIBRARY) != 0;
 
     // Windows 10 2004 (build 19041)
     D3D12_FEATURE_DATA_D3D12_OPTIONS7 options7 = {};
@@ -1299,7 +1296,10 @@ void DeviceD3D12::FillDesc(bool disableD3D12EnhancedBarrier) {
     m_Desc.shaderFeatures.atomicsF16 = isShaderAtomicsF16Supported;
     m_Desc.shaderFeatures.atomicsF32 = isShaderAtomicsF32Supported;
 #if NRI_ENABLE_AGILITY_SDK_SUPPORT
-    m_Desc.shaderFeatures.atomicsI64 = m_Desc.shaderFeatures.atomicsI64 || options9.AtomicInt64OnTypedResourceSupported || options9.AtomicInt64OnGroupSharedSupported || options11.AtomicInt64OnDescriptorHeapResourceSupported;
+    m_Desc.shaderFeatures.atomicsI64 = m_Desc.shaderFeatures.atomicsI64
+        || options9.AtomicInt64OnTypedResourceSupported
+        || options9.AtomicInt64OnGroupSharedSupported
+        || options11.AtomicInt64OnDescriptorHeapResourceSupported;
 #endif
 
     m_Desc.shaderFeatures.storageReadWithoutFormat = true; // All desktop GPUs support it since 2014
@@ -1381,8 +1381,7 @@ void DeviceD3D12::InitializeAmdExt(AGSContext* agsContext, bool isImported) {
     AGSGPUInfo gpuInfo = {};
     AGSConfiguration config = {};
     if (!agsContext) {
-        const AGSReturnCode result = m_AmdExt.Initialize(AGS_CURRENT_VERSION, &config, &agsContext, &gpuInfo);
-
+        AGSReturnCode result = m_AmdExt.Initialize(AGS_CURRENT_VERSION, &config, &agsContext, &gpuInfo);
         if (result != AGS_SUCCESS || !agsContext) {
             NRI_REPORT_WARNING(this, "AMDAGS is disabled, because 'agsInitialize()' failed, result = %d", (int32_t)result);
             UnloadSharedLibrary(*agsLibrary);
@@ -1579,7 +1578,6 @@ void DeviceD3D12::GetMemoryDesc(MemoryLocation memoryLocation, const D3D12_RESOU
     D3D12_HEAP_TYPE heapType = GetHeapType(memoryLocation);
     D3D12_HEAP_FLAGS heapFlags = D3D12_HEAP_FLAG_ALLOW_ALL_BUFFERS_AND_TEXTURES;
     bool isRTorDS = resourceDesc.Flags & (D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET | D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL);
-
     bool mustBeDedicated = false;
     if (m_Desc.tiers.memory == 0) {
         if (resourceDesc.Dimension == D3D12_RESOURCE_DIMENSION_BUFFER)
@@ -2074,7 +2072,6 @@ NRI_INLINE Result DeviceD3D12::WaitIdle() {
 HostCopyLayoutD3D12 DeviceD3D12::GetHostCopyLayout(const TextureD3D12& texture, const TextureRegionDesc& region, uint64_t& offset) const {
     const TextureDesc& textureDesc = texture.GetDesc();
     const FormatProps& formatProps = GetFormatProps(textureDesc.format);
-
     uint32_t width = region.width == WHOLE_SIZE ? texture.GetSize(0, region.mipOffset) : region.width;
     uint32_t height = region.height == WHOLE_SIZE ? texture.GetSize(1, region.mipOffset) : region.height;
     uint32_t depth = region.depth == WHOLE_SIZE ? texture.GetSize(2, region.mipOffset) : region.depth;
@@ -2108,7 +2105,6 @@ Result DeviceD3D12::UploadHostMemoryToTexture(QueueD3D12& queue, const UploadHos
         return result;
 
     Scratch<HostCopyLayoutD3D12> layouts = NRI_ALLOCATE_SCRATCH(*this, HostCopyLayoutD3D12, copyDescNum);
-
     uint64_t stagingSize = 0;
     for (uint32_t i = 0; i < copyDescNum; i++) {
         const UploadHostMemoryToTextureDesc& copyDesc = copyDescs[i];
@@ -2118,7 +2114,6 @@ Result DeviceD3D12::UploadHostMemoryToTexture(QueueD3D12& queue, const UploadHos
     result = context->EnsureUploadBuffer(stagingSize);
     if (result == Result::SUCCESS) {
         uint8_t* stagingData = (uint8_t*)context->GetUploadBuffer().Map(0);
-
         for (uint32_t i = 0; i < copyDescNum; i++) {
             const UploadHostMemoryToTextureDesc& copyDesc = copyDescs[i];
             const HostCopyLayoutD3D12& layout = layouts[i];
@@ -2167,7 +2162,6 @@ Result DeviceD3D12::UploadHostMemoryToTexture(QueueD3D12& queue, const UploadHos
                 const TextureD3D12& texture = *(TextureD3D12*)copyDesc.dstTexture;
                 ID3D12Resource* resource = texture;
                 D3D12_RESOURCE_DESC resourceDesc = resource->GetDesc();
-
                 if (!(resourceDesc.Flags & D3D12_RESOURCE_FLAG_ALLOW_SIMULTANEOUS_ACCESS)) {
                     D3D12_RESOURCE_BARRIER barrier = {};
                     barrier.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
@@ -2219,7 +2213,6 @@ Result DeviceD3D12::ReadbackTextureToHostMemory(QueueD3D12& queue, const Readbac
         return result;
 
     Scratch<HostCopyLayoutD3D12> layouts = NRI_ALLOCATE_SCRATCH(*this, HostCopyLayoutD3D12, copyDescNum);
-
     uint64_t stagingSize = 0;
     for (uint32_t i = 0; i < copyDescNum; i++) {
         const ReadbackTextureToHostMemoryDesc& copyDesc = copyDescs[i];
@@ -2245,7 +2238,6 @@ Result DeviceD3D12::ReadbackTextureToHostMemory(QueueD3D12& queue, const Readbac
 
     if (result == Result::SUCCESS) {
         const uint8_t* stagingData = (const uint8_t*)context->GetReadbackBuffer().Map(0);
-
         for (uint32_t i = 0; i < copyDescNum; i++) {
             const ReadbackTextureToHostMemoryDesc& copyDesc = copyDescs[i];
             const HostCopyLayoutD3D12& layout = layouts[i];
@@ -2293,7 +2285,6 @@ NRI_INLINE Result BindBufferMemoryD3D12(const BindBufferMemoryDesc* descs, uint3
     for (uint32_t i = 0; i < descNum; i++) {
         const BindBufferMemoryDesc& desc = descs[i];
         Result result = ((BufferD3D12*)desc.buffer)->BindMemory(*(MemoryD3D12*)desc.memory, desc.memoryOffset);
-
         if (result != Result::SUCCESS)
             return result;
     }
@@ -2305,7 +2296,6 @@ NRI_INLINE Result BindTextureMemoryD3D12(const BindTextureMemoryDesc* descs, uin
     for (uint32_t i = 0; i < descNum; i++) {
         const BindTextureMemoryDesc& desc = descs[i];
         Result result = ((TextureD3D12*)desc.texture)->BindMemory(*(MemoryD3D12*)desc.memory, desc.memoryOffset);
-
         if (result != Result::SUCCESS)
             return result;
     }
@@ -2317,7 +2307,6 @@ NRI_INLINE Result BindAccelerationStructureMemoryD3D12(const BindAccelerationStr
     for (uint32_t i = 0; i < descNum; i++) {
         const BindAccelerationStructureMemoryDesc& desc = descs[i];
         Result result = ((AccelerationStructureD3D12*)desc.accelerationStructure)->BindMemory(*(MemoryD3D12*)desc.memory, desc.memoryOffset);
-
         if (result != Result::SUCCESS)
             return result;
     }
@@ -2329,7 +2318,6 @@ NRI_INLINE Result BindMicromapMemoryD3D12(const BindMicromapMemoryDesc* descs, u
     for (uint32_t i = 0; i < descNum; i++) {
         const BindMicromapMemoryDesc& desc = descs[i];
         Result result = ((MicromapD3D12*)desc.micromap)->BindMemory(*(MemoryD3D12*)desc.memory, desc.memoryOffset);
-
         if (result != Result::SUCCESS)
             return result;
     }
@@ -2352,7 +2340,6 @@ NRI_INLINE FormatSupportBits DeviceD3D12::GetFormatSupport(Format format) const 
 
     D3D12_FEATURE_DATA_FORMAT_SUPPORT formatSupport = {dxgiFormat};
     HRESULT hr = CheckFeatureSupport(D3D12_FEATURE_FORMAT_SUPPORT, &formatSupport, sizeof(formatSupport));
-
     FormatSupportBits supportBits = FormatSupportBits::UNSUPPORTED;
     if (SUCCEEDED(hr)) {
         UPDATE_SUPPORT_BITS(0, D3D12_FORMAT_SUPPORT1_SHADER_SAMPLE | D3D12_FORMAT_SUPPORT1_SHADER_LOAD, FormatSupportBits::TEXTURE);
@@ -2386,7 +2373,7 @@ NRI_INLINE FormatSupportBits DeviceD3D12::GetFormatSupport(Format format) const 
             UPDATE_SUPPORT2_BITS(anyAtomics, FormatSupportBits::STORAGE_BUFFER_ATOMICS);
 
         // Sparse depth-stencil textures are not exposed
-        const bool isSparse = m_Desc.tiers.sparseResources && !formatProps.isDepth && !formatProps.isStencil && (formatSupport.Support2 & D3D12_FORMAT_SUPPORT2_TILED);
+        bool isSparse = m_Desc.tiers.sparseResources && !formatProps.isDepth && !formatProps.isStencil && (formatSupport.Support2 & D3D12_FORMAT_SUPPORT2_TILED);
 
         if (isSparse && (formatSupport.Support1 & D3D12_FORMAT_SUPPORT1_TEXTURE2D))
             supportBits |= FormatSupportBits::SPARSE;
@@ -2395,7 +2382,6 @@ NRI_INLINE FormatSupportBits DeviceD3D12::GetFormatSupport(Format format) const 
             supportBits |= FormatSupportBits::SPARSE_3D;
 
         D3D12_FEATURE_DATA_MULTISAMPLE_QUALITY_LEVELS qualityLevels = {dxgiFormat};
-
         for (uint32_t i = 0; i < 3; i++) {
             qualityLevels.SampleCount = 2 << i;
             if (SUCCEEDED(CheckFeatureSupport(D3D12_FEATURE_MULTISAMPLE_QUALITY_LEVELS, &qualityLevels, sizeof(qualityLevels))) && qualityLevels.NumQualityLevels > 0)

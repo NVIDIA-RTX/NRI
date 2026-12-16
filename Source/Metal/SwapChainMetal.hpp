@@ -57,7 +57,7 @@ Result SwapChainMetal::Create(const SwapChainDesc& desc) {
 #if TARGET_OS_OSX
     // Like VK: no tearing unless "ALLOW_TEARING" is set without "VSYNC". There is no uncapped tearing-free mode (like "MAILBOX"),
     // so it falls back to capped. Without display sync partially rendered frames can be visible
-    const bool allowTearing = (desc.flags & SwapChainBits::ALLOW_TEARING) && !(desc.flags & SwapChainBits::VSYNC);
+    bool allowTearing = (desc.flags & SwapChainBits::ALLOW_TEARING) && !(desc.flags & SwapChainBits::VSYNC);
     m_Layer->setDisplaySyncEnabled(!allowTearing);
 #endif // iOS: always in sync with the display
 
@@ -124,7 +124,7 @@ void SwapChainMetal::ReleaseDrawable() {
 
 NRI_INLINE Result SwapChainMetal::AcquireNextTexture(FenceMetal& fence, uint32_t& textureIndex) {
     // "resizableSwapChain": drawables keep the swap chain size, the content gets scaled to the layer bounds. Restore the size if someone else has changed it
-    const CGSize size = m_Layer->drawableSize();
+    CGSize size = m_Layer->drawableSize();
 
     if ((uint32_t)size.width != m_TextureDesc.width || (uint32_t)size.height != m_TextureDesc.height)
         m_Layer->setDrawableSize(CGSizeMake(m_TextureDesc.width, m_TextureDesc.height));
@@ -145,8 +145,7 @@ NRI_INLINE Result SwapChainMetal::AcquireNextTexture(FenceMetal& fence, uint32_t
     // Keep a stable index per drawable texture (like swap chain images in other APIs). The layer can replace its drawables,
     // in this case the least recently assigned slot gets reused
     MTL::Texture* drawableTexture = m_Drawable->texture();
-    const uint32_t slotNum = (uint32_t)m_DrawableTextures.size();
-
+    uint32_t slotNum = (uint32_t)m_DrawableTextures.size();
     uint32_t slot = 0;
 
     while (slot < slotNum && m_DrawableTextures[slot] != drawableTexture)
@@ -190,7 +189,7 @@ NRI_INLINE Result SwapChainMetal::Present(FenceMetal& fence, uint64_t presentId)
 
             m_Drawable->addPresentedHandler([state, index](MTL::Drawable* drawable) {
                 // Match the uptime nanoseconds returned by "sampleTimestamps"
-                const double presentedTime = drawable->presentedTime();
+                double presentedTime = drawable->presentedTime();
                 ExclusiveScope callbackLock(state->lock);
                 PresentTimingState::Entry& completedEntry = state->entries[index];
                 completedEntry.timing.displayTime = (uint64_t)(presentedTime * 1e9);

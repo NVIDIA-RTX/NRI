@@ -147,10 +147,10 @@ void* StreamerImpl::StreamHostData(const void* data, uint64_t dataSize, uint32_t
     m_HostDataOffset = Align(baseAddress + m_HostDataOffset, alignment) - baseAddress;
 
     // Update
-    if (m_HostDataOffset > capacity || dataSize > capacity - m_HostDataOffset)
+    if (m_HostDataOffset > capacity || dataSize > (capacity - m_HostDataOffset))
         m_HostDataOffset = firstOffset;
 
-    if (m_HostDataOffset > capacity || dataSize > capacity - m_HostDataOffset)
+    if (m_HostDataOffset > capacity || dataSize > (capacity - m_HostDataOffset))
         return nullptr;
 
     uint64_t offset = m_HostDataOffset;
@@ -238,9 +238,8 @@ BufferOffset StreamerImpl::StreamTextureData(const StreamTextureDataDesc& stream
     uint32_t rowNum = 0;
     GetTextureRegionRowLayout(deviceDesc.graphicsAPI, textureDesc, streamTextureDataDesc.dstRegion, rowPitch, rowNum);
 
-    const uint64_t dataRowPitch = streamTextureDataDesc.dataRowPitch ? streamTextureDataDesc.dataRowPitch : rowPitch;
-    const uint64_t dataSlicePitch = streamTextureDataDesc.dataSlicePitch ? streamTextureDataDesc.dataSlicePitch : dataRowPitch * rowNum;
-
+    uint64_t dataRowPitch = streamTextureDataDesc.dataRowPitch ? streamTextureDataDesc.dataRowPitch : rowPitch;
+    uint64_t dataSlicePitch = streamTextureDataDesc.dataSlicePitch ? streamTextureDataDesc.dataSlicePitch : dataRowPitch * rowNum;
     uint64_t alignedRowPitch = Align(rowPitch, deviceDesc.memoryAlignment.uploadBufferTextureRow);
     uint64_t alignedSlicePitch = Align(alignedRowPitch * rowNum, deviceDesc.memoryAlignment.uploadBufferTextureSlice);
     uint64_t dataSize = alignedSlicePitch * d;

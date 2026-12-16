@@ -17,10 +17,8 @@ static void DoTransition(const CoreInterface& m_iCore, CommandBuffer* commandBuf
 
     constexpr AccessLayoutStage copyDestState = {AccessBits::COPY_DESTINATION, Layout::COPY_DESTINATION, StageBits::ALL}; // we don't know which stages to wait
     constexpr AccessLayoutStage unknownState = {AccessBits::NONE, Layout::UNDEFINED, StageBits::NONE};                    // the uploaded subresources don't need their previous contents
-
     for (uint32_t i = 0; i < textureDataDescNum;) {
         uint32_t passEnd = std::min(i + BARRIERS_PER_PASS, textureDataDescNum);
-
         uint32_t n = 0;
         for (; i < passEnd; i++) {
             const TextureUploadDesc& textureUploadDesc = textureUploadDescs[i];
@@ -54,10 +52,8 @@ static void DoTransition(const CoreInterface& m_iCore, CommandBuffer* commandBuf
 
     constexpr AccessStage copyDestState = {AccessBits::COPY_DESTINATION, StageBits::ALL}; // we don't know which stages to wait
     constexpr AccessStage unknownState = {AccessBits::NONE, StageBits::NONE};             // the uploaded subresources don't need their previous contents
-
     for (uint32_t i = 0; i < bufferUploadDescNum;) {
         uint32_t passEnd = std::min(i + BARRIERS_PER_PASS, bufferUploadDescNum);
-
         uint32_t n = 0;
         for (; i < passEnd; i++) {
             const BufferUploadDesc& bufferUploadDesc = bufferUploadDescs[i];
@@ -180,7 +176,6 @@ Result HelperDataUpload::UploadTextures(const TextureUploadDesc* textureUploadDe
     }
 
     BarrierMode barrierMode = i == textureDataDescNum ? BarrierMode::FINAL_NO_DATA : BarrierMode::FINAL;
-
     bool isInitial = true;
     Dim_t layerOffset = 0;
     Dim_t mipOffset = 0;
@@ -232,7 +227,6 @@ Result HelperDataUpload::UploadBuffers(const BufferUploadDesc* bufferUploadDescs
     }
 
     BarrierMode barrierMode = i == bufferUploadDescNum ? BarrierMode::FINAL_NO_DATA : BarrierMode::FINAL;
-
     bool isInitial = true;
     uint64_t bufferContentOffset = 0;
     i = 0;
@@ -309,17 +303,14 @@ Result HelperDataUpload::CopyTextureContent(const TextureUploadDesc& textureUplo
 
     const DeviceDesc& deviceDesc = m_iCore.GetDeviceDesc(m_Device);
     const TextureDesc& textureDesc = m_iCore.GetTextureDesc(*textureUploadDesc.texture);
-
     for (; layerOffset < textureDesc.layerNum; layerOffset++) {
         for (; mipOffset < textureDesc.mipNum; mipOffset++) {
             const auto& subresource = textureUploadDesc.subresources[layerOffset * textureDesc.mipNum + mipOffset];
-
             uint32_t sliceRowNum = subresource.slicePitch / subresource.rowPitch;
             uint64_t alignedRowPitch = Align(uint64_t(subresource.rowPitch), deviceDesc.memoryAlignment.uploadBufferTextureRow);
             uint64_t alignedSlicePitch = Align(sliceRowNum * alignedRowPitch, deviceDesc.memoryAlignment.uploadBufferTextureSlice);
             uint64_t alignedSize = alignedSlicePitch * subresource.sliceNum;
             uint64_t freeSpace = m_UploadBufferSize - m_UploadBufferOffset;
-
             if (alignedSize > freeSpace) {
                 NRI_CHECK(alignedSize <= m_UploadBufferSize, "Unexpected");
                 return Result::SUCCESS;
@@ -372,7 +363,6 @@ bool HelperDataUpload::CopyBufferContent(const BufferUploadDesc& bufferUploadDes
         return true;
 
     const BufferDesc& bufferDesc = m_iCore.GetBufferDesc(*bufferUploadDesc.buffer);
-
     uint64_t freeSpace = m_UploadBufferSize - m_UploadBufferOffset;
     uint64_t copySize = std::min(bufferDesc.size - bufferContentOffset, freeSpace);
 
@@ -440,7 +430,6 @@ Result HelperDeviceMemoryAllocator::TryToAllocateAndBindMemory(const ResourceGro
 
     for (MemoryHeap& heap : m_Heaps) {
         Memory*& memory = allocations[allocationNum];
-
         bool hasMultisampleTextures = false;
         for (Texture* texture : heap.textures) {
             const TextureDesc& textureDesc = m_iCore.GetTextureDesc(*texture);
@@ -531,7 +520,6 @@ HelperDeviceMemoryAllocator::MemoryHeap& HelperDeviceMemoryAllocator::FindOrCrea
     for (MemoryHeap& heap : m_Heaps) {
         uint64_t offset = Align(heap.size, memoryDesc.alignment);
         uint64_t newSize = offset + memoryDesc.size;
-
         if (heap.type == memoryDesc.type && newSize <= preferredMemorySize)
             return heap;
     }
@@ -598,12 +586,10 @@ void HelperDeviceMemoryAllocator::GroupByMemoryType(MemoryLocation memoryLocatio
     for (uint32_t i = 0; i < resourceGroupDesc.bufferNum; i++) {
         Buffer* buffer = buffers[i].buffer;
         const MemoryDesc& memoryDesc = buffers[i].memoryDesc;
-
         if (memoryDesc.mustBeDedicated)
             m_DedicatedBuffers.push_back(buffer);
         else {
             MemoryHeap& heap = FindOrCreateHeap(memoryDesc, resourceGroupDesc.preferredMemorySize);
-
             uint64_t offset = Align(heap.size, memoryDesc.alignment);
 
             heap.buffers.push_back(buffer);
@@ -616,7 +602,6 @@ void HelperDeviceMemoryAllocator::GroupByMemoryType(MemoryLocation memoryLocatio
     for (uint32_t i = 0; i < resourceGroupDesc.textureNum; i++) {
         Texture* texture = textures[i].texture;
         const MemoryDesc& memoryDesc = textures[i].memoryDesc;
-
         if (memoryDesc.mustBeDedicated)
             m_DedicatedTextures.push_back(texture);
         else {

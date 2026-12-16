@@ -3,19 +3,16 @@
 static bool IsDescriptorCompatibleWithRange(const DescriptorRangeMappingWGPU& range, const DescriptorBindingWGPU& descriptor) {
     const TextureDesc* textureDesc = descriptor.GetTextureDesc();
     if (!textureDesc) {
-        return range.type != DescriptorType::TEXTURE
-            && range.type != DescriptorType::INPUT_ATTACHMENT
-            && range.type != DescriptorType::STORAGE_TEXTURE;
+        return range.type != DescriptorType::TEXTURE && range.type != DescriptorType::INPUT_ATTACHMENT && range.type != DescriptorType::STORAGE_TEXTURE;
     }
 
     WGPUTextureViewDimension viewDimension = GetTextureViewDimension(descriptor.GetTextureViewDesc().type, *textureDesc);
     if (range.type == DescriptorType::TEXTURE || range.type == DescriptorType::INPUT_ATTACHMENT) {
         WGPUTextureSampleType sampleType = GetTextureSampleType(descriptor.GetFormat());
-        bool isSampleTypeCompatible = sampleType == range.textureSampleType || (sampleType == WGPUTextureSampleType_Float && range.textureSampleType == WGPUTextureSampleType_UnfilterableFloat);
+        bool isSampleTypeCompatible = sampleType == range.textureSampleType
+            || (sampleType == WGPUTextureSampleType_Float && range.textureSampleType == WGPUTextureSampleType_UnfilterableFloat);
 
-        return isSampleTypeCompatible
-            && viewDimension == range.textureViewDimension
-            && (textureDesc->sampleNum > 1 ? WGPU_TRUE : WGPU_FALSE) == range.textureMultisampled;
+        return isSampleTypeCompatible && viewDimension == range.textureViewDimension && (textureDesc->sampleNum > 1 ? WGPU_TRUE : WGPU_FALSE) == range.textureMultisampled;
     }
 
     if (range.type != DescriptorType::STORAGE_TEXTURE)
@@ -51,7 +48,6 @@ void DescriptorSetWGPU::UpdateRange(uint32_t rangeIndex, uint32_t baseDescriptor
     ExclusiveScope lock(m_BindGroupLock);
 
     const DescriptorRangeMappingWGPU& range = m_Mapping.ranges[rangeIndex];
-
     for (uint32_t i = 0; i < descriptorNum; i++)
         m_Descriptors[range.descriptorOffset + baseDescriptor + i] = *(DescriptorWGPU*)descriptors[i];
 
@@ -90,6 +86,7 @@ WGPUBindGroup DescriptorSetWGPU::GetBindGroup(const DescriptorSetMappingWGPU& ma
     }
 
     m_BindGroups.push_back({mapping.layout});
+
     DescriptorSetBindGroupWGPU& cache = m_BindGroups.back();
     if (!RecreateBindGroup(mapping, cache))
         return nullptr;
@@ -130,11 +127,9 @@ bool DescriptorSetWGPU::RecreateBindGroup(const DescriptorSetMappingWGPU& mappin
     Scratch<WGPUSampler> samplers = NRI_ALLOCATE_SCRATCH(m_Device, WGPUSampler, m_Descriptors.size());
     Scratch<WGPUTextureView> textureViews = NRI_ALLOCATE_SCRATCH(m_Device, WGPUTextureView, m_Descriptors.size());
     Scratch<WGPUBuffer> buffers = NRI_ALLOCATE_SCRATCH(m_Device, WGPUBuffer, m_Descriptors.size());
-
     uint32_t entryNum = 0;
     uint32_t arrayIndex = 0;
     uint32_t resourceOffset = 0;
-
     for (const DescriptorRangeMappingWGPU& range : mapping.ranges) {
         if (range.isArray) {
             WGPUBindGroupEntry& entry = entries[entryNum++];

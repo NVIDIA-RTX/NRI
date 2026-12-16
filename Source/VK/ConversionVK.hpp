@@ -51,11 +51,12 @@ uint32_t nri::ConvertBottomLevelGeometries(
                 outTriangles.pNext = vkTrianglesMicromaps;
 
                 VkAccelerationStructureTrianglesOpacityMicromapEXT& outTrianglesMicromap = *vkTrianglesMicromaps;
+                MicromapVK* micromap = (MicromapVK*)trianglesMicromap.micromap;
+
                 outTrianglesMicromap = {VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_TRIANGLES_OPACITY_MICROMAP_EXT};
                 outTrianglesMicromap.indexStride = trianglesMicromap.indexType == IndexType::UINT32 ? sizeof(uint32_t) : sizeof(uint16_t);
                 outTrianglesMicromap.baseTriangle = trianglesMicromap.baseTriangle;
 
-                MicromapVK* micromap = (MicromapVK*)trianglesMicromap.micromap;
                 if (micromap) {
                     outTrianglesMicromap.usageCountsCount = micromap->GetUsageNum();
                     outTrianglesMicromap.pUsageCounts = micromap->GetUsages();

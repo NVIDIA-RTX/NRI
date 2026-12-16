@@ -81,7 +81,6 @@ static inline uint32_t PackSamplerDesc(const SamplerDesc& samplerDesc, VkBorderC
 
 DescriptorVK::~DescriptorVK() {
     const auto& vk = m_Device.GetDispatchTable();
-
     switch (m_Type) {
         case DescriptorType::SAMPLER:
             if (m_View.sampler)
@@ -110,7 +109,7 @@ DescriptorVK::~DescriptorVK() {
 Result DescriptorVK::Create(const TextureViewDesc& textureViewDesc) {
     const TextureVK& textureVK = *(TextureVK*)textureViewDesc.texture;
     const TextureDesc& textureDesc = textureVK.GetDesc();
-    const TextureViewDesc textureViewDescFixed = FixTextureViewDesc(textureViewDesc, textureDesc);
+    TextureViewDesc textureViewDescFixed = FixTextureViewDesc(textureViewDesc, textureDesc);
     Dim_t mipNum = textureViewDescFixed.mipNum == REMAINING ? (textureDesc.mipNum - textureViewDescFixed.mipOffset) : textureViewDescFixed.mipNum;
     Dim_t layerNum = textureViewDescFixed.layerNum == REMAINING ? (textureDesc.layerNum - textureViewDescFixed.layerOffset) : textureViewDescFixed.layerNum;
     Dim_t sliceNum = textureViewDescFixed.sliceNum == REMAINING ? (textureVK.GetSize(2, textureViewDescFixed.mipOffset) - textureViewDescFixed.sliceOffset) : textureViewDescFixed.sliceNum;
@@ -119,21 +118,22 @@ Result DescriptorVK::Create(const TextureViewDesc& textureViewDesc) {
     slicesInfo.sliceOffset = textureViewDescFixed.sliceOffset;
     slicesInfo.sliceCount = sliceNum;
 
+    bool isStorage = textureViewDescFixed.type == TextureView::STORAGE_TEXTURE || textureViewDescFixed.type == TextureView::STORAGE_TEXTURE_ARRAY;
+
     VkImageViewUsageCreateInfo usageInfo = {VK_STRUCTURE_TYPE_IMAGE_VIEW_USAGE_CREATE_INFO};
     usageInfo.usage = GetImageViewUsage(textureViewDescFixed.type);
     if (textureViewDescFixed.type == TextureView::COLOR_ATTACHMENT && (textureDesc.usage & TextureUsageBits::INPUT_ATTACHMENT))
         usageInfo.usage |= VK_IMAGE_USAGE_INPUT_ATTACHMENT_BIT;
 
     // Slicing affects only storage descriptors and restricts views to one mip
-    bool isStorage = textureViewDescFixed.type == TextureView::STORAGE_TEXTURE || textureViewDescFixed.type == TextureView::STORAGE_TEXTURE_ARRAY;
     if (textureDesc.type == TextureType::TEXTURE_3D && isStorage && m_Device.m_IsSupported.imageSlicedView)
         usageInfo.pNext = &slicesInfo;
 
     // Depth-stencil attachments expose all format aspects; default subpass inputs preserve legacy aspect selection
     // Explicit subpass inputs and sampled views expose the requested planes
-    const bool isAspectSensitiveAttachment = textureViewDescFixed.type == TextureView::DEPTH_STENCIL_ATTACHMENT
+    bool isAspectSensitiveAttachment = textureViewDescFixed.type == TextureView::DEPTH_STENCIL_ATTACHMENT
         || (textureViewDescFixed.type == TextureView::SUBPASS_INPUT && textureViewDescFixed.layout == Layout::UNDEFINED);
-    const VkImageAspectFlags aspectMask = GetImageAspectFlags(isAspectSensitiveAttachment ? PlaneBits::ALL : textureViewDescFixed.planes, textureViewDescFixed.format);
+    VkImageAspectFlags aspectMask = GetImageAspectFlags(isAspectSensitiveAttachment ? PlaneBits::ALL : textureViewDescFixed.planes, textureViewDescFixed.format);
 
     VkImageSubresourceRange subresourceRange = {
         aspectMask,
@@ -266,11 +266,12 @@ void DescriptorVK::FillImageViewCreateInfo(VkImageViewCreateInfo& createInfo, Vk
     slicesInfo.sliceOffset = m_ViewDesc.texture.layerOrSliceOffset;
     slicesInfo.sliceCount = m_ViewDesc.texture.layerOrSliceNum;
 
+    bool isStorage = m_TextureView == TextureView::STORAGE_TEXTURE || m_TextureView == TextureView::STORAGE_TEXTURE_ARRAY;
+
     usageInfo = {VK_STRUCTURE_TYPE_IMAGE_VIEW_USAGE_CREATE_INFO};
     usageInfo.usage = GetImageViewUsage(m_TextureView);
     if (m_TextureView == TextureView::COLOR_ATTACHMENT && (textureDesc.usage & TextureUsageBits::INPUT_ATTACHMENT))
         usageInfo.usage |= VK_IMAGE_USAGE_INPUT_ATTACHMENT_BIT;
-    bool isStorage = m_TextureView == TextureView::STORAGE_TEXTURE || m_TextureView == TextureView::STORAGE_TEXTURE_ARRAY;
     if (textureDesc.type == TextureType::TEXTURE_3D && isStorage && m_Device.m_IsSupported.imageSlicedView)
         usageInfo.pNext = &slicesInfo;
 
@@ -295,7 +296,8 @@ void DescriptorVK::FillImageViewCreateInfo(VkImageViewCreateInfo& createInfo, Vk
 
 void DescriptorVK::FillSamplerDesc(SamplerDesc& samplerDesc) const {
     const SamplerViewDescVK& packedDesc = m_ViewDesc.sampler;
-    const uint32_t packed = packedDesc.packed;
+    uint32_t packed = packedDesc.packed;
+    uint32_t borderColorIndex = (packed >> SAMPLER_BORDER_COLOR_SHIFT) & 0x3;
 
     samplerDesc = {};
     samplerDesc.filters.mag = (Filter)((packed >> SAMPLER_MAG_FILTER_SHIFT) & 0x1);
@@ -313,13 +315,11 @@ void DescriptorVK::FillSamplerDesc(SamplerDesc& samplerDesc) const {
     samplerDesc.isInteger = ((packed >> SAMPLER_IS_INTEGER_SHIFT) & 0x1) != 0;
     samplerDesc.unnormalizedCoordinates = ((packed >> SAMPLER_UNNORMALIZED_COORDINATES_SHIFT) & 0x1) != 0;
 
-    const uint32_t borderColorIndex = (packed >> SAMPLER_BORDER_COLOR_SHIFT) & 0x3;
     if (borderColorIndex == 3)
         samplerDesc.borderColor = packedDesc.customBorderColor;
     else {
-        const uint32_t rgb = borderColorIndex == 2;
-        const uint32_t alpha = borderColorIndex != 0;
-
+        uint32_t rgb = borderColorIndex == 2;
+        uint32_t alpha = borderColorIndex != 0;
         if (samplerDesc.isInteger)
             samplerDesc.borderColor.ui = {rgb, rgb, rgb, alpha};
         else
@@ -331,6 +331,7 @@ NRI_INLINE void DescriptorVK::SetDebugName(const char* name) {
     switch (m_Type) {
         case DescriptorType::SAMPLER:
             m_Device.SetDebugNameToTrivialObject(VK_OBJECT_TYPE_SAMPLER, (uint64_t)m_View.sampler, name);
+
             break;
         case DescriptorType::BUFFER:
         case DescriptorType::STORAGE_BUFFER:
@@ -338,12 +339,15 @@ NRI_INLINE void DescriptorVK::SetDebugName(const char* name) {
         case DescriptorType::STRUCTURED_BUFFER:
         case DescriptorType::STORAGE_STRUCTURED_BUFFER:
             m_Device.SetDebugNameToTrivialObject(VK_OBJECT_TYPE_BUFFER_VIEW, (uint64_t)m_View.buffer, name);
+
             break;
         case DescriptorType::ACCELERATION_STRUCTURE:
             m_Device.SetDebugNameToTrivialObject(VK_OBJECT_TYPE_ACCELERATION_STRUCTURE_KHR, (uint64_t)m_View.accelerationStructure, name);
+
             break;
         default: // all textures (including HOST only)
             m_Device.SetDebugNameToTrivialObject(VK_OBJECT_TYPE_IMAGE_VIEW, (uint64_t)m_View.image, name);
+
             break;
     }
 }

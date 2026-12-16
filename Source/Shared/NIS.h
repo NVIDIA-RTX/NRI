@@ -27,18 +27,16 @@ inline bool UpdateConstants(Constants& constants, float sharpness,
 
     // Different range for 0 to 50% vs 50% to 100%
     // The idea is to make sure sharpness of 0% map to no-sharpening,
-    // while also ensuring that sharpness of 100% doesn't cause too much over-sharpening.
-    const float MaxScale = (sharpen_slider >= 0.0f) ? 1.25f : 1.75f;
-    const float MinScale = (sharpen_slider >= 0.0f) ? 1.25f : 1.0f;
-    const float LimitScale = (sharpen_slider >= 0.0f) ? 1.25f : 1.0f;
-
+    // while also ensuring that sharpness of 100% doesn't cause too much over-sharpening
+    float MaxScale = (sharpen_slider >= 0.0f) ? 1.25f : 1.75f;
+    float MinScale = (sharpen_slider >= 0.0f) ? 1.25f : 1.0f;
+    float LimitScale = (sharpen_slider >= 0.0f) ? 1.25f : 1.0f;
     float kDetectRatio = 2 * 1127.f / 1024.f;
 
     // Params for SDR
     float kDetectThres = 64.0f / 1024.0f;
     float kMinContrastRatio = 2.0f;
     float kMaxContrastRatio = 10.0f;
-
     float kSharpStartY = 0.45f;
     float kSharpEndY = 0.9f;
     float kSharpStrengthMin = std::max<float>(0.0f, 0.4f + sharpen_slider * MinScale * 1.2f);
@@ -70,7 +68,6 @@ inline bool UpdateConstants(Constants& constants, float sharpness,
     float kSharpScaleY = 1.0f / (kSharpEndY - kSharpStartY);
     float kSharpStrengthScale = kSharpStrengthMax - kSharpStrengthMin;
     float kSharpLimitScale = kSharpLimitMax - kSharpLimitMin;
-
     uint32_t kInputViewportWidth = inputViewportWidth == 0 ? inputTextureWidth : inputViewportWidth;
     uint32_t kInputViewportHeight = inputViewportHeight == 0 ? inputTextureHeight : inputViewportHeight;
     uint32_t kOutputViewportWidth = outputViewportWidth == 0 ? outputTextureWidth : outputViewportWidth;

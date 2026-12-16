@@ -46,7 +46,7 @@ static uint32_t AddNonReadableDecorationsForWriteOnlyStorageImages(DeviceWGPU& d
         uint32_t instruction = spirv[word];
         uint16_t op = (uint16_t)(instruction & 0xFFFF);
         uint16_t wordCount = (uint16_t)(instruction >> 16);
-        if (!wordCount || word + wordCount > wordNum)
+        if (!wordCount || (word + wordCount) > wordNum)
             return 0;
 
         if (op == OP_DECORATE || op == OP_MEMBER_DECORATE || op == OP_DECORATE_ID)
@@ -100,6 +100,7 @@ static uint32_t AddNonReadableDecorationsForWriteOnlyStorageImages(DeviceWGPU& d
         return 0;
 
     memcpy(patchedSpirv, spirv, insertionWord * sizeof(uint32_t));
+
     uint32_t dstWord = insertionWord;
 
     for (uint32_t i = 0; i < storageImageVariableNum; i++) {
@@ -232,8 +233,8 @@ Result PipelineWGPU::Create(const GraphicsPipelineDesc& graphicsPipelineDesc) {
     // Compact native layouts because wgpu-native does not support unused buffer slots
     if (vertexInput) {
         m_VertexBindingSlots.reserve(vertexInput->streamNum);
-        uint32_t attributeOffset = 0;
 
+        uint32_t attributeOffset = 0;
         for (uint32_t i = 0; i < vertexInput->streamNum; i++) {
             const VertexStreamDesc& in = vertexInput->streams[i];
             WGPUVertexBufferLayout& out = streams[m_VertexBindingSlots.size()];
@@ -344,6 +345,7 @@ Result PipelineWGPU::Create(const GraphicsPipelineDesc& graphicsPipelineDesc) {
     m_RenderPipeline = wgpuDeviceCreateRenderPipeline(m_Device, &desc);
 
     wgpuShaderModuleRelease(vertexShader);
+
     if (fragmentShader)
         wgpuShaderModuleRelease(fragmentShader);
 

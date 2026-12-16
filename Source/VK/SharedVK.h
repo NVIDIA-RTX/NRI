@@ -83,7 +83,7 @@ static inline void CloseSharedHandle(void*& exportedHandle) {
 
 static constexpr bool IsVideoOnly(const BufferDesc& bufferDesc) {
     constexpr uint32_t videoUsageMask = (uint32_t)BufferUsageBits::VIDEO_DECODE | (uint32_t)BufferUsageBits::VIDEO_ENCODE;
-    const uint32_t usageMask = (uint32_t)bufferDesc.usage;
+    uint32_t usageMask = (uint32_t)bufferDesc.usage;
 
     return (usageMask & videoUsageMask) != 0 && (usageMask & ~videoUsageMask) == 0;
 }
@@ -154,7 +154,7 @@ struct VideoResourceProfileListVK {
         list.profileCount = 0;
         list.pProfiles = profiles.data();
 
-        const VkVideoComponentBitDepthFlagsKHR bitDepth = (format == Format::P010_UNORM || format == Format::P016_UNORM) ? VK_VIDEO_COMPONENT_BIT_DEPTH_10_BIT_KHR : VK_VIDEO_COMPONENT_BIT_DEPTH_8_BIT_KHR;
+        VkVideoComponentBitDepthFlagsKHR bitDepth = (format == Format::P010_UNORM || format == Format::P016_UNORM) ? VK_VIDEO_COMPONENT_BIT_DEPTH_10_BIT_KHR : VK_VIDEO_COMPONENT_BIT_DEPTH_8_BIT_KHR;
 
         if (decode) {
             decodeH264.stdProfileIdc = STD_VIDEO_H264_PROFILE_IDC_HIGH;

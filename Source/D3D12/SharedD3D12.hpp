@@ -254,7 +254,6 @@ D3D12_SHADING_RATE_COMBINER nri::GetShadingRateCombiner(ShadingRateCombiner shad
 D3D12_FILTER nri::GetFilter(const SamplerDesc& samplerDesc) {
     bool anisotropy = samplerDesc.anisotropy > 1 ? true : false;
     bool comparison = samplerDesc.compareOp != CompareOp::NONE;
-
     D3D12_FILTER_REDUCTION_TYPE reductionType = D3D12_FILTER_REDUCTION_TYPE_STANDARD;
     if (samplerDesc.filters.op == FilterOp::MIN)
         reductionType = D3D12_FILTER_REDUCTION_TYPE_MINIMUM;
@@ -370,7 +369,6 @@ D3D12_RESIDENCY_PRIORITY nri::ConvertPriority(float priority) {
 
     float p = priority * 0.5f + 0.5f;
     float level = 0.0f;
-
     uint32_t result = 0;
     if (p < 0.2f) {
         result = (uint32_t)D3D12_RESIDENCY_PRIORITY_MINIMUM;

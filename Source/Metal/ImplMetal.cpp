@@ -1286,7 +1286,6 @@ void UpdateAdaptersMetal(AdapterDesc* adapterDescs, uint32_t& adapterDescNum, ui
 
         for (uint32_t j = 0; j < adapterDescNum && !isMerged; j++) {
             AdapterDesc& adapterDesc = adapterDescs[j];
-
             if (strcmp(adapterDesc.name, metalAdapterDesc.name) == 0 || (adapterDesc.uid.low == metalAdapterDesc.uid.low && adapterDesc.uid.high == 0)) {
                 adapterDesc.supportedGraphicsAPIs |= GraphicsAPI::METAL;
                 isMerged = true;

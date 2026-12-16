@@ -60,7 +60,7 @@ static inline uint32_t FindReferenceIndex(const T* references, uint32_t referenc
 
 template <typename T>
 static inline const T* FindReferenceDesc(const T* references, uint32_t referenceNum, uint32_t slot) {
-    const uint32_t index = FindReferenceIndex(references, referenceNum, slot);
+    uint32_t index = FindReferenceIndex(references, referenceNum, slot);
     return index != UINT32_MAX ? &references[index] : nullptr;
 }
 
@@ -75,7 +75,6 @@ static inline bool HasReferenceSlot(const VideoReference* references, uint32_t r
 
 static inline uint32_t GetDecodeSetupSlot(const VideoDecodeDesc& desc) {
     const VideoH264DecodePictureDesc* h264PictureDesc = desc.h264PictureDesc;
-
     if (h264PictureDesc && h264PictureDesc->hasReferenceSlot)
         return h264PictureDesc->referenceSlot;
 
@@ -140,7 +139,7 @@ struct RbspBitWriter {
     }
 
     void WriteUe(uint64_t value) {
-        const uint64_t codeNum = value + 1u;
+        uint64_t codeNum = value + 1u;
         uint32_t bitNum = 0;
 
         for (uint64_t temp = codeNum; temp; temp >>= 1)
@@ -153,12 +152,13 @@ struct RbspBitWriter {
     }
 
     void WriteSe(int32_t value) {
-        const uint64_t codeNum = value <= 0 ? uint64_t(-int64_t(value) * 2) : uint64_t(int64_t(value) * 2 - 1);
+        uint64_t codeNum = value <= 0 ? uint64_t(-int64_t(value) * 2) : uint64_t(int64_t(value) * 2 - 1);
         WriteUe(codeNum);
     }
 
     void FinishRbsp() {
         WriteBit(1);
+
         while (bitCount != 0)
             WriteBit(0);
     }
@@ -181,12 +181,12 @@ static inline bool IsFrameCroppingValid(const VideoH264SequenceParameterSetDesc&
     if (!(sps.flags & VideoH264SequenceParameterSetBits::FRAME_CROPPING))
         return true;
 
-    const bool frameMbsOnly = !!(sps.flags & VideoH264SequenceParameterSetBits::FRAME_MBS_ONLY);
-    const bool hasChroma = sps.chromaFormatIdc != 0 && !(sps.flags & VideoH264SequenceParameterSetBits::SEPARATE_COLOUR_PLANE);
-    const uint32_t cropUnitX = (hasChroma && sps.chromaFormatIdc != 3) ? 2 : 1;
-    const uint32_t cropUnitY = ((hasChroma && sps.chromaFormatIdc == 1) ? 2 : 1) * (frameMbsOnly ? 1 : 2);
-    const uint32_t frameWidth = (sps.pictureWidthInMbsMinus1 + 1u) * 16;
-    const uint32_t frameHeight = (sps.pictureHeightInMapUnitsMinus1 + 1u) * 16 * (frameMbsOnly ? 1 : 2);
+    bool frameMbsOnly = !!(sps.flags & VideoH264SequenceParameterSetBits::FRAME_MBS_ONLY);
+    bool hasChroma = sps.chromaFormatIdc != 0 && !(sps.flags & VideoH264SequenceParameterSetBits::SEPARATE_COLOUR_PLANE);
+    uint32_t cropUnitX = (hasChroma && sps.chromaFormatIdc != 3) ? 2 : 1;
+    uint32_t cropUnitY = ((hasChroma && sps.chromaFormatIdc == 1) ? 2 : 1) * (frameMbsOnly ? 1 : 2);
+    uint32_t frameWidth = (sps.pictureWidthInMbsMinus1 + 1u) * 16;
+    uint32_t frameHeight = (sps.pictureHeightInMapUnitsMinus1 + 1u) * 16 * (frameMbsOnly ? 1 : 2);
 
     return (cropUnitX * (sps.frameCropLeftOffset + sps.frameCropRightOffset)) < frameWidth && (cropUnitY * (sps.frameCropTopOffset + sps.frameCropBottomOffset)) < frameHeight;
 }
@@ -198,7 +198,19 @@ static inline Result WriteAnnexBParameterSets(const VideoAnnexBParameterSetsDesc
 
     const VideoH264SequenceParameterSetDesc& sps = *desc.h264Sps;
     const VideoH264PictureParameterSetDesc& pps = *desc.h264Pps;
-    bool highProfileSps = sps.profileIdc == 100 || sps.profileIdc == 110 || sps.profileIdc == 122 || sps.profileIdc == 244 || sps.profileIdc == 44 || sps.profileIdc == 83 || sps.profileIdc == 86 || sps.profileIdc == 118 || sps.profileIdc == 128 || sps.profileIdc == 138 || sps.profileIdc == 139 || sps.profileIdc == 134 || sps.profileIdc == 135;
+    bool highProfileSps = sps.profileIdc == 100
+        || sps.profileIdc == 110
+        || sps.profileIdc == 122
+        || sps.profileIdc == 244
+        || sps.profileIdc == 44
+        || sps.profileIdc == 83
+        || sps.profileIdc == 86
+        || sps.profileIdc == 118
+        || sps.profileIdc == 128
+        || sps.profileIdc == 138
+        || sps.profileIdc == 139
+        || sps.profileIdc == 134
+        || sps.profileIdc == 135;
     if (!highProfileSps || sps.chromaFormatIdc > 3 || sps.pictureOrderCountType > 2 || (pps.flags & VideoH264PictureParameterSetBits::TRANSFORM_8X8_MODE) != 0)
         return Result::UNSUPPORTED;
 
@@ -206,6 +218,7 @@ static inline Result WriteAnnexBParameterSets(const VideoAnnexBParameterSetsDesc
         return Result::INVALID_ARGUMENT;
 
     AppendNalHeader(bytes, 0x67);
+
     bitstream::RbspBitWriter spsWriter{bytes};
     spsWriter.WriteBits(sps.profileIdc, 8);
     spsWriter.WriteBit(!!(sps.flags & VideoH264SequenceParameterSetBits::CONSTRAINT_SET0));
@@ -242,14 +255,16 @@ static inline Result WriteAnnexBParameterSets(const VideoAnnexBParameterSetsDesc
     spsWriter.WriteBit(!!(sps.flags & VideoH264SequenceParameterSetBits::GAPS_IN_FRAME_NUM_ALLOWED));
     spsWriter.WriteUe(sps.pictureWidthInMbsMinus1);
     spsWriter.WriteUe(sps.pictureHeightInMapUnitsMinus1);
-    const bool frameMbsOnly = !!(sps.flags & VideoH264SequenceParameterSetBits::FRAME_MBS_ONLY);
+
+    bool frameMbsOnly = !!(sps.flags & VideoH264SequenceParameterSetBits::FRAME_MBS_ONLY);
     spsWriter.WriteBit(frameMbsOnly);
 
     if (!frameMbsOnly)
         spsWriter.WriteBit(!!(sps.flags & VideoH264SequenceParameterSetBits::MB_ADAPTIVE_FRAME_FIELD));
 
     spsWriter.WriteBit(!!(sps.flags & VideoH264SequenceParameterSetBits::DIRECT_8X8_INFERENCE));
-    const bool frameCropping = !!(sps.flags & VideoH264SequenceParameterSetBits::FRAME_CROPPING);
+
+    bool frameCropping = !!(sps.flags & VideoH264SequenceParameterSetBits::FRAME_CROPPING);
     spsWriter.WriteBit(frameCropping);
 
     if (frameCropping) {
@@ -263,6 +278,7 @@ static inline Result WriteAnnexBParameterSets(const VideoAnnexBParameterSetsDesc
     spsWriter.FinishRbsp();
 
     AppendNalHeader(bytes, 0x68);
+
     bitstream::RbspBitWriter ppsWriter{bytes};
     ppsWriter.WriteUe(pps.pictureParameterSetId);
     ppsWriter.WriteUe(pps.sequenceParameterSetId);
@@ -296,6 +312,7 @@ static inline Result WriteAnnexBEndOfStream(bitstream::ByteWriter& bytes) {
     bytes.WriteByte(0x80);
     AppendNalHeader(bytes, 11);
     bytes.WriteByte(0x80);
+
     return Result::SUCCESS;
 }
 
@@ -357,7 +374,9 @@ static inline bool BuildEncodeReferenceLists(const VideoReference* references, c
 
             lists.list0[lists.list0Num++] = i;
         } else if (referenceDesc->listIndex == 1) {
-            if (frameType != VideoFrameType::B || referenceDesc->pictureOrderCount == currentPictureOrderCount || (list1MustBeFuture && referenceDesc->pictureOrderCount < currentPictureOrderCount)) {
+            if (frameType != VideoFrameType::B
+                || referenceDesc->pictureOrderCount == currentPictureOrderCount
+                || (list1MustBeFuture && referenceDesc->pictureOrderCount < currentPictureOrderCount)) {
                 lists.failingReference = i;
                 lists.invalidPictureOrderCount = true;
                 return false;
@@ -511,7 +530,7 @@ static inline void WriteProfileTierLevel(bitstream::RbspBitWriter& writer, const
 }
 
 static inline void WriteSubLayerOrdering(bitstream::RbspBitWriter& writer, const VideoH265DecPicBufMgrDesc& desc, uint8_t maxSubLayersMinus1, bool allSubLayers) {
-    const uint32_t firstLayer = allSubLayers ? 0 : maxSubLayersMinus1;
+    uint32_t firstLayer = allSubLayers ? 0 : maxSubLayersMinus1;
     for (uint32_t i = firstLayer; i <= maxSubLayersMinus1; i++) {
         writer.WriteUe(desc.maxDecPicBufferingMinus1[i]);
         writer.WriteUe(desc.maxNumReorderPics[i]);
@@ -531,13 +550,16 @@ static inline Result WriteAnnexBParameterSets(const VideoAnnexBParameterSetsDesc
     if (vps.maxSubLayersMinus1 > 6 || sps.maxSubLayersMinus1 > 6)
         return Result::INVALID_ARGUMENT;
 
-    if (sps.numShortTermRefPicSets || (sps.flags & (VideoH265SequenceParameterSetBits::LONG_TERM_REF_PICS_PRESENT | VideoH265SequenceParameterSetBits::VUI_PARAMETERS_PRESENT | VideoH265SequenceParameterSetBits::SCALING_LIST_DATA_PRESENT)) || (pps.flags & (VideoH265PictureParameterSetBits::TILES_ENABLED | VideoH265PictureParameterSetBits::SCALING_LIST_DATA_PRESENT)))
+    if (sps.numShortTermRefPicSets
+        || (sps.flags & (VideoH265SequenceParameterSetBits::LONG_TERM_REF_PICS_PRESENT | VideoH265SequenceParameterSetBits::VUI_PARAMETERS_PRESENT | VideoH265SequenceParameterSetBits::SCALING_LIST_DATA_PRESENT))
+        || (pps.flags & (VideoH265PictureParameterSetBits::TILES_ENABLED | VideoH265PictureParameterSetBits::SCALING_LIST_DATA_PRESENT)))
         return Result::UNSUPPORTED;
 
-    const uint8_t vpsMaxSubLayersMinus1 = std::min<uint8_t>(vps.maxSubLayersMinus1, 6);
-    const uint8_t spsMaxSubLayersMinus1 = std::min<uint8_t>(sps.maxSubLayersMinus1, 6);
+    uint8_t vpsMaxSubLayersMinus1 = std::min<uint8_t>(vps.maxSubLayersMinus1, 6);
+    uint8_t spsMaxSubLayersMinus1 = std::min<uint8_t>(sps.maxSubLayersMinus1, 6);
 
     AppendNalHeader(bytes, 32);
+
     bitstream::RbspBitWriter vpsWriter{bytes};
     vpsWriter.WriteBits(vps.videoParameterSetId, 4);
     vpsWriter.WriteBit(1);
@@ -547,18 +569,23 @@ static inline Result WriteAnnexBParameterSets(const VideoAnnexBParameterSetsDesc
     vpsWriter.WriteBit(!!(vps.flags & VideoH265VideoParameterSetBits::TEMPORAL_ID_NESTING));
     vpsWriter.WriteBits(0xFFFF, 16);
     WriteProfileTierLevel(vpsWriter, vps.profileTierLevel, vpsMaxSubLayersMinus1);
-    const bool vpsAllSubLayers = !!(vps.flags & VideoH265VideoParameterSetBits::SUB_LAYER_ORDERING_INFO_PRESENT);
+
+    bool vpsAllSubLayers = !!(vps.flags & VideoH265VideoParameterSetBits::SUB_LAYER_ORDERING_INFO_PRESENT);
     vpsWriter.WriteBit(vpsAllSubLayers);
     WriteSubLayerOrdering(vpsWriter, vps.decPicBufMgr, vpsMaxSubLayersMinus1, vpsAllSubLayers);
     vpsWriter.WriteBits(0, 6);
     vpsWriter.WriteUe(0);
-    const bool vpsTimingInfoPresent = !!(vps.flags & VideoH265VideoParameterSetBits::TIMING_INFO_PRESENT);
+
+    bool vpsTimingInfoPresent = !!(vps.flags & VideoH265VideoParameterSetBits::TIMING_INFO_PRESENT);
     vpsWriter.WriteBit(vpsTimingInfoPresent);
+
     if (vpsTimingInfoPresent) {
         vpsWriter.WriteBits(vps.numUnitsInTick, 32);
         vpsWriter.WriteBits(vps.timeScale, 32);
-        const bool pocProportional = !!(vps.flags & VideoH265VideoParameterSetBits::POC_PROPORTIONAL_TO_TIMING);
+
+        bool pocProportional = !!(vps.flags & VideoH265VideoParameterSetBits::POC_PROPORTIONAL_TO_TIMING);
         vpsWriter.WriteBit(pocProportional);
+
         if (pocProportional)
             vpsWriter.WriteUe(vps.numTicksPocDiffOneMinus1);
         vpsWriter.WriteUe(0);
@@ -567,6 +594,7 @@ static inline Result WriteAnnexBParameterSets(const VideoAnnexBParameterSetsDesc
     vpsWriter.FinishRbsp();
 
     AppendNalHeader(bytes, 33);
+
     bitstream::RbspBitWriter spsWriter{bytes};
     spsWriter.WriteBits(sps.videoParameterSetId, 4);
     spsWriter.WriteBits(spsMaxSubLayersMinus1, 3);
@@ -574,12 +602,15 @@ static inline Result WriteAnnexBParameterSets(const VideoAnnexBParameterSetsDesc
     WriteProfileTierLevel(spsWriter, sps.profileTierLevel, spsMaxSubLayersMinus1);
     spsWriter.WriteUe(sps.sequenceParameterSetId);
     spsWriter.WriteUe(sps.chromaFormatIdc);
+
     if (sps.chromaFormatIdc == 3)
         spsWriter.WriteBit(!!(sps.flags & VideoH265SequenceParameterSetBits::SEPARATE_COLOUR_PLANE));
     spsWriter.WriteUe(sps.pictureWidthInLumaSamples);
     spsWriter.WriteUe(sps.pictureHeightInLumaSamples);
-    const bool conformanceWindow = !!(sps.flags & VideoH265SequenceParameterSetBits::CONFORMANCE_WINDOW);
+
+    bool conformanceWindow = !!(sps.flags & VideoH265SequenceParameterSetBits::CONFORMANCE_WINDOW);
     spsWriter.WriteBit(conformanceWindow);
+
     if (conformanceWindow) {
         spsWriter.WriteUe(sps.confWinLeftOffset);
         spsWriter.WriteUe(sps.confWinRightOffset);
@@ -589,7 +620,8 @@ static inline Result WriteAnnexBParameterSets(const VideoAnnexBParameterSetsDesc
     spsWriter.WriteUe(sps.bitDepthLumaMinus8);
     spsWriter.WriteUe(sps.bitDepthChromaMinus8);
     spsWriter.WriteUe(sps.log2MaxPictureOrderCountLsbMinus4);
-    const bool spsAllSubLayers = !!(sps.flags & VideoH265SequenceParameterSetBits::SUB_LAYER_ORDERING_INFO_PRESENT);
+
+    bool spsAllSubLayers = !!(sps.flags & VideoH265SequenceParameterSetBits::SUB_LAYER_ORDERING_INFO_PRESENT);
     spsWriter.WriteBit(spsAllSubLayers);
     WriteSubLayerOrdering(spsWriter, sps.decPicBufMgr, spsMaxSubLayersMinus1, spsAllSubLayers);
     spsWriter.WriteUe(sps.log2MinLumaCodingBlockSizeMinus3);
@@ -598,7 +630,8 @@ static inline Result WriteAnnexBParameterSets(const VideoAnnexBParameterSetsDesc
     spsWriter.WriteUe(sps.log2DiffMaxMinLumaTransformBlockSize);
     spsWriter.WriteUe(sps.maxTransformHierarchyDepthInter);
     spsWriter.WriteUe(sps.maxTransformHierarchyDepthIntra);
-    const bool scalingListEnabled = !!(sps.flags & VideoH265SequenceParameterSetBits::SCALING_LIST_ENABLED);
+
+    bool scalingListEnabled = !!(sps.flags & VideoH265SequenceParameterSetBits::SCALING_LIST_ENABLED);
     spsWriter.WriteBit(scalingListEnabled);
 
     if (scalingListEnabled)
@@ -606,8 +639,10 @@ static inline Result WriteAnnexBParameterSets(const VideoAnnexBParameterSetsDesc
 
     spsWriter.WriteBit(!!(sps.flags & VideoH265SequenceParameterSetBits::AMP_ENABLED));
     spsWriter.WriteBit(!!(sps.flags & VideoH265SequenceParameterSetBits::SAMPLE_ADAPTIVE_OFFSET_ENABLED));
-    const bool pcmEnabled = !!(sps.flags & VideoH265SequenceParameterSetBits::PCM_ENABLED);
+
+    bool pcmEnabled = !!(sps.flags & VideoH265SequenceParameterSetBits::PCM_ENABLED);
     spsWriter.WriteBit(pcmEnabled);
+
     if (pcmEnabled) {
         spsWriter.WriteBits(sps.pcmSampleBitDepthLumaMinus1, 4);
         spsWriter.WriteBits(sps.pcmSampleBitDepthChromaMinus1, 4);
@@ -616,7 +651,8 @@ static inline Result WriteAnnexBParameterSets(const VideoAnnexBParameterSetsDesc
         spsWriter.WriteBit(!!(sps.flags & VideoH265SequenceParameterSetBits::PCM_LOOP_FILTER_DISABLED));
     }
     spsWriter.WriteUe(0);
-    const bool longTermRefsPresent = !!(sps.flags & VideoH265SequenceParameterSetBits::LONG_TERM_REF_PICS_PRESENT);
+
+    bool longTermRefsPresent = !!(sps.flags & VideoH265SequenceParameterSetBits::LONG_TERM_REF_PICS_PRESENT);
     spsWriter.WriteBit(longTermRefsPresent);
     spsWriter.WriteBit(!!(sps.flags & VideoH265SequenceParameterSetBits::TEMPORAL_MVP_ENABLED));
     spsWriter.WriteBit(!!(sps.flags & VideoH265SequenceParameterSetBits::STRONG_INTRA_SMOOTHING_ENABLED));
@@ -625,6 +661,7 @@ static inline Result WriteAnnexBParameterSets(const VideoAnnexBParameterSetsDesc
     spsWriter.FinishRbsp();
 
     AppendNalHeader(bytes, 34);
+
     bitstream::RbspBitWriter ppsWriter{bytes};
     ppsWriter.WriteUe(pps.pictureParameterSetId);
     ppsWriter.WriteUe(pps.sequenceParameterSetId);
@@ -638,8 +675,10 @@ static inline Result WriteAnnexBParameterSets(const VideoAnnexBParameterSetsDesc
     ppsWriter.WriteSe(pps.initQpMinus26);
     ppsWriter.WriteBit(!!(pps.flags & VideoH265PictureParameterSetBits::CONSTRAINED_INTRA_PRED));
     ppsWriter.WriteBit(!!(pps.flags & VideoH265PictureParameterSetBits::TRANSFORM_SKIP_ENABLED));
-    const bool cuQpDelta = !!(pps.flags & VideoH265PictureParameterSetBits::CU_QP_DELTA_ENABLED);
+
+    bool cuQpDelta = !!(pps.flags & VideoH265PictureParameterSetBits::CU_QP_DELTA_ENABLED);
     ppsWriter.WriteBit(cuQpDelta);
+
     if (cuQpDelta)
         ppsWriter.WriteUe(pps.diffCuQpDeltaDepth);
     ppsWriter.WriteSe(pps.cbQpOffset);
@@ -651,12 +690,16 @@ static inline Result WriteAnnexBParameterSets(const VideoAnnexBParameterSetsDesc
     ppsWriter.WriteBit(0);
     ppsWriter.WriteBit(!!(pps.flags & VideoH265PictureParameterSetBits::ENTROPY_CODING_SYNC_ENABLED));
     ppsWriter.WriteBit(!!(pps.flags & VideoH265PictureParameterSetBits::LOOP_FILTER_ACROSS_SLICES_ENABLED));
-    const bool deblockingControl = !!(pps.flags & VideoH265PictureParameterSetBits::DEBLOCKING_FILTER_CONTROL_PRESENT);
+
+    bool deblockingControl = !!(pps.flags & VideoH265PictureParameterSetBits::DEBLOCKING_FILTER_CONTROL_PRESENT);
     ppsWriter.WriteBit(deblockingControl);
+
     if (deblockingControl) {
         ppsWriter.WriteBit(!!(pps.flags & VideoH265PictureParameterSetBits::DEBLOCKING_FILTER_OVERRIDE_ENABLED));
-        const bool deblockingDisabled = !!(pps.flags & VideoH265PictureParameterSetBits::DEBLOCKING_FILTER_DISABLED);
+
+        bool deblockingDisabled = !!(pps.flags & VideoH265PictureParameterSetBits::DEBLOCKING_FILTER_DISABLED);
         ppsWriter.WriteBit(deblockingDisabled);
+
         if (!deblockingDisabled) {
             ppsWriter.WriteSe(pps.betaOffsetDiv2);
             ppsWriter.WriteSe(pps.tcOffsetDiv2);
@@ -677,6 +720,7 @@ static inline Result WriteAnnexBEndOfStream(bitstream::ByteWriter& bytes) {
     bytes.WriteByte(0x80);
     AppendNalHeader(bytes, 37);
     bytes.WriteByte(0x80);
+
     return Result::SUCCESS;
 }
 
@@ -755,7 +799,7 @@ static inline uint8_t GetLevelIndex(uint8_t level, uint32_t width, uint32_t heig
             break;
     }
 
-    const uint64_t samples = uint64_t(width) * height;
+    uint64_t samples = uint64_t(width) * height;
     if (samples <= 512ull * 288ull)
         return 0;
     if (samples <= 704ull * 396ull)
@@ -809,12 +853,12 @@ struct BitReader {
     size_t bitOffset = 0;
 
     bool ReadBits(uint32_t bitCount, uint32_t& value) {
-        if (bitCount > 32 || bitOffset + bitCount > size * 8)
+        if (bitCount > 32 || (bitOffset + bitCount) > (size * 8))
             return false;
 
         value = 0;
         for (uint32_t i = 0; i < bitCount; i++) {
-            const size_t absoluteBit = bitOffset++;
+            size_t absoluteBit = bitOffset++;
             value = (value << 1) | ((data[absoluteBit / 8] >> (7 - (absoluteBit % 8))) & 1u);
         }
         return true;
@@ -833,8 +877,8 @@ struct BitReader {
         if (!ReadBits(bitCount, bits))
             return false;
 
-        const uint32_t signBit = 1u << (bitCount - 1u);
-        const int32_t signedValue = (bits & signBit) ? (int32_t)bits - (int32_t)(1u << bitCount) : (int32_t)bits;
+        uint32_t signBit = 1u << (bitCount - 1u);
+        int32_t signedValue = (bits & signBit) ? (int32_t)bits - (int32_t)(1u << bitCount) : (int32_t)bits;
         value = (int8_t)signedValue;
         return true;
     }
@@ -855,7 +899,6 @@ struct BitReader {
     bool ByteAlign() {
         while (bitOffset % 8) {
             uint32_t bit = 0;
-
             if (!ReadBits(1, bit) || bit)
                 return false;
         }
@@ -873,7 +916,7 @@ static inline bool ReadLeb128(const uint8_t* data, size_t size, size_t& cursor, 
         if (cursor >= size)
             return false;
 
-        const uint8_t byte = data[cursor++];
+        uint8_t byte = data[cursor++];
         value |= (size_t)(byte & 0x7Fu) << (i * 7u);
         if ((byte & 0x80u) == 0)
             return true;
@@ -886,18 +929,18 @@ static inline bool ReadObuHeader(const uint8_t* data, size_t size, size_t& curso
     if (!data || cursor >= size)
         return false;
 
-    const uint8_t header = data[cursor++];
+    uint8_t header = data[cursor++];
     if (header & 0x81u)
         return false;
 
     span.type = (ObuType)((header >> 3u) & 0x0Fu);
-    const bool hasExtension = (header & 0x04u) != 0;
-    const bool hasSizeField = (header & 0x02u) != 0;
+    bool hasExtension = (header & 0x04u) != 0;
+    bool hasSizeField = (header & 0x02u) != 0;
     if (hasExtension) {
         if (cursor >= size)
             return false;
 
-        const uint8_t extension = data[cursor++];
+        uint8_t extension = data[cursor++];
         if (extension & 0x07u)
             return false;
     }
@@ -1038,7 +1081,7 @@ static inline bool ReadNs(BitReader& reader, uint32_t n, uint32_t& value) {
         shifted >>= 1;
     }
 
-    const uint32_t m = (1u << w) - n;
+    uint32_t m = (1u << w) - n;
     uint32_t v = 0;
     if (w > 1 && !reader.ReadBits(w - 1, v))
         return false;
@@ -1086,10 +1129,9 @@ static inline bool ReadSubexp(BitReader& reader, uint32_t symbolNum, uint32_t& v
     uint32_t i = 0;
     uint32_t mk = 0;
     constexpr uint32_t k = 3;
-
     while (true) {
-        const uint32_t b2 = i ? k + i - 1 : k;
-        const uint32_t a = 1u << b2;
+        uint32_t b2 = i ? k + i - 1 : k;
+        uint32_t a = 1u << b2;
 
         if (symbolNum <= mk + 3 * a) {
             uint32_t finalBits = 0;
@@ -1132,8 +1174,8 @@ static inline bool IsGlobalMotionShearValid(const int32_t* params) {
     auto abs64 = [](int64_t x) { return x < 0 ? -x : x; };
 
     // "resolve_divisor(gm_params[2])": "Div_Lut[f]" = Round(2^22 / (256 + f))
-    const int64_t d = params[2];
-    const int64_t absD = abs64(d);
+    int64_t d = params[2];
+    int64_t absD = abs64(d);
     if (absD == 0)
         return false;
 
@@ -1141,21 +1183,19 @@ static inline bool IsGlobalMotionShearValid(const int32_t* params) {
     while ((absD >> (n + 1)) != 0)
         n++;
 
-    const int64_t e = absD - (int64_t(1) << n);
-    const int64_t f = n > DIV_LUT_BITS ? round2Signed(e, n - DIV_LUT_BITS) : e << (DIV_LUT_BITS - n);
-    const int64_t divLut = ((int64_t(1) << 23) / ((int64_t(1) << DIV_LUT_BITS) + f) + 1) >> 1;
-    const int32_t divShift = n + DIV_LUT_PREC_BITS;
-    const int64_t divFactor = d < 0 ? -divLut : divLut;
-
-    const int64_t alpha0 = clip16(int64_t(params[2]) - (int64_t(1) << WARPEDMODEL_PREC_BITS));
-    const int64_t beta0 = clip16(params[3]);
-    const int64_t gamma0 = clip16(round2Signed(int64_t(params[4]) * (int64_t(1) << WARPEDMODEL_PREC_BITS) * divFactor, divShift));
-    const int64_t delta0 = clip16(int64_t(params[5]) - round2Signed(int64_t(params[3]) * params[4] * divFactor, divShift) - (int64_t(1) << WARPEDMODEL_PREC_BITS));
-
-    const int64_t alpha = round2Signed(alpha0, WARP_PARAM_REDUCE_BITS) * (1 << WARP_PARAM_REDUCE_BITS);
-    const int64_t beta = round2Signed(beta0, WARP_PARAM_REDUCE_BITS) * (1 << WARP_PARAM_REDUCE_BITS);
-    const int64_t gamma = round2Signed(gamma0, WARP_PARAM_REDUCE_BITS) * (1 << WARP_PARAM_REDUCE_BITS);
-    const int64_t delta = round2Signed(delta0, WARP_PARAM_REDUCE_BITS) * (1 << WARP_PARAM_REDUCE_BITS);
+    int64_t e = absD - (int64_t(1) << n);
+    int64_t f = n > DIV_LUT_BITS ? round2Signed(e, n - DIV_LUT_BITS) : e << (DIV_LUT_BITS - n);
+    int64_t divLut = ((int64_t(1) << 23) / ((int64_t(1) << DIV_LUT_BITS) + f) + 1) >> 1;
+    int32_t divShift = n + DIV_LUT_PREC_BITS;
+    int64_t divFactor = d < 0 ? -divLut : divLut;
+    int64_t alpha0 = clip16(int64_t(params[2]) - (int64_t(1) << WARPEDMODEL_PREC_BITS));
+    int64_t beta0 = clip16(params[3]);
+    int64_t gamma0 = clip16(round2Signed(int64_t(params[4]) * (int64_t(1) << WARPEDMODEL_PREC_BITS) * divFactor, divShift));
+    int64_t delta0 = clip16(int64_t(params[5]) - round2Signed(int64_t(params[3]) * params[4] * divFactor, divShift) - (int64_t(1) << WARPEDMODEL_PREC_BITS));
+    int64_t alpha = round2Signed(alpha0, WARP_PARAM_REDUCE_BITS) * (1 << WARP_PARAM_REDUCE_BITS);
+    int64_t beta = round2Signed(beta0, WARP_PARAM_REDUCE_BITS) * (1 << WARP_PARAM_REDUCE_BITS);
+    int64_t gamma = round2Signed(gamma0, WARP_PARAM_REDUCE_BITS) * (1 << WARP_PARAM_REDUCE_BITS);
+    int64_t delta = round2Signed(delta0, WARP_PARAM_REDUCE_BITS) * (1 << WARP_PARAM_REDUCE_BITS);
 
     return 4 * abs64(alpha) + 7 * abs64(beta) < (int64_t(1) << WARPEDMODEL_PREC_BITS) && 4 * abs64(gamma) + 4 * abs64(delta) < (int64_t(1) << WARPEDMODEL_PREC_BITS);
 }
@@ -1178,21 +1218,21 @@ static inline bool ReadGlobalParam(BitReader& reader, uint32_t type, uint32_t in
         }
     }
 
-    const uint32_t precDiff = WARPEDMODEL_PREC_BITS - precBits;
-    const int32_t round = (index % 3) == 2 ? (1 << WARPEDMODEL_PREC_BITS) : 0;
-    const int32_t sub = (index % 3) == 2 ? (1 << precBits) : 0;
-    const int32_t mx = 1 << absBits;
-    const int32_t r = (previous >> precDiff) - sub;
+    uint32_t precDiff = WARPEDMODEL_PREC_BITS - precBits;
+    int32_t round = (index % 3) == 2 ? (1 << WARPEDMODEL_PREC_BITS) : 0;
+    int32_t sub = (index % 3) == 2 ? (1 << precBits) : 0;
+    int32_t mx = 1 << absBits;
+    int32_t r = (previous >> precDiff) - sub;
 
     // "decode_signed_subexp_with_ref(-mx, mx + 1, r)" via "decode_unsigned_subexp_with_ref(2 * mx + 1, r + mx)"
-    const int32_t symbolNum = 2 * mx + 1;
-    const int32_t reference = r + mx;
+    int32_t symbolNum = 2 * mx + 1;
+    int32_t reference = r + mx;
     uint32_t v = 0;
 
     if (reference < 0 || reference >= symbolNum || !ReadSubexp(reader, (uint32_t)symbolNum, v))
         return false;
 
-    const int32_t x = (reference << 1) <= symbolNum ? InverseRecenter(reference, (int32_t)v) : symbolNum - 1 - InverseRecenter(symbolNum - 1 - reference, (int32_t)v);
+    int32_t x = (reference << 1) <= symbolNum ? InverseRecenter(reference, (int32_t)v) : symbolNum - 1 - InverseRecenter(symbolNum - 1 - reference, (int32_t)v);
     value = ((x - mx) * (1 << precDiff)) + round;
 
     return true;
@@ -1200,7 +1240,7 @@ static inline bool ReadGlobalParam(BitReader& reader, uint32_t type, uint32_t in
 
 // "film_grain_params" with "update_grain = 1"
 static inline bool ReadFilmGrainParams(BitReader& reader, const VideoAV1SequenceDesc& sequence, VideoAV1FilmGrainDesc& filmGrain) {
-    const bool isMonochrome = !!(sequence.flags & VideoAV1SequenceBits::MONO_CHROME);
+    bool isMonochrome = !!(sequence.flags & VideoAV1SequenceBits::MONO_CHROME);
     uint32_t value = 0;
 
     if (!reader.ReadBits(4, value) || value > 14)
@@ -1261,8 +1301,8 @@ static inline bool ReadFilmGrainParams(BitReader& reader, const VideoAV1Sequence
         return false;
     filmGrain.arCoeffLag = (uint8_t)value;
 
-    const uint32_t numPosLuma = 2 * filmGrain.arCoeffLag * (filmGrain.arCoeffLag + 1);
-    const uint32_t numPosChroma = filmGrain.numYPoints ? numPosLuma + 1 : numPosLuma;
+    uint32_t numPosLuma = 2 * filmGrain.arCoeffLag * (filmGrain.arCoeffLag + 1);
+    uint32_t numPosChroma = filmGrain.numYPoints ? numPosLuma + 1 : numPosLuma;
 
     if (filmGrain.numYPoints) {
         for (uint32_t i = 0; i < numPosLuma; i++) {
@@ -1352,11 +1392,11 @@ static inline void FillIdentityGlobalMotion(VideoAV1GlobalMotionDesc& globalMoti
 
 // The superblock size is taken from "info.sequence"
 static inline void FillSingleTileLayout(VideoAV1EncodeDecodeInfo& info, uint32_t width, uint32_t height) {
-    const uint32_t sbShift = (info.sequence.flags & VideoAV1SequenceBits::USE_128X128_SUPERBLOCK) ? 5 : 4;
-    const uint32_t miCols = 2 * ((width + 7) >> 3);
-    const uint32_t miRows = 2 * ((height + 7) >> 3);
-    const uint32_t sbCols = (miCols + (1u << sbShift) - 1) >> sbShift;
-    const uint32_t sbRows = (miRows + (1u << sbShift) - 1) >> sbShift;
+    uint32_t sbShift = (info.sequence.flags & VideoAV1SequenceBits::USE_128X128_SUPERBLOCK) ? 5 : 4;
+    uint32_t miCols = 2 * ((width + 7) >> 3);
+    uint32_t miRows = 2 * ((height + 7) >> 3);
+    uint32_t sbCols = (miCols + (1u << sbShift) - 1) >> sbShift;
+    uint32_t sbRows = (miRows + (1u << sbShift) - 1) >> sbShift;
 
     info.tileLayout.columnNum = 1;
     info.tileLayout.rowNum = 1;
@@ -1375,8 +1415,8 @@ static inline int32_t GetRelativeDistance(const VideoAV1SequenceDesc& sequence, 
     if (!(sequence.flags & VideoAV1SequenceBits::ENABLE_ORDER_HINT))
         return 0;
 
-    const int32_t m = 1 << sequence.orderHintBitsMinus1;
-    const int32_t diff = (int32_t)a - (int32_t)b;
+    int32_t m = 1 << sequence.orderHintBitsMinus1;
+    int32_t diff = (int32_t)a - (int32_t)b;
 
     return (diff & (m - 1)) - (diff & m);
 }
@@ -1387,10 +1427,8 @@ static inline bool GetSkipModeFrames(const VideoAV1SequenceDesc& sequence, uint3
     int32_t backwardIndex = -1;
     uint32_t forwardHint = 0;
     uint32_t backwardHint = 0;
-
     for (int32_t i = 0; i < (int32_t)REFERENCE_NAME_NUM; i++) {
-        const uint32_t referenceHint = references[i].orderHint;
-
+        uint32_t referenceHint = references[i].orderHint;
         if (GetRelativeDistance(sequence, referenceHint, orderHint) < 0) {
             if (forwardIndex < 0 || GetRelativeDistance(sequence, referenceHint, forwardHint) > 0) {
                 forwardIndex = i;
@@ -1411,10 +1449,8 @@ static inline bool GetSkipModeFrames(const VideoAV1SequenceDesc& sequence, uint3
 
     if (secondIndex < 0) {
         uint32_t secondForwardHint = 0;
-
         for (int32_t i = 0; i < (int32_t)REFERENCE_NAME_NUM; i++) {
-            const uint32_t referenceHint = references[i].orderHint;
-
+            uint32_t referenceHint = references[i].orderHint;
             if (GetRelativeDistance(sequence, referenceHint, forwardHint) < 0 && (secondIndex < 0 || GetRelativeDistance(sequence, referenceHint, secondForwardHint) > 0)) {
                 secondIndex = i;
                 secondForwardHint = referenceHint;
@@ -1434,7 +1470,7 @@ static inline bool GetSkipModeFrames(const VideoAV1SequenceDesc& sequence, uint3
 // "set_frame_refs" (AV1 7.8): "ref_frame_idx[]" from "last_frame_idx", "gold_frame_idx" and the order hints of all 8 slots
 static inline bool SetFrameRefs(const VideoAV1EncodeDecodeInfoDesc& desc, uint32_t orderHint, uint32_t lastFrameIdx, uint32_t goldFrameIdx, std::array<uint8_t, 7>& refFrameIndices) {
     const VideoAV1SequenceDesc& sequence = *desc.sequence;
-    const int32_t curFrameHint = 1 << sequence.orderHintBitsMinus1;
+    int32_t curFrameHint = 1 << sequence.orderHintBitsMinus1;
 
     std::array<int32_t, 8> shiftedOrderHints = {};
     for (uint32_t i = 0; i < 8; i++) {
@@ -1460,9 +1496,8 @@ static inline bool SetFrameRefs(const VideoAV1EncodeDecodeInfoDesc& desc, uint32
     auto findReference = [&](bool isBackward, bool isLatest) {
         int32_t reference = -1;
         int32_t referenceHint = 0;
-
         for (int32_t i = 0; i < 8; i++) {
-            const int32_t hint = shiftedOrderHints[i];
+            int32_t hint = shiftedOrderHints[i];
 
             if (usedFrame[i] || (hint >= curFrameHint) != isBackward)
                 continue;
@@ -1521,11 +1556,11 @@ static inline bool ParseGeneratedFrameHeader(const VideoAV1EncodeDecodeInfoDesc&
     constexpr uint8_t REMAP_LR_TYPE[4] = {0, 3, 1, 2};
 
     const VideoAV1SequenceDesc& sequence = *desc.sequence;
-    const bool enableOrderHint = !!(sequence.flags & VideoAV1SequenceBits::ENABLE_ORDER_HINT);
-    const bool frameIdNumbersPresent = !!(sequence.flags & VideoAV1SequenceBits::FRAME_ID_NUMBERS_PRESENT);
-    const bool use128x128Superblock = !!(sequence.flags & VideoAV1SequenceBits::USE_128X128_SUPERBLOCK);
-    const bool separateUvDeltaQ = !!(sequence.flags & VideoAV1SequenceBits::SEPARATE_UV_DELTA_Q);
-    const uint32_t planeNum = (sequence.flags & VideoAV1SequenceBits::MONO_CHROME) ? 1 : 3;
+    bool enableOrderHint = !!(sequence.flags & VideoAV1SequenceBits::ENABLE_ORDER_HINT);
+    bool frameIdNumbersPresent = !!(sequence.flags & VideoAV1SequenceBits::FRAME_ID_NUMBERS_PRESENT);
+    bool use128x128Superblock = !!(sequence.flags & VideoAV1SequenceBits::USE_128X128_SUPERBLOCK);
+    bool separateUvDeltaQ = !!(sequence.flags & VideoAV1SequenceBits::SEPARATE_UV_DELTA_Q);
+    uint32_t planeNum = (sequence.flags & VideoAV1SequenceBits::MONO_CHROME) ? 1 : 3;
 
     if (sequence.flags & VideoAV1SequenceBits::REDUCED_STILL_PICTURE_HEADER)
         return false;
@@ -1541,7 +1576,7 @@ static inline bool ParseGeneratedFrameHeader(const VideoAV1EncodeDecodeInfoDesc&
     if (frameType > 1 || !showFrame)
         return false;
 
-    const bool isKeyFrame = frameType == 0;
+    bool isKeyFrame = frameType == 0;
     VideoAV1PictureBits flags = VideoAV1PictureBits::SHOW_FRAME;
     uint8_t errorResilient = 1; // shown KEY frames
 
@@ -1617,7 +1652,6 @@ static inline bool ParseGeneratedFrameHeader(const VideoAV1EncodeDecodeInfoDesc&
         if (errorResilient && enableOrderHint) {
             for (uint32_t i = 0; i < 8; i++) {
                 uint32_t refOrderHint = 0;
-
                 if (!reader.ReadBits(sequence.orderHintBitsMinus1 + 1, refOrderHint))
                     return false;
             }
@@ -1631,7 +1665,6 @@ static inline bool ParseGeneratedFrameHeader(const VideoAV1EncodeDecodeInfoDesc&
         if (frameRefsShortSignaling) {
             uint32_t lastFrameIdx = 0;
             uint32_t goldFrameIdx = 0;
-
             if (!reader.ReadBits(3, lastFrameIdx) || !reader.ReadBits(3, goldFrameIdx) || !SetFrameRefs(desc, orderHint, lastFrameIdx, goldFrameIdx, refFrameIndices))
                 return false;
 
@@ -1659,7 +1692,7 @@ static inline bool ParseGeneratedFrameHeader(const VideoAV1EncodeDecodeInfoDesc&
 
     // "load_previous" source, "setup_past_independence" without it
     const VideoAV1SavedFrameState* primaryState = primaryRefFrame != PRIMARY_REF_NONE ? GetSavedFrameState(desc, refFrameIndices[primaryRefFrame]) : nullptr;
-    const bool isPrimaryStateMissing = primaryRefFrame != PRIMARY_REF_NONE && !primaryState;
+    bool isPrimaryStateMissing = primaryRefFrame != PRIMARY_REF_NONE && !primaryState;
 
     // "frame_size_with_refs": the size of the first reference with "found_ref"
     uint32_t upscaledWidth = sequence.maxFrameWidthMinus1 + 1u;
@@ -1724,7 +1757,7 @@ static inline bool ParseGeneratedFrameHeader(const VideoAV1EncodeDecodeInfoDesc&
         }
     }
 
-    const uint32_t frameWidth = (upscaledWidth * SUPERRES_NUM + superresDenom / 2) / superresDenom;
+    uint32_t frameWidth = (upscaledWidth * SUPERRES_NUM + superresDenom / 2) / superresDenom;
 
     // "render_size", the render size of the reference with "found_ref"
     uint32_t renderWidthMinus1 = sizeState ? sizeState->renderWidthMinus1 : upscaledWidth - 1;
@@ -1801,17 +1834,16 @@ static inline bool ParseGeneratedFrameHeader(const VideoAV1EncodeDecodeInfoDesc&
     }
 
     // "tile_info"
-    const uint32_t miCols = 2 * ((frameWidth + 7) >> 3);
-    const uint32_t miRows = 2 * ((frameHeight + 7) >> 3);
-    const uint32_t sbShift = use128x128Superblock ? 5 : 4;
-    const uint32_t sbSize = sbShift + 2;
-    const uint32_t sbCols = (miCols + (1u << sbShift) - 1) >> sbShift;
-    const uint32_t sbRows = (miRows + (1u << sbShift) - 1) >> sbShift;
-    const uint32_t minLog2TileCols = TileLog2(MAX_TILE_WIDTH >> sbSize, sbCols);
-    const uint32_t maxLog2TileCols = TileLog2(1, std::min(sbCols, MAX_TILE_COLS));
-    const uint32_t maxLog2TileRows = TileLog2(1, std::min(sbRows, MAX_TILE_ROWS));
-    const uint32_t minLog2Tiles = std::max(minLog2TileCols, TileLog2(MAX_TILE_AREA >> (2 * sbSize), sbRows * sbCols));
-
+    uint32_t miCols = 2 * ((frameWidth + 7) >> 3);
+    uint32_t miRows = 2 * ((frameHeight + 7) >> 3);
+    uint32_t sbShift = use128x128Superblock ? 5 : 4;
+    uint32_t sbSize = sbShift + 2;
+    uint32_t sbCols = (miCols + (1u << sbShift) - 1) >> sbShift;
+    uint32_t sbRows = (miRows + (1u << sbShift) - 1) >> sbShift;
+    uint32_t minLog2TileCols = TileLog2(MAX_TILE_WIDTH >> sbSize, sbCols);
+    uint32_t maxLog2TileCols = TileLog2(1, std::min(sbCols, MAX_TILE_COLS));
+    uint32_t maxLog2TileRows = TileLog2(1, std::min(sbRows, MAX_TILE_ROWS));
+    uint32_t minLog2Tiles = std::max(minLog2TileCols, TileLog2(MAX_TILE_AREA >> (2 * sbSize), sbRows * sbCols));
     uint8_t uniformTileSpacing = 0;
     if (!reader.ReadFlag(uniformTileSpacing))
         return false;
@@ -1827,18 +1859,17 @@ static inline bool ParseGeneratedFrameHeader(const VideoAV1EncodeDecodeInfoDesc&
         if (!reader.ReadIncrement(minLog2TileCols, maxLog2TileCols, tileColsLog2))
             return false;
 
-        const uint32_t tileWidthSb = (sbCols + (1u << tileColsLog2) - 1) >> tileColsLog2;
+        uint32_t tileWidthSb = (sbCols + (1u << tileColsLog2) - 1) >> tileColsLog2;
 
         for (uint32_t off = 0, i = 0; off < sbCols; off += tileWidthSb)
             tileStartColSb[i++] = off;
         tileCols = (sbCols + tileWidthSb - 1) / tileWidthSb;
 
-        const uint32_t minLog2TileRows = std::max<int32_t>((int32_t)minLog2Tiles - (int32_t)tileColsLog2, 0);
-
+        uint32_t minLog2TileRows = std::max<int32_t>((int32_t)minLog2Tiles - (int32_t)tileColsLog2, 0);
         if (!reader.ReadIncrement(minLog2TileRows, maxLog2TileRows, tileRowsLog2))
             return false;
 
-        const uint32_t tileHeightSb = (sbRows + (1u << tileRowsLog2) - 1) >> tileRowsLog2;
+        uint32_t tileHeightSb = (sbRows + (1u << tileRowsLog2) - 1) >> tileRowsLog2;
 
         for (uint32_t off = 0, i = 0; off < sbRows; off += tileHeightSb)
             tileStartRowSb[i++] = off;
@@ -1860,13 +1891,13 @@ static inline bool ParseGeneratedFrameHeader(const VideoAV1EncodeDecodeInfoDesc&
 
         for (uint32_t i = 0; startSb < sbCols && i < MAX_TILE_COLS; i++) {
             tileStartColSb[i] = startSb;
-            const uint32_t maxWidth = std::min(sbCols - startSb, MAX_TILE_WIDTH >> sbSize);
+            uint32_t maxWidth = std::min(sbCols - startSb, MAX_TILE_WIDTH >> sbSize);
             uint32_t tileWidthMinus1 = 0;
 
             if (!ReadNs(reader, maxWidth, tileWidthMinus1))
                 return false;
 
-            const uint32_t tileWidthSb = tileWidthMinus1 + 1;
+            uint32_t tileWidthSb = tileWidthMinus1 + 1;
             info.widthInSuperblocksMinus1[i] = (uint16_t)tileWidthMinus1;
             widestTileSb = std::max(widestTileSb, tileWidthSb);
             startSb += tileWidthSb;
@@ -1885,18 +1916,17 @@ static inline bool ParseGeneratedFrameHeader(const VideoAV1EncodeDecodeInfoDesc&
         else
             maxTileAreaSb = sbRows * sbCols;
 
-        const uint32_t maxTileHeightSb = std::max(maxTileAreaSb / std::max(widestTileSb, 1u), 1u);
-
+        uint32_t maxTileHeightSb = std::max(maxTileAreaSb / std::max(widestTileSb, 1u), 1u);
         for (uint32_t i = 0; startSb < sbRows && i < MAX_TILE_ROWS; i++) {
             tileStartRowSb[i] = startSb;
-            const uint32_t maxHeight = std::min(sbRows - startSb, maxTileHeightSb);
+            uint32_t maxHeight = std::min(sbRows - startSb, maxTileHeightSb);
             uint32_t tileHeightMinus1 = 0;
 
             if (!ReadNs(reader, maxHeight, tileHeightMinus1))
                 return false;
 
             info.heightInSuperblocksMinus1[i] = (uint16_t)tileHeightMinus1;
-            const uint32_t tileHeightSb = tileHeightMinus1 + 1;
+            uint32_t tileHeightSb = tileHeightMinus1 + 1;
             startSb += tileHeightSb;
             tileRows = i + 1;
         }
@@ -2004,15 +2034,14 @@ static inline bool ParseGeneratedFrameHeader(const VideoAV1EncodeDecodeInfoDesc&
                     int32_t clippedValue = 0;
 
                     if (featureEnabled) {
-                        const uint32_t bitNum = SEGMENTATION_FEATURE_BITS[j];
-                        const int32_t limit = SEGMENTATION_FEATURE_MAX[j];
+                        uint32_t bitNum = SEGMENTATION_FEATURE_BITS[j];
+                        int32_t limit = SEGMENTATION_FEATURE_MAX[j];
                         uint32_t bits = 0;
-
                         if (SEGMENTATION_FEATURE_SIGNED[j]) {
                             if (!reader.ReadBits(bitNum + 1, bits))
                                 return false;
 
-                            const int32_t signedValue = (bits & (1u << bitNum)) ? (int32_t)bits - (int32_t)(1u << (bitNum + 1)) : (int32_t)bits;
+                            int32_t signedValue = (bits & (1u << bitNum)) ? (int32_t)bits - (int32_t)(1u << (bitNum + 1)) : (int32_t)bits;
                             clippedValue = std::max(-limit, std::min(signedValue, limit));
                         } else {
                             if (!reader.ReadBits(bitNum, bits))
@@ -2082,10 +2111,10 @@ static inline bool ParseGeneratedFrameHeader(const VideoAV1EncodeDecodeInfoDesc&
 
         codedLossless = qIndex == 0;
     }
-    const bool allLossless = codedLossless && frameWidth == upscaledWidth;
+    bool allLossless = codedLossless && frameWidth == upscaledWidth;
 
     // "loop_filter_params": the deltas of "primary_ref_frame" ("load_previous") or the defaults
-    const bool isLoopFilterCoded = !codedLossless && !allowIntrabc;
+    bool isLoopFilterCoded = !codedLossless && !allowIntrabc;
     bool areLoopFilterDeltasKnown = true;
 
     if (primaryState && isLoopFilterCoded) {
@@ -2171,7 +2200,7 @@ static inline bool ParseGeneratedFrameHeader(const VideoAV1EncodeDecodeInfoDesc&
             return false;
         info.picture.cdefBits = (uint8_t)value;
 
-        const uint32_t cdefStrengthNum = 1u << info.picture.cdefBits;
+        uint32_t cdefStrengthNum = 1u << info.picture.cdefBits;
         for (uint32_t i = 0; i < cdefStrengthNum; i++) {
             if (!reader.ReadBits(4, value))
                 return false;
@@ -2297,9 +2326,8 @@ static inline bool ParseGeneratedFrameHeader(const VideoAV1EncodeDecodeInfoDesc&
         if (primaryState && !errorResilient)
             previous = primaryState->globalMotion;
 
-        const bool isPreviousMissing = isPrimaryStateMissing && !errorResilient;
-        const bool allowHighPrecisionMv = !!(flags & VideoAV1PictureBits::ALLOW_HIGH_PRECISION_MV);
-
+        bool isPreviousMissing = isPrimaryStateMissing && !errorResilient;
+        bool allowHighPrecisionMv = !!(flags & VideoAV1PictureBits::ALLOW_HIGH_PRECISION_MV);
         for (uint32_t reference = 1; reference <= REFERENCE_NAME_NUM; reference++) {
             uint8_t isGlobal = 0;
             uint32_t type = 0;
@@ -2401,10 +2429,9 @@ static inline bool ParseGeneratedFrameHeader(const VideoAV1EncodeDecodeInfoDesc&
         return false;
 
     // "tile_group_obu"
-    const uint32_t tileNum = tileCols * tileRows;
+    uint32_t tileNum = tileCols * tileRows;
     BitReader tileReader{tilePayload, availableTilePayloadSize, 0};
     BitReader& tileGroupReader = combinedFrameObu ? reader : tileReader;
-
     uint32_t tileGroupStart = 0;
     uint32_t tileGroupEnd = tileNum ? tileNum - 1 : 0;
 
@@ -2415,8 +2442,7 @@ static inline bool ParseGeneratedFrameHeader(const VideoAV1EncodeDecodeInfoDesc&
             return false;
 
         if (tileStartAndEndPresent) {
-            const uint32_t tileBits = tileColsLog2 + tileRowsLog2;
-
+            uint32_t tileBits = tileColsLog2 + tileRowsLog2;
             if (!tileGroupReader.ReadBits(tileBits, tileGroupStart) || !tileGroupReader.ReadBits(tileBits, tileGroupEnd))
                 return false;
 
@@ -2428,7 +2454,7 @@ static inline bool ParseGeneratedFrameHeader(const VideoAV1EncodeDecodeInfoDesc&
     if (!tileGroupReader.ByteAlign())
         return false;
 
-    const size_t tileDataOffset = tileGroupReader.ByteOffset();
+    size_t tileDataOffset = tileGroupReader.ByteOffset();
 
     if (tileDataOffset >= fullTilePayloadSize)
         return false;
@@ -2441,12 +2467,12 @@ static inline bool ParseGeneratedFrameHeader(const VideoAV1EncodeDecodeInfoDesc&
     if (tileGroupStart != 0 || tileGroupEnd != tileNum - 1)
         return false;
 
-    const uint32_t tileSizeByteNum = tileSizeBytesMinus1 + 1;
+    uint32_t tileSizeByteNum = tileSizeBytesMinus1 + 1;
     auto parseTilePayload = [&]() {
         size_t tilePayloadCursor = tileDataOffset;
 
         for (uint32_t groupTileIndex = 0; groupTileIndex < tileGroupTileNum; groupTileIndex++) {
-            const uint32_t tileIndex = tileGroupStart + groupTileIndex;
+            uint32_t tileIndex = tileGroupStart + groupTileIndex;
             uint32_t tileSize = 0;
 
             if (groupTileIndex + 1 < tileGroupTileNum) {
@@ -2460,7 +2486,7 @@ static inline bool ParseGeneratedFrameHeader(const VideoAV1EncodeDecodeInfoDesc&
 
                 tileSize = tileSizeMinus1 + 1;
             } else {
-                if (tilePayloadCursor > fullTilePayloadSize || fullTilePayloadSize - tilePayloadCursor > std::numeric_limits<uint32_t>::max())
+                if (tilePayloadCursor > fullTilePayloadSize || (fullTilePayloadSize - tilePayloadCursor) > std::numeric_limits<uint32_t>::max())
                     return false;
 
                 tileSize = (uint32_t)(fullTilePayloadSize - tilePayloadCursor);
@@ -2538,14 +2564,16 @@ static inline Result GetEncodeDecodeInfoFromHeader(const VideoAV1EncodeDecodeInf
     if (!FindFramePayload(desc.encodedPayloadHeader, (size_t)desc.encodedPayloadHeaderSize, frame))
         return Result::FAILURE;
 
-    if (frame.headerPayloadOffset >= desc.encodedPayloadHeaderSize || frame.tilePayloadOffset >= desc.encodedPayloadHeaderSize || frame.tilePayloadOffset >= desc.feedback->encodedBitstreamWrittenBytes || !frame.tilePayloadSize)
+    if (frame.headerPayloadOffset >= desc.encodedPayloadHeaderSize
+        || frame.tilePayloadOffset >= desc.encodedPayloadHeaderSize
+        || frame.tilePayloadOffset >= desc.feedback->encodedBitstreamWrittenBytes
+        || !frame.tilePayloadSize)
         return Result::FAILURE;
 
-    const size_t availablePayload = (size_t)desc.encodedPayloadHeaderSize - frame.headerPayloadOffset;
+    size_t availablePayload = (size_t)desc.encodedPayloadHeaderSize - frame.headerPayloadOffset;
     const uint8_t* tilePayload = desc.encodedPayloadHeader + (frame.combinedFrameObu ? frame.headerPayloadOffset : frame.tilePayloadOffset);
-    const size_t availableTilePayload = frame.combinedFrameObu ? availablePayload : (size_t)desc.encodedPayloadHeaderSize - frame.tilePayloadOffset;
-    const size_t fullTilePayloadSize = frame.combinedFrameObu ? frame.headerPayloadSize : frame.tilePayloadSize;
-
+    size_t availableTilePayload = frame.combinedFrameObu ? availablePayload : (size_t)desc.encodedPayloadHeaderSize - frame.tilePayloadOffset;
+    size_t fullTilePayloadSize = frame.combinedFrameObu ? frame.headerPayloadSize : frame.tilePayloadSize;
     if (!ParseGeneratedFrameHeader(desc, desc.encodedPayloadHeader + frame.headerPayloadOffset, availablePayload, tilePayload, availableTilePayload, fullTilePayloadSize, frame.combinedFrameObu, parsedInfo))
         return Result::FAILURE;
 
@@ -2559,7 +2587,7 @@ static inline Result GetEncodeDecodeInfoFromHeader(const VideoAV1EncodeDecodeInf
         parsedInfo.picture.frameHeaderOffset = 0;
     }
 
-    if (parsedInfo.bitstreamOffset > desc.feedback->encodedBitstreamWrittenBytes || parsedInfo.bitstreamSize > desc.feedback->encodedBitstreamWrittenBytes - parsedInfo.bitstreamOffset)
+    if (parsedInfo.bitstreamOffset > desc.feedback->encodedBitstreamWrittenBytes || parsedInfo.bitstreamSize > (desc.feedback->encodedBitstreamWrittenBytes - parsedInfo.bitstreamOffset))
         return Result::FAILURE;
 
     if (parsedInfo.bitstreamSize > std::numeric_limits<uint32_t>::max())
@@ -2595,7 +2623,7 @@ struct ObuBitWriter {
     }
 
     void WriteUvlc(uint32_t value) {
-        const uint64_t codeNum = uint64_t(value) + 1u;
+        uint64_t codeNum = uint64_t(value) + 1u;
         uint32_t bitNum = 0;
 
         for (uint64_t temp = codeNum; temp; temp >>= 1)
@@ -2609,6 +2637,7 @@ struct ObuBitWriter {
 
     void FinishBits() {
         WriteBit(1);
+
         while (bitCount != 0)
             WriteBit(0);
     }
@@ -2634,10 +2663,10 @@ static inline bool IsIdentityColorConfig(const VideoAV1SequenceDesc& desc) {
 }
 
 static inline void WriteColorConfig(ObuBitWriter& writer, const VideoAV1SequenceDesc& desc) {
-    const bool highBitdepth = desc.bitDepth > 8;
-    const bool twelveBit = desc.bitDepth > 10;
-    const bool monochrome = !!(desc.flags & VideoAV1SequenceBits::MONO_CHROME);
-    const bool colorDescriptionPresent = !!(desc.flags & VideoAV1SequenceBits::COLOR_DESCRIPTION_PRESENT);
+    bool highBitdepth = desc.bitDepth > 8;
+    bool twelveBit = desc.bitDepth > 10;
+    bool monochrome = !!(desc.flags & VideoAV1SequenceBits::MONO_CHROME);
+    bool colorDescriptionPresent = !!(desc.flags & VideoAV1SequenceBits::COLOR_DESCRIPTION_PRESENT);
 
     writer.WriteBit(highBitdepth);
 
@@ -2680,8 +2709,10 @@ static inline void WriteColorConfig(ObuBitWriter& writer, const VideoAV1Sequence
 
 static inline Result WriteSequenceHeaderPayload(const VideoAV1SequenceDesc& desc, bitstream::ByteWriter& bytes) {
     constexpr uint8_t maxSequenceProfile = 2;
-
-    if (desc.seqProfile > maxSequenceProfile || (desc.bitDepth != 8 && desc.bitDepth != 10 && desc.bitDepth != 12) || desc.frameWidthBitsMinus1 > 15 || desc.frameHeightBitsMinus1 > 15)
+    if (desc.seqProfile > maxSequenceProfile
+        || (desc.bitDepth != 8 && desc.bitDepth != 10 && desc.bitDepth != 12)
+        || desc.frameWidthBitsMinus1 > 15
+        || desc.frameHeightBitsMinus1 > 15)
 
         return Result::INVALID_ARGUMENT;
 
@@ -2689,14 +2720,14 @@ static inline Result WriteSequenceHeaderPayload(const VideoAV1SequenceDesc& desc
 
         return Result::INVALID_ARGUMENT;
 
-    const bool reducedStillPictureHeader = !!(desc.flags & VideoAV1SequenceBits::REDUCED_STILL_PICTURE_HEADER);
-    const bool stillPicture = !!(desc.flags & VideoAV1SequenceBits::STILL_PICTURE);
-    const bool timingInfoPresent = !!(desc.flags & VideoAV1SequenceBits::TIMING_INFO_PRESENT);
-    const bool initialDisplayDelayPresent = !!(desc.flags & VideoAV1SequenceBits::INITIAL_DISPLAY_DELAY_PRESENT);
-    const bool enableOrderHint = !!(desc.flags & VideoAV1SequenceBits::ENABLE_ORDER_HINT);
-    const bool frameIdNumbersPresent = !!(desc.flags & VideoAV1SequenceBits::FRAME_ID_NUMBERS_PRESENT);
-    const bool monochrome = !!(desc.flags & VideoAV1SequenceBits::MONO_CHROME);
-    const bool identityColorConfig = !monochrome && IsIdentityColorConfig(desc);
+    bool reducedStillPictureHeader = !!(desc.flags & VideoAV1SequenceBits::REDUCED_STILL_PICTURE_HEADER);
+    bool stillPicture = !!(desc.flags & VideoAV1SequenceBits::STILL_PICTURE);
+    bool timingInfoPresent = !!(desc.flags & VideoAV1SequenceBits::TIMING_INFO_PRESENT);
+    bool initialDisplayDelayPresent = !!(desc.flags & VideoAV1SequenceBits::INITIAL_DISPLAY_DELAY_PRESENT);
+    bool enableOrderHint = !!(desc.flags & VideoAV1SequenceBits::ENABLE_ORDER_HINT);
+    bool frameIdNumbersPresent = !!(desc.flags & VideoAV1SequenceBits::FRAME_ID_NUMBERS_PRESENT);
+    bool monochrome = !!(desc.flags & VideoAV1SequenceBits::MONO_CHROME);
+    bool identityColorConfig = !monochrome && IsIdentityColorConfig(desc);
 
     if (desc.seqForceScreenContentTools > SELECT_SCREEN_CONTENT_TOOLS || desc.seqForceIntegerMv > SELECT_SCREEN_CONTENT_TOOLS || (enableOrderHint && desc.orderHintBitsMinus1 > 7))
 
@@ -2718,7 +2749,9 @@ static inline Result WriteSequenceHeaderPayload(const VideoAV1SequenceDesc& desc
 
         return Result::INVALID_ARGUMENT;
 
-    if (!monochrome && !identityColorConfig && ((desc.seqProfile == 0 && (!desc.subsamplingX || !desc.subsamplingY)) || (desc.seqProfile == 2 && desc.bitDepth != 12 && (!desc.subsamplingX || desc.subsamplingY)) || (desc.seqProfile == 2 && desc.bitDepth == 12 && !desc.subsamplingX && desc.subsamplingY) || (!(desc.subsamplingX && desc.subsamplingY) && desc.chromaSamplePosition)))
+    if (!monochrome
+        && !identityColorConfig
+        && ((desc.seqProfile == 0 && (!desc.subsamplingX || !desc.subsamplingY)) || (desc.seqProfile == 2 && desc.bitDepth != 12 && (!desc.subsamplingX || desc.subsamplingY)) || (desc.seqProfile == 2 && desc.bitDepth == 12 && !desc.subsamplingX && desc.subsamplingY) || (!(desc.subsamplingX && desc.subsamplingY) && desc.chromaSamplePosition)))
 
         return Result::INVALID_ARGUMENT;
 
@@ -2732,22 +2765,25 @@ static inline Result WriteSequenceHeaderPayload(const VideoAV1SequenceDesc& desc
     if (timingInfoPresent && (!desc.numUnitsInDisplayTick || !desc.timeScale || desc.numTicksPerPictureMinus1 == UINT32_MAX))
         return Result::INVALID_ARGUMENT;
 
-    const bool selectScreenContentTools = desc.seqForceScreenContentTools == SELECT_SCREEN_CONTENT_TOOLS;
-    const bool selectIntegerMv = desc.seqForceIntegerMv == SELECT_SCREEN_CONTENT_TOOLS;
-    const uint8_t levelIndex = GetLevelIndex(desc.level, uint32_t(desc.maxFrameWidthMinus1) + 1u, uint32_t(desc.maxFrameHeightMinus1) + 1u);
+    bool selectScreenContentTools = desc.seqForceScreenContentTools == SELECT_SCREEN_CONTENT_TOOLS;
+    bool selectIntegerMv = desc.seqForceIntegerMv == SELECT_SCREEN_CONTENT_TOOLS;
+    uint8_t levelIndex = GetLevelIndex(desc.level, uint32_t(desc.maxFrameWidthMinus1) + 1u, uint32_t(desc.maxFrameHeightMinus1) + 1u);
 
     ObuBitWriter writer = {bytes};
     writer.WriteBits(desc.seqProfile, 3);
     writer.WriteBit(!!(desc.flags & VideoAV1SequenceBits::STILL_PICTURE));
     writer.WriteBit(reducedStillPictureHeader);
+
     if (reducedStillPictureHeader) {
         writer.WriteBits(levelIndex, 5);
     } else {
         writer.WriteBit(timingInfoPresent);
+
         if (timingInfoPresent) {
             writer.WriteBits(desc.numUnitsInDisplayTick, 32);
             writer.WriteBits(desc.timeScale, 32);
             writer.WriteBit(desc.numTicksPerPictureMinus1 != 0);
+
             if (desc.numTicksPerPictureMinus1 != 0)
                 writer.WriteUvlc(desc.numTicksPerPictureMinus1);
             writer.WriteBit(0); // decoder_model_info_present_flag
@@ -2757,6 +2793,7 @@ static inline Result WriteSequenceHeaderPayload(const VideoAV1SequenceDesc& desc
         writer.WriteBits(0, 5);  // operating_points_cnt_minus_1
         writer.WriteBits(0, 12); // operating_point_idc[0]
         writer.WriteBits(levelIndex, 5);
+
         if (levelIndex > 7)
             writer.WriteBit(0); // seq_tier[0]
         if (initialDisplayDelayPresent)
@@ -2770,6 +2807,7 @@ static inline Result WriteSequenceHeaderPayload(const VideoAV1SequenceDesc& desc
 
     if (!reducedStillPictureHeader) {
         writer.WriteBit(frameIdNumbersPresent);
+
         if (frameIdNumbersPresent) {
             writer.WriteBits(desc.deltaFrameIdLengthMinus2, 4);
             writer.WriteBits(desc.additionalFrameIdLengthMinus1, 3);
@@ -2779,22 +2817,26 @@ static inline Result WriteSequenceHeaderPayload(const VideoAV1SequenceDesc& desc
     writer.WriteBit(!!(desc.flags & VideoAV1SequenceBits::USE_128X128_SUPERBLOCK));
     writer.WriteBit(!!(desc.flags & VideoAV1SequenceBits::ENABLE_FILTER_INTRA));
     writer.WriteBit(!!(desc.flags & VideoAV1SequenceBits::ENABLE_INTRA_EDGE_FILTER));
+
     if (!reducedStillPictureHeader) {
         writer.WriteBit(!!(desc.flags & VideoAV1SequenceBits::ENABLE_INTERINTRA_COMPOUND));
         writer.WriteBit(!!(desc.flags & VideoAV1SequenceBits::ENABLE_MASKED_COMPOUND));
         writer.WriteBit(!!(desc.flags & VideoAV1SequenceBits::ENABLE_WARPED_MOTION));
         writer.WriteBit(!!(desc.flags & VideoAV1SequenceBits::ENABLE_DUAL_FILTER));
         writer.WriteBit(enableOrderHint);
+
         if (enableOrderHint) {
             writer.WriteBit(!!(desc.flags & VideoAV1SequenceBits::ENABLE_JNT_COMP));
             writer.WriteBit(!!(desc.flags & VideoAV1SequenceBits::ENABLE_REF_FRAME_MVS));
         }
 
         writer.WriteBit(selectScreenContentTools);
+
         if (!selectScreenContentTools)
             writer.WriteBit(desc.seqForceScreenContentTools);
         if (desc.seqForceScreenContentTools != 0) {
             writer.WriteBit(selectIntegerMv);
+
             if (!selectIntegerMv)
                 writer.WriteBit(desc.seqForceIntegerMv);
         }
@@ -2825,6 +2867,7 @@ static inline Result WriteSequenceHeaderObu(const VideoAV1SequenceDesc& desc, bi
 
 static inline Result WriteObuHeaders(const VideoAV1SequenceDesc& desc, bitstream::ByteWriter& bytes) {
     AppendObuHeader(bytes, ObuType::TemporalDelimiter, 0);
+
     return WriteSequenceHeaderObu(desc, bytes);
 }
 

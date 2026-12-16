@@ -14,7 +14,6 @@ Result MemoryD3D11::Create(const AllocateMemoryDesc& allocateMemoryDesc) {
 
         uint64_t size = Align(allocateMemoryDesc.size, (uint64_t)SPARSE_TILE_SIZE);
         Result result = m_Device.AllocateSparseMemory(size, m_SparseOffset);
-
         if (result != Result::SUCCESS)
             return result;
 

@@ -33,7 +33,7 @@ NRI_VALIDATE_ARRAY(g_IRShaderStages);
 static_assert((uint32_t)StageBits::CALLABLE_SHADER == 1u << 17, "Unexpected 'StageBits' layout");
 
 static inline IRShaderStage GetIRShaderStage(StageBits stage) {
-    const uint32_t index = (uint32_t)__builtin_ctz((uint32_t)stage);
+    uint32_t index = (uint32_t)__builtin_ctz((uint32_t)stage);
 
     return index < g_IRShaderStages.size() ? g_IRShaderStages[index] : IRShaderStageInvalid;
 }
@@ -174,7 +174,6 @@ static inline uint64_t GetConverterHash(DeviceMetal& device) {
 
         const mach_header_64* image = (const mach_header_64*)info.dli_fbase;
         const uint8_t* command = (const uint8_t*)(image + 1);
-
         for (uint32_t i = 0; image->magic == MH_MAGIC_64 && i < image->ncmds; i++) {
             load_command loadCommand = {};
             memcpy(&loadCommand, command, sizeof(loadCommand));
@@ -234,7 +233,7 @@ struct ConvertedVertexInputDescMetal {
 static inline uint8_t* WriteConvertedShader(Vector<uint8_t>& storage, ConvertedShaderHeaderMetal& header, const char* entryPoint, const char* functionName, size_t functionNameLength,
     const ConvertedVertexInputDescMetal* vertexInputs, uint32_t vertexInputNum, size_t metallibSize) {
     auto append = [&](const char* string, size_t length) {
-        const uint32_t offset = (uint32_t)storage.size();
+        uint32_t offset = (uint32_t)storage.size();
         storage.insert(storage.end(), (const uint8_t*)string, (const uint8_t*)string + length);
         storage.push_back(0);
 
@@ -293,8 +292,8 @@ static inline bool ForEachJsonValue(JsonValueMetal container, F callback, uint32
     if (s >= container.end || (*s != '{' && *s != '['))
         return false;
 
-    const bool isObject = *s == '{';
-    const char close = isObject ? '}' : ']';
+    bool isObject = *s == '{';
+    char close = isObject ? '}' : ']';
     s = SkipJsonSpaces(s + 1, container.end);
 
     if (s < container.end && *s == close)
@@ -351,7 +350,7 @@ static inline const char* SkipJsonValue(const char* s, const char* end, uint32_t
     }
 
     if (*s == '{' || *s == '[') {
-        const char close = *s == '{' ? '}' : ']';
+        char close = *s == '{' ? '}' : ']';
         const char* last = nullptr;
 
         if (!ForEachJsonValue({s, end}, [&](JsonValueMetal, JsonValueMetal value) { last = value.end; return true; }, depth))
@@ -372,7 +371,7 @@ static inline const char* SkipJsonValue(const char* s, const char* end, uint32_t
 }
 
 static inline bool FindJsonMember(JsonValueMetal object, const char* name, JsonValueMetal& value) {
-    const size_t nameLength = strlen(name);
+    size_t nameLength = strlen(name);
     bool isFound = false;
 
     ForEachJsonValue(object, [&](JsonValueMetal key, JsonValueMetal member) {
@@ -398,7 +397,7 @@ static inline bool GetJsonString(JsonValueMetal value, const char*& string, size
 }
 
 static inline bool GetJsonUint(JsonValueMetal value, uint32_t& result) {
-    const ptrdiff_t length = value.end - value.begin;
+    ptrdiff_t length = value.end - value.begin;
     uint64_t number = 0;
 
     if (length < 1 || length > 10)
@@ -435,7 +434,7 @@ static inline bool GetJsonMemberUints(JsonValueMetal object, const char* name, u
     if (!FindJsonMember(object, name, value))
         return false;
 
-    const bool isParsed = ForEachJsonValue(value, [&](JsonValueMetal, JsonValueMetal element) {
+    bool isParsed = ForEachJsonValue(value, [&](JsonValueMetal, JsonValueMetal element) {
         return i < num && GetJsonUint(element, results[i++]);
     });
 
@@ -451,7 +450,7 @@ static inline void MapConvertedVertexAttributes(const VertexInputDesc& vertexInp
     for (uint32_t i = 0; i < vertexInput.attributeNum; i++) {
         const VertexAttributeDesc& attribute = vertexInput.attributes[i];
         const char* semanticName = attribute.d3d.semanticName ? attribute.d3d.semanticName : "";
-        const size_t semanticNameLength = strlen(semanticName);
+        size_t semanticNameLength = strlen(semanticName);
 
         char semanticIndex[16];
         snprintf(semanticIndex, sizeof(semanticIndex), "%u", attribute.d3d.semanticIndex);
@@ -463,7 +462,6 @@ static inline void MapConvertedVertexAttributes(const VertexInputDesc& vertexInp
             memcpy(&input, container + header.vertexInputOffset + j * sizeof(input), sizeof(input));
 
             const char* name = (const char*)container + input.nameOffset;
-
             if (!strncasecmp(name, semanticName, semanticNameLength) && !strcmp(name + semanticNameLength, semanticIndex)) {
                 slots[i] = uint8_t(CONVERTED_VERTEX_ATTRIBUTE_BASE + input.attributeIndex);
                 break;
@@ -579,7 +577,6 @@ static inline bool IsRootSignatureMatching(const PipelineLayoutMetal& layout, Js
     const Vector<RootArgumentMetal>& arguments = layout.GetRootArguments();
     JsonValueMetal value = {};
     size_t index = 0;
-
     bool isMatching = FindJsonMember(reflection, "TopLevelArgumentBuffer", value) && ForEachJsonValue(value, [&](JsonValueMetal, JsonValueMetal element) {
         if (index >= arguments.size())
             return false;
@@ -598,7 +595,12 @@ static inline bool IsRootSignatureMatching(const PipelineLayoutMetal& layout, Js
         if (!GetJsonMemberUint(element, "Slot", registerIndex) || !GetJsonMemberUint(element, "Space", space))
             return false;
 
-        return typeLength == strlen(argument.type) && !memcmp(type, argument.type, typeLength) && offset == argument.offset && size == argument.size && registerIndex == argument.registerIndex && space == argument.space;
+        return typeLength == strlen(argument.type)
+            && !memcmp(type, argument.type, typeLength)
+            && offset == argument.offset
+            && size == argument.size
+            && registerIndex == argument.registerIndex
+            && space == argument.space;
     });
 
     isMatching = isMatching && index == arguments.size();
@@ -608,7 +610,9 @@ static inline bool IsRootSignatureMatching(const PipelineLayoutMetal& layout, Js
         uint32_t tableOffset = 0;
         uint32_t tableLength = 0;
 
-        if (!GetJsonMemberUint(element, "bindingIndex", argumentIndex) || !GetJsonMemberUint(element, "tableStartIndex", tableOffset) || !GetJsonMemberUint(element, "tableLength", tableLength))
+        if (!GetJsonMemberUint(element, "bindingIndex", argumentIndex)
+            || !GetJsonMemberUint(element, "tableStartIndex", tableOffset)
+            || !GetJsonMemberUint(element, "tableLength", tableLength))
             return false;
 
         if (argumentIndex >= arguments.size())
@@ -660,7 +664,7 @@ static inline Result LoadMetalBundle(DeviceMetal& device, const PipelineLayoutMe
     NRI_CHECK(shader.stage != StageBits::VERTEX_SHADER || load.topology != Topology::POINT_LIST, "Unexpected topology");
 
     const uint8_t* data = (const uint8_t*)shader.bytecode;
-    const JsonValueMetal reflection = {(const char*)data + bundle[4], (const char*)data + bundle[4] + bundle[5]};
+    JsonValueMetal reflection = {(const char*)data + bundle[4], (const char*)data + bundle[4] + bundle[5]};
     const char* shaderType = GetReflectionShaderType(shader.stage);
 
     ConvertedShaderHeaderMetal header = {};
@@ -693,7 +697,7 @@ static inline Result LoadMetalBundle(DeviceMetal& device, const PipelineLayoutMe
                 return false;
 
             ConvertedVertexInputDescMetal& vertexInput = vertexInputs[vertexInputNum++];
-            const bool isParsed = GetJsonMemberString(input, "name", vertexInput.name, vertexInput.nameLength) && GetJsonMemberUint(input, "index", vertexInput.attributeIndex);
+            bool isParsed = GetJsonMemberString(input, "name", vertexInput.name, vertexInput.nameLength) && GetJsonMemberUint(input, "index", vertexInput.attributeIndex);
 
             return isParsed && vertexInput.attributeIndex < CONVERTED_VERTEX_ATTRIBUTE_NUM;
         });
@@ -776,7 +780,7 @@ PipelineMetal::~PipelineMetal() {
 
 #if NRI_ENABLE_METAL_SHADER_CONVERTER
 Result PipelineMetal::ConvertShader(const ShaderDesc& shader, const ShaderLoadDescMetal& load, Vector<uint8_t>& storage, const uint8_t*& container) {
-    const IRShaderStage stage = GetIRShaderStage(shader.stage);
+    IRShaderStage stage = GetIRShaderStage(shader.stage);
 
     if (stage == IRShaderStageInvalid)
         return Result::UNSUPPORTED;
@@ -814,7 +818,7 @@ Result PipelineMetal::ConvertShader(const ShaderDesc& shader, const ShaderLoadDe
 
     if (cache) {
         // Everything affecting the output
-        const uint32_t settings[] = {header.version, (uint32_t)header.stage, (uint32_t)header.flags, header.gpuFamily, header.inputTopology, header.sampleMask, FRAMEBUFFER_FETCH_SPACE, (uint32_t)CONVERTER_OPERATING_SYSTEM};
+        uint32_t settings[] = {header.version, (uint32_t)header.stage, (uint32_t)header.flags, header.gpuFamily, header.inputTopology, header.sampleMask, FRAMEBUFFER_FETCH_SPACE, (uint32_t)CONVERTER_OPERATING_SYSTEM};
         key = Fnv1a64(GetConverterHash(m_Device), settings, sizeof(settings));
         key = Fnv1a64(key, &header.rootSignatureHash, sizeof(header.rootSignatureHash));
         key = Fnv1a64(key, CONVERTER_DEPLOYMENT_TARGET, strlen(CONVERTER_DEPLOYMENT_TARGET) + 1);
@@ -823,7 +827,6 @@ Result PipelineMetal::ConvertShader(const ShaderDesc& shader, const ShaderLoadDe
 
         // Entries are structurally valid (see "PipelineCacheMetal::Create"), a mismatch is a key collision
         size_t size = 0;
-
         if (cache->FindConvertedShader(key, container, size)) {
             ConvertedShaderHeaderMetal cached = {};
             memcpy(&cached, container, sizeof(cached));
@@ -854,7 +857,6 @@ Result PipelineMetal::ConvertShader(const ShaderDesc& shader, const ShaderLoadDe
         IRCompilerSetStageInGenerationMode(compiler, IRStageInCodeGenerationModeUseSeparateStageInFunction);
 
     IRObject* input = IRObjectCreateFromDXIL((const uint8_t*)shader.bytecode, shader.size, IRBytecodeOwnershipNone);
-
     IRError* error = nullptr;
     IRObject* output = IRCompilerAllocCompileAndLink(compiler, entryPoint, input, &error);
     IRObjectDestroy(input);
@@ -887,14 +889,12 @@ Result PipelineMetal::ConvertShader(const ShaderDesc& shader, const ShaderLoadDe
 
         if (stage == IRShaderStageCompute) {
             IRVersionedCSInfo info = {};
-
             if (IRShaderReflectionCopyComputeInfo(reflection, IRReflectionVersion_1_0, &info)) {
                 memcpy(header.threadGroupSize, info.info_1_0.tg_size, sizeof(header.threadGroupSize));
                 IRShaderReflectionReleaseComputeInfo(&info);
             }
         } else if (stage == IRShaderStageMesh) {
             IRVersionedMSInfo info = {};
-
             if (IRShaderReflectionCopyMeshInfo(reflection, IRReflectionVersion_1_0, &info)) {
                 memcpy(header.threadGroupSize, info.info_1_0.num_threads, sizeof(header.threadGroupSize));
                 header.payloadSize = info.info_1_0.max_payload_size_in_bytes;
@@ -902,7 +902,6 @@ Result PipelineMetal::ConvertShader(const ShaderDesc& shader, const ShaderLoadDe
             }
         } else if (stage == IRShaderStageAmplification) {
             IRVersionedASInfo info = {};
-
             if (IRShaderReflectionCopyAmplificationInfo(reflection, IRReflectionVersion_1_0, &info)) {
                 memcpy(header.threadGroupSize, info.info_1_0.num_threads, sizeof(header.threadGroupSize));
                 header.payloadSize = info.info_1_0.max_payload_size_in_bytes;
@@ -917,7 +916,6 @@ Result PipelineMetal::ConvertShader(const ShaderDesc& shader, const ShaderLoadDe
             }
         } else if (stage == IRShaderStageGeometry) {
             IRVersionedGSInfo info = {};
-
             if (IRShaderReflectionCopyGeometryInfo(reflection, IRReflectionVersion_1_0, &info)) {
                 m_GeometryConfig.gsMaxInputPrimitivesPerMeshThreadgroup = info.info_1_0.max_input_primitives_per_mesh_threadgroup;
                 m_TessellationConfig.gsMaxInputPrimitivesPerMeshThreadgroup = info.info_1_0.max_input_primitives_per_mesh_threadgroup;
@@ -927,7 +925,6 @@ Result PipelineMetal::ConvertShader(const ShaderDesc& shader, const ShaderLoadDe
             }
         } else if (stage == IRShaderStageHull) {
             IRVersionedHSInfo info = {};
-
             if (IRShaderReflectionCopyHullInfo(reflection, IRReflectionVersion_1_0, &info)) {
                 m_TessellationConfig.outputPrimitiveType = (IRRuntimeTessellatorOutputPrimitive)info.info_1_0.tessellator_output_primitive;
                 m_TessellationConfig.hsMaxPatchesPerObjectThreadgroup = info.info_1_0.max_patches_per_object_threadgroup;
@@ -938,7 +935,6 @@ Result PipelineMetal::ConvertShader(const ShaderDesc& shader, const ShaderLoadDe
             }
         } else if (stage == IRShaderStageDomain) {
             IRVersionedDSInfo info = {};
-
             if (IRShaderReflectionCopyDomainInfo(reflection, IRReflectionVersion_1_0, &info)) {
                 if (!m_GeometryEmulation)
                     m_TessellationConfig.gsMaxInputPrimitivesPerMeshThreadgroup = info.info_1_0.max_input_prims_per_mesh_threadgroup;
@@ -956,10 +952,10 @@ Result PipelineMetal::ConvertShader(const ShaderDesc& shader, const ShaderLoadDe
         for (uint32_t i = 0; i < layout.desc_1_0.numElements; i++) {
             const VertexAttributeDesc& attribute = load.vertexInput->attributes[i];
             const VertexStreamDesc& stream = load.vertexInput->streams[attribute.streamIndex];
-            const bool perInstance = stream.stepRate == VertexStreamStepRate::PER_INSTANCE;
+            bool perInstance = stream.stepRate == VertexStreamStepRate::PER_INSTANCE;
 
             layout.desc_1_0.semanticNames[i] = attribute.d3d.semanticName;
-            const uint32_t instanceStepRate = stream.instanceStepRate ? stream.instanceStepRate : 1;
+            uint32_t instanceStepRate = stream.instanceStepRate ? stream.instanceStepRate : 1;
             layout.desc_1_0.inputElementDescs[i] = {attribute.d3d.semanticIndex, GetIRVertexFormat(attribute.format), stream.bindingSlot, attribute.offset, perInstance ? instanceStepRate : 0u, perInstance ? IRInputClassificationPerInstanceData : IRInputClassificationPerVertexData};
         }
 
@@ -980,7 +976,7 @@ Result PipelineMetal::ConvertShader(const ShaderDesc& shader, const ShaderLoadDe
     }
 
     // Converted vertex shaders have at most "CONVERTED_VERTEX_ATTRIBUTE_NUM" inputs
-    const uint32_t vertexInputNum = hasVertexInfo ? (uint32_t)vertexInfo.info_1_0.num_vertex_inputs : 0;
+    uint32_t vertexInputNum = hasVertexInfo ? (uint32_t)vertexInfo.info_1_0.num_vertex_inputs : 0;
 
     if (result == Result::SUCCESS && vertexInputNum > CONVERTED_VERTEX_ATTRIBUTE_NUM) {
         NRI_REPORT_WARNING(&m_Device, "Converted vertex shaders support up to %u vertex inputs", CONVERTED_VERTEX_ATTRIBUTE_NUM);
@@ -1029,8 +1025,7 @@ Result PipelineMetal::LoadFunction(const ShaderDesc& shader, MTL::Library*& libr
 
 #if NRI_ENABLE_METAL_SHADER_CONVERTER
     if (IsDXIL(shader)) {
-        const Result result = ConvertShader(shader, load, storage, container);
-
+        Result result = ConvertShader(shader, load, storage, container);
         if (result != Result::SUCCESS)
             return result;
     }
@@ -1043,8 +1038,7 @@ Result PipelineMetal::LoadFunction(const ShaderDesc& shader, MTL::Library*& libr
 #endif
 
     if (IsMetalBundle(shader)) {
-        const Result result = LoadMetalBundle(m_Device, *m_Layout, shader, load, storage);
-
+        Result result = LoadMetalBundle(m_Device, *m_Layout, shader, load, storage);
         if (result != Result::SUCCESS)
             return result;
 
@@ -1055,8 +1049,7 @@ Result PipelineMetal::LoadFunction(const ShaderDesc& shader, MTL::Library*& libr
         ConvertedShaderHeaderMetal header = {};
         memcpy(&header, container, sizeof(header));
 
-        const MTL::Size threadGroup = MTL::Size(header.threadGroupSize[0], header.threadGroupSize[1], header.threadGroupSize[2]);
-
+        MTL::Size threadGroup = MTL::Size(header.threadGroupSize[0], header.threadGroupSize[1], header.threadGroupSize[2]);
         if (header.stage == StageBits::COMPUTE_SHADER)
             m_ThreadGroup = threadGroup;
         else if (header.stage == StageBits::MESH_SHADER) {
@@ -1076,7 +1069,6 @@ Result PipelineMetal::LoadFunction(const ShaderDesc& shader, MTL::Library*& libr
 
     // Pipelines are built by "MTL4Compiler", but metallibs are still loaded by the device ("MTL4LibraryDescriptor" compiles source only)
     dispatch_data_t data = dispatch_data_create(bytecode, bytecodeSize, dispatch_get_global_queue(QOS_CLASS_DEFAULT, 0), DISPATCH_DATA_DESTRUCTOR_DEFAULT);
-
     NS::Error* error = nullptr;
     library = m_Device.GetNativeObject()->newLibrary(data, &error);
     dispatch_release(data);
@@ -1090,17 +1082,15 @@ Result PipelineMetal::LoadFunction(const ShaderDesc& shader, MTL::Library*& libr
     if (library) {
         if (!container && shader.stage == StageBits::FRAGMENT_SHADER) {
             MTL::Function* reflected = library->newFunction(NS::String::string(functionName, NS::UTF8StringEncoding));
-
             if (reflected) {
                 constexpr NS::UInteger sampleMaskConstantIndex = 65535;
 
                 auto* constant = (MTL::FunctionConstant*)reflected->functionConstantsDictionary()->object(NS::String::string("NriPipelineSampleMask", NS::UTF8StringEncoding));
-                const bool conforms = constant && constant->index() == sampleMaskConstantIndex && constant->type() == MTL::DataTypeUInt;
+                bool conforms = constant && constant->index() == sampleMaskConstantIndex && constant->type() == MTL::DataTypeUInt;
                 reflected->release();
 
                 if (conforms) {
-                    const uint32_t nativeSampleMask = load.sampleMask == ALL ? UINT32_MAX : load.sampleMask;
-
+                    uint32_t nativeSampleMask = load.sampleMask == ALL ? UINT32_MAX : load.sampleMask;
                     MTL::FunctionConstantValues* constants = MTL::FunctionConstantValues::alloc()->init();
                     constants->setConstantValue(&nativeSampleMask, MTL::DataTypeUInt, sampleMaskConstantIndex);
                     function = NewFunctionDescriptor(library, functionName, constants);
@@ -1132,7 +1122,7 @@ Result PipelineMetal::Create(const ComputePipelineDesc& desc) {
 
     m_Layout = (const PipelineLayoutMetal*)desc.pipelineLayout;
 
-    const bool failOnCacheMiss = desc.flags & ComputePipelineBits::FAIL_ON_CACHE_MISS;
+    bool failOnCacheMiss = desc.flags & ComputePipelineBits::FAIL_ON_CACHE_MISS;
 
     ShaderLoadDescMetal loadDesc = {};
     loadDesc.cache = (PipelineCacheMetal*)desc.cache;
@@ -1178,7 +1168,6 @@ Result PipelineMetal::Create(const ComputePipelineDesc& desc) {
 
 Result PipelineMetal::Create(const RayTracingPipelineDesc& desc) {
     const ShaderLibraryDesc& shaderLibrary = *desc.shaderLibrary;
-
     uint32_t dxilNum = 0;
 
     for (uint32_t i = 0; i < shaderLibrary.shaderNum; i++) {
@@ -1212,12 +1201,11 @@ Result PipelineMetal::Create(const RayTracingPipelineDesc& desc) {
 // The compute function is "nri_ray_dispatch" ("InternalMetal.metal"), the app's shaders are statically linked visible functions
 Result PipelineMetal::CreateNativeRayTracing(const RayTracingPipelineDesc& desc) {
     const ShaderLibraryDesc& shaderLibrary = *desc.shaderLibrary;
-
     bool hasCallable = false;
     bool hasIntersection = false;
 
     for (uint32_t i = 0; i < shaderLibrary.shaderNum; i++) {
-        const StageBits stage = shaderLibrary.shaders[i].stage;
+        StageBits stage = shaderLibrary.shaders[i].stage;
 
         hasCallable |= stage == StageBits::CALLABLE_SHADER;
         hasIntersection |= stage == StageBits::INTERSECTION_SHADER;
@@ -1233,7 +1221,7 @@ Result PipelineMetal::CreateNativeRayTracing(const RayTracingPipelineDesc& desc)
             if (!index)
                 continue;
 
-            const StageBits stage = shaderLibrary.shaders[index - 1].stage;
+            StageBits stage = shaderLibrary.shaders[index - 1].stage;
             uint64_t& handle = stage == StageBits::INTERSECTION_SHADER ? identifier.intersectionShaderHandle
                 : stage == StageBits::ANY_HIT_SHADER                   ? identifier.anyHitShaderHandle
                                                                        : identifier.shaderHandle;
@@ -1250,7 +1238,7 @@ Result PipelineMetal::CreateNativeRayTracing(const RayTracingPipelineDesc& desc)
     m_Converted = false;
     m_ThreadGroup = MTL::Size(RAY_DISPATCH_GROUP_SIZE, RAY_DISPATCH_GROUP_SIZE, 1);
 
-    const uint32_t shaderNum = shaderLibrary.shaderNum;
+    uint32_t shaderNum = shaderLibrary.shaderNum;
     Scratch<MTL::Library*> libraries = NRI_ALLOCATE_SCRATCH(m_Device, MTL::Library*, shaderNum);
     Scratch<MTL4::FunctionDescriptor*> functions = NRI_ALLOCATE_SCRATCH(m_Device, MTL4::FunctionDescriptor*, shaderNum);
     std::fill_n((MTL::Library**)libraries, shaderNum, nullptr);
@@ -1262,9 +1250,7 @@ Result PipelineMetal::CreateNativeRayTracing(const RayTracingPipelineDesc& desc)
     for (uint32_t i = 0; i < shaderNum && result == Result::SUCCESS; i++) {
         const ShaderDesc& shader = shaderLibrary.shaders[i];
         const char* entry = shader.entryPointName ? shader.entryPointName : "main";
-
         dispatch_data_t data = dispatch_data_create(shader.bytecode, (size_t)shader.size, dispatch_get_global_queue(QOS_CLASS_DEFAULT, 0), DISPATCH_DATA_DESTRUCTOR_DEFAULT);
-
         NS::Error* error = nullptr;
         libraries[i] = m_Device.GetNativeObject()->newLibrary(data, &error);
         dispatch_release(data);
@@ -1276,7 +1262,7 @@ Result PipelineMetal::CreateNativeRayTracing(const RayTracingPipelineDesc& desc)
         }
 
         MTL::Function* reflected = libraries[i]->newFunction(NS::String::string(entry, NS::UTF8StringEncoding));
-        const bool isVisible = reflected && reflected->functionType() == MTL::FunctionTypeVisible;
+        bool isVisible = reflected && reflected->functionType() == MTL::FunctionTypeVisible;
 
         if (reflected)
             reflected->release();
@@ -1305,14 +1291,12 @@ Result PipelineMetal::CreateNativeRayTracing(const RayTracingPipelineDesc& desc)
 
         // Call depth: ray generation, then per recursion level a closest-hit or miss shader, or an intersection shader and the any-hit shader
         // it calls ("NriReportHit"), plus one. Callable shaders get 2 more levels
-        const uint32_t recursionDepth = std::max(desc.recursionMaxDepth, 1u);
-        const uint32_t callStackDepth = 2 + recursionDepth + (hasIntersection ? 1 : 0) + (hasCallable ? 2 : 0);
-
+        uint32_t recursionDepth = std::max(desc.recursionMaxDepth, 1u);
+        uint32_t callStackDepth = 2 + recursionDepth + (hasIntersection ? 1 : 0) + (hasCallable ? 2 : 0);
         MTL4::PipelineStageDynamicLinkingDescriptor* dynamicLinking = MTL4::PipelineStageDynamicLinkingDescriptor::alloc()->init();
         dynamicLinking->setMaxCallStackDepth(callStackDepth);
 
-        const bool failOnCacheMiss = desc.flags & RayTracingPipelineBits::FAIL_ON_CACHE_MISS;
-
+        bool failOnCacheMiss = desc.flags & RayTracingPipelineBits::FAIL_ON_CACHE_MISS;
         NS::Error* error = nullptr;
         m_Compute = NewComputePipeline(m_Device, desc.cache, failOnCacheMiss, pipelineDesc, dynamicLinking, &error);
 
@@ -1366,7 +1350,6 @@ Result PipelineMetal::CreateNativeRayTracing(const RayTracingPipelineDesc& desc)
 NRI_INLINE Result PipelineMetal::WriteShaderGroupIdentifiers(uint32_t baseShaderGroupIndex, uint32_t shaderGroupNum, uint32_t dstStride, void* dst) const {
     const uint8_t* src = m_ShaderGroupIdentifiers.data() + baseShaderGroupIndex * sizeof(ShaderIdentifierMetal);
     uint8_t* destination = (uint8_t*)dst;
-
     for (uint32_t i = 0; i < shaderGroupNum; i++) {
         memcpy(destination, src, sizeof(ShaderIdentifierMetal));
         src += sizeof(ShaderIdentifierMetal);
@@ -1386,7 +1369,7 @@ Result PipelineMetal::CreateConvertedRayTracing(const RayTracingPipelineDesc& de
     m_Layout = (const PipelineLayoutMetal*)desc.pipelineLayout;
     m_Converted = true;
 
-    const uint32_t slotNum = shaderLibrary.shaderNum + desc.shaderGroupNum;
+    uint32_t slotNum = shaderLibrary.shaderNum + desc.shaderGroupNum;
     Scratch<MTL::Library*> libraries = NRI_ALLOCATE_SCRATCH(m_Device, MTL::Library*, slotNum);
     Scratch<MTL4::FunctionDescriptor*> functions = NRI_ALLOCATE_SCRATCH(m_Device, MTL4::FunctionDescriptor*, slotNum);
     std::fill_n((MTL::Library**)libraries, slotNum, nullptr);
@@ -1434,12 +1417,10 @@ Result PipelineMetal::CreateConvertedRayTracing(const RayTracingPipelineDesc& de
     auto loadOutput = [&](IRObject* output, IRShaderStage stage, const char* entry, size_t slot) {
         IRMetalLibBinary* binary = IRMetalLibBinaryCreate();
         IRShaderReflection* reflection = IRShaderReflectionCreate();
-
         const char* name = entry;
 
         if (IRObjectGetReflection(output, stage, reflection)) {
             const char* reflectedName = IRShaderReflectionGetEntryPointFunctionName(reflection);
-
             if (reflectedName)
                 name = reflectedName;
         }
@@ -1514,7 +1495,6 @@ Result PipelineMetal::CreateConvertedRayTracing(const RayTracingPipelineDesc& de
                 continue;
 
             const ShaderDesc& shader = shaderLibrary.shaders[index - 1];
-
             if (shader.stage == StageBits::INTERSECTION_SHADER)
                 intersection = &shader;
             else if (shader.stage == StageBits::ANY_HIT_SHADER)
@@ -1536,9 +1516,8 @@ Result PipelineMetal::CreateConvertedRayTracing(const RayTracingPipelineDesc& de
         IRObject* output = intersection ? IRCompilerAllocCombineCompileAndLink(compiler, intersectionEntry, intersectionIR, anyHitEntry, anyHitIR, &error)
                                         : IRCompilerAllocCompileAndLink(compiler, anyHitEntry, anyHitIR, &error);
 
-        const uint32_t slot = shaderLibrary.shaderNum + i;
+        uint32_t slot = shaderLibrary.shaderNum + i;
         const char* entry = intersection ? intersectionEntry : anyHitEntry;
-
         if (!output) {
             reportConversionError(entry, error);
             result = Result::FAILURE;
@@ -1620,8 +1599,7 @@ Result PipelineMetal::CreateConvertedRayTracing(const RayTracingPipelineDesc& de
         MTL4::PipelineStageDynamicLinkingDescriptor* dynamicLinking = MTL4::PipelineStageDynamicLinkingDescriptor::alloc()->init();
         dynamicLinking->setMaxCallStackDepth(desc.recursionMaxDepth + 3);
 
-        const bool failOnCacheMiss = desc.flags & RayTracingPipelineBits::FAIL_ON_CACHE_MISS;
-
+        bool failOnCacheMiss = desc.flags & RayTracingPipelineBits::FAIL_ON_CACHE_MISS;
         NS::Error* error = nullptr;
         m_Compute = NewComputePipeline(m_Device, desc.cache, failOnCacheMiss, pipelineDesc, dynamicLinking, &error);
 
@@ -1689,8 +1667,7 @@ Result PipelineMetal::CreateConvertedRayTracing(const RayTracingPipelineDesc& de
                 if (!index)
                     continue;
 
-                const StageBits stage = shaderLibrary.shaders[index - 1].stage;
-
+                StageBits stage = shaderLibrary.shaders[index - 1].stage;
                 if (stage == StageBits::INTERSECTION_SHADER || stage == StageBits::ANY_HIT_SHADER)
                     intersectionHandle = shaderLibrary.shaderNum + i + 1;
                 else
@@ -1755,7 +1732,7 @@ Result PipelineMetal::Create(const GraphicsPipelineDesc& desc) {
 
     for (uint32_t i = 0; i < desc.shaderNum; i++) {
         const ShaderDesc& shader = desc.shaders[i];
-        const bool isConverted = IsConvertedShader(shader);
+        bool isConverted = IsConvertedShader(shader);
 
         hasNativeShaders |= !isConverted;
         hasConvertedShaders |= isConverted;
@@ -1789,9 +1766,8 @@ Result PipelineMetal::Create(const GraphicsPipelineDesc& desc) {
     }
 
     // Metal has no adjacency or patch primitives. They are consumed only by the geometry/tessellation emulation, which has no "strip with adjacency" type
-    const Topology topology = desc.inputAssembly.topology;
-    const bool isAdjacency = topology >= Topology::LINE_LIST_WITH_ADJACENCY && topology <= Topology::TRIANGLE_STRIP_WITH_ADJACENCY;
-
+    Topology topology = desc.inputAssembly.topology;
+    bool isAdjacency = topology >= Topology::LINE_LIST_WITH_ADJACENCY && topology <= Topology::TRIANGLE_STRIP_WITH_ADJACENCY;
     if (!hasMesh) {
         if ((isAdjacency && !hasGeometry) || (topology == Topology::PATCH_LIST && !hasTessellation) || topology == Topology::TRIANGLE_STRIP_WITH_ADJACENCY) {
             NRI_REPORT_WARNING(&m_Device, "Adjacency topologies require a geometry shader, 'PATCH_LIST' requires tessellation, 'TRIANGLE_STRIP_WITH_ADJACENCY' is unsupported");
@@ -1807,14 +1783,13 @@ Result PipelineMetal::Create(const GraphicsPipelineDesc& desc) {
     m_EmulationPrimitive = g_EmulationPrimitives[(uint32_t)topology];
 #endif
 
-    const bool emulation = hasGeometry || hasTessellation;
-    const bool isMesh = hasMesh || emulation;
+    bool emulation = hasGeometry || hasTessellation;
+    bool isMesh = hasMesh || emulation;
 
     // Vertex formats not reported as "VERTEX_BUFFER" (or not synthesizable by the emulation stage-in)
-    const uint32_t vertexAttributeNum = (desc.vertexInput && !hasMesh) ? desc.vertexInput->attributeNum : 0;
-
+    uint32_t vertexAttributeNum = (desc.vertexInput && !hasMesh) ? desc.vertexInput->attributeNum : 0;
     for (uint32_t i = 0; i < vertexAttributeNum; i++) {
-        const Format format = desc.vertexInput->attributes[i].format;
+        Format format = desc.vertexInput->attributes[i].format;
 
         if (GetVertexFormatMetal(format) == MTL::VertexFormatInvalid) {
             NRI_REPORT_WARNING(&m_Device, "'vertexInput->attributes[%u].format' doesn't support 'FormatSupportBits::VERTEX_BUFFER'", i);
@@ -1835,7 +1810,6 @@ Result PipelineMetal::Create(const GraphicsPipelineDesc& desc) {
 
     for (uint32_t i = 0; i < desc.outputMerger.colorNum; i++) {
         const ColorAttachmentDesc& color = desc.outputMerger.colors[i];
-
         if (color.blendEnabled) {
             dualSourceBlending |= IsDualSourceBlendFactor(color.colorBlend.srcFactor) || IsDualSourceBlendFactor(color.colorBlend.dstFactor);
             dualSourceBlending |= IsDualSourceBlendFactor(color.alphaBlend.srcFactor) || IsDualSourceBlendFactor(color.alphaBlend.dstFactor);
@@ -1843,7 +1817,7 @@ Result PipelineMetal::Create(const GraphicsPipelineDesc& desc) {
     }
 
     // Vertex attribute slots: native - array order, converted - reflected by semantic (array order if no vertex inputs are reflected)
-    const uint32_t attributeNum = (desc.vertexInput && !isMesh) ? desc.vertexInput->attributeNum : 0;
+    uint32_t attributeNum = (desc.vertexInput && !isMesh) ? desc.vertexInput->attributeNum : 0;
     uint8_t attributeSlots[256] = {};
 
     if (hasConvertedVertex && attributeNum > CONVERTED_VERTEX_ATTRIBUTE_NUM) {
@@ -1860,7 +1834,7 @@ Result PipelineMetal::Create(const GraphicsPipelineDesc& desc) {
     MTL4::RenderPipelineDescriptor* pd = isMesh ? nullptr : MTL4::RenderPipelineDescriptor::alloc()->init();
     MTL4::MeshRenderPipelineDescriptor* mpd = isMesh ? MTL4::MeshRenderPipelineDescriptor::alloc()->init() : nullptr;
     // Shader functions and specialized emulation stages (at most 8)
-    const uint32_t functionMaxNum = desc.shaderNum + 8;
+    uint32_t functionMaxNum = desc.shaderNum + 8;
     Scratch<MTL::Library*> libraries = NRI_ALLOCATE_SCRATCH(m_Device, MTL::Library*, desc.shaderNum);
     Scratch<MTL4::FunctionDescriptor*> functions = NRI_ALLOCATE_SCRATCH(m_Device, MTL4::FunctionDescriptor*, functionMaxNum);
     uint32_t libraryNum = 0;
@@ -1900,8 +1874,7 @@ Result PipelineMetal::Create(const GraphicsPipelineDesc& desc) {
         libraries[libraryNum++] = library;
         functions[functionNum++] = function;
 
-        const bool isNative = !IsConvertedShader(shader);
-
+        bool isNative = !IsConvertedShader(shader);
         if (shader.stage == StageBits::VERTEX_SHADER) {
             if (!isMesh)
                 pd->setVertexFunctionDescriptor(function);
@@ -1935,9 +1908,8 @@ Result PipelineMetal::Create(const GraphicsPipelineDesc& desc) {
     else if (m_ViewMask)
         amplificationCount = std::min(std::max((uint32_t)__builtin_popcount(m_ViewMask), 2u), (uint32_t)deviceDesc.other.viewMaxNum);
 
-    const uint32_t sampleNum = desc.multisample ? desc.multisample->sampleNum : 1;
-    const MTL4::AlphaToCoverageState alphaToCoverage = (desc.multisample && desc.multisample->alphaToCoverage) ? MTL4::AlphaToCoverageStateEnabled : MTL4::AlphaToCoverageStateDisabled;
-
+    uint32_t sampleNum = desc.multisample ? desc.multisample->sampleNum : 1;
+    MTL4::AlphaToCoverageState alphaToCoverage = (desc.multisample && desc.multisample->alphaToCoverage) ? MTL4::AlphaToCoverageStateEnabled : MTL4::AlphaToCoverageStateDisabled;
     if (isMesh) {
         // Metal mesh pipelines require a fragment function even for depth-only draws
         if (!hasFragmentFunction)
@@ -1975,7 +1947,6 @@ Result PipelineMetal::Create(const GraphicsPipelineDesc& desc) {
                     continue;
 
                 const VertexAttributeDesc& source = desc.vertexInput->attributes[i];
-
                 MTL::VertexAttributeDescriptor* attribute = vertex->attributes()->object(attributeSlots[i]);
                 attribute->setFormat(GetVertexFormatMetal(source.format));
                 attribute->setOffset(source.offset);
@@ -1984,7 +1955,6 @@ Result PipelineMetal::Create(const GraphicsPipelineDesc& desc) {
 
             for (uint32_t i = 0; i < desc.vertexInput->streamNum; i++) {
                 const VertexStreamDesc& source = desc.vertexInput->streams[i];
-
                 MTL::VertexBufferLayoutDescriptor* layout = vertex->layouts()->object(ARGUMENT_SLOT_VERTEX_BUFFER_BASE + source.bindingSlot);
                 layout->setStride(MTL::BufferLayoutStrideDynamic);
                 layout->setStepFunction(source.stepRate == VertexStreamStepRate::PER_INSTANCE ? MTL::VertexStepFunctionPerInstance : MTL::VertexStepFunctionPerVertex);
@@ -1998,10 +1968,8 @@ Result PipelineMetal::Create(const GraphicsPipelineDesc& desc) {
 
     // Metal 4 pipelines don't include depth / stencil attachment formats
     MTL4::RenderPipelineColorAttachmentDescriptorArray* colorAttachments = isMesh ? mpd->colorAttachments() : pd->colorAttachments();
-
     for (uint32_t i = 0; i < desc.outputMerger.colorNum; i++) {
         const ColorAttachmentDesc& color = desc.outputMerger.colors[i];
-
         MTL::ColorWriteMask mask = MTL::ColorWriteMaskNone;
 
         if (color.colorWriteMask & ColorWriteBits::R)
@@ -2029,7 +1997,7 @@ Result PipelineMetal::Create(const GraphicsPipelineDesc& desc) {
     }
 
     if (result == Result::SUCCESS) {
-        const bool failOnCacheMiss = desc.flags & GraphicsPipelineBits::FAIL_ON_CACHE_MISS;
+        bool failOnCacheMiss = desc.flags & GraphicsPipelineBits::FAIL_ON_CACHE_MISS;
         NS::Error* error = nullptr;
 
 #if NRI_ENABLE_METAL_SHADER_CONVERTER
@@ -2072,13 +2040,13 @@ Result PipelineMetal::Create(const GraphicsPipelineDesc& desc) {
             // "FunctionConstantValues" are copied by the specialized function descriptor
             const char* vertexName = findName(StageBits::VERTEX_SHADER); // emulation requires a vertex shader
             const char objectSuffix[] = ".dxil_irconverter_object_shader";
-            const size_t vertexNameLength = strlen(vertexName);
+            size_t vertexNameLength = strlen(vertexName);
             Scratch<char> objectName = NRI_ALLOCATE_SCRATCH(m_Device, char, vertexNameLength + sizeof(objectSuffix));
             memcpy(objectName, vertexName, vertexNameLength);
             memcpy(objectName + vertexNameLength, objectSuffix, sizeof(objectSuffix));
             mpd->setObjectFunctionDescriptor(specialize(findLibrary(StageBits::VERTEX_SHADER), objectName, constants));
 
-            const uint32_t vertexSize = hasTessellation ? m_TessellationConfig.vsOutputSizeInBytes : m_GeometryConfig.gsVertexSizeInBytes;
+            uint32_t vertexSize = hasTessellation ? m_TessellationConfig.vsOutputSizeInBytes : m_GeometryConfig.gsVertexSizeInBytes;
             constants->setConstantValue(&vertexSize, MTL::DataTypeInt, NS::String::string("vertex_shader_output_size_fc", NS::UTF8StringEncoding));
 
             const bool streamOut = false;
@@ -2140,7 +2108,6 @@ Result PipelineMetal::Create(const GraphicsPipelineDesc& desc) {
     // "CompareOp::NONE" disables the test, including depth writes and stencil operations
     const DepthAttachmentDesc& depth = desc.outputMerger.depth;
     const StencilAttachmentDesc& stencil = desc.outputMerger.stencil;
-
     MTL::DepthStencilDescriptor* dd = MTL::DepthStencilDescriptor::alloc()->init();
     dd->setDepthCompareFunction(GetCompareMetal(depth.compareOp));
     dd->setDepthWriteEnabled(depth.compareOp != CompareOp::NONE && depth.write);

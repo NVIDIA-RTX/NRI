@@ -49,6 +49,7 @@ Result TransferContextD3D12::EnsureBuffer(MemoryLocation memoryLocation, uint64_
 
     if (result != Result::SUCCESS) {
         Destroy(newBuffer);
+
         return result;
     }
 

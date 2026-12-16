@@ -1,4 +1,4 @@
-﻿// © 2021 NVIDIA Corporation
+// © 2021 NVIDIA Corporation
 
 // Per-field absorb - "T" must be a primitive/enum (no padding); structs are decomposed below
 template <typename T>
@@ -443,7 +443,7 @@ Result PipelineD3D12::CreateFromStream(const GraphicsPipelineDesc& graphicsPipel
 
     HRESULT hr = E_INVALIDARG;
     if (lib) {
-        const uint64_t nameHash = HashGraphicsPipelineDesc(graphicsPipelineDesc);
+        uint64_t nameHash = HashGraphicsPipelineDesc(graphicsPipelineDesc);
         FormatPipelineCacheName(nameHash, cacheName);
         ExclusiveScope loadLock(cache->GetLoadLock(nameHash));
         hr = lib->LoadPipeline(cacheName, &pipelineStateStreamDesc, IID_PPV_ARGS(&m_PipelineState));
@@ -490,7 +490,7 @@ Result PipelineD3D12::Create(const ComputePipelineDesc& computePipelineDesc) {
 
     HRESULT hr = E_INVALIDARG;
     if (lib) {
-        const uint64_t nameHash = HashComputePipelineDesc(computePipelineDesc);
+        uint64_t nameHash = HashComputePipelineDesc(computePipelineDesc);
         FormatPipelineCacheName(nameHash, cacheName);
         ExclusiveScope loadLock(cache->GetLoadLock(nameHash));
         hr = lib->LoadComputePipeline(cacheName, &computePipleineStateDesc, IID_PPV_ARGS(&m_PipelineState));
@@ -520,7 +520,6 @@ Result PipelineD3D12::Create(const RayTracingPipelineDesc& rayTracingPipelineDes
     m_PipelineLayout = (PipelineLayoutD3D12*)rayTracingPipelineDesc.pipelineLayout;
 
     ID3D12RootSignature* rootSignature = *m_PipelineLayout;
-
     uint32_t stateSubobjectNum = 0;
     uint32_t shaderNum = rayTracingPipelineDesc.shaderLibrary ? rayTracingPipelineDesc.shaderLibrary->shaderNum : 0;
     uint32_t stateObjectNum = 1 // pipeline config
@@ -601,7 +600,7 @@ Result PipelineD3D12::Create(const RayTracingPipelineDesc& rayTracingPipelineDes
     wchar_t* wEntryPointName = wEntryPointNameData;
     for (uint32_t i = 0; i < rayTracingPipelineDesc.shaderLibrary->shaderNum; i++) {
         const ShaderDesc& shader = rayTracingPipelineDesc.shaderLibrary->shaders[i];
-        const size_t entryPointNameLength = shader.entryPointName ? strlen(shader.entryPointName) + 1 : 0;
+        size_t entryPointNameLength = shader.entryPointName ? strlen(shader.entryPointName) + 1 : 0;
         wEntryPointNames[i] = entryPointNameLength ? wEntryPointName : L"";
         if (entryPointNameLength) {
             ConvertCharToWchar(shader.entryPointName, wEntryPointName, entryPointNameLength);
@@ -613,6 +612,7 @@ Result PipelineD3D12::Create(const RayTracingPipelineDesc& rayTracingPipelineDes
     Scratch<D3D12_HIT_GROUP_DESC> hitGroups = NRI_ALLOCATE_SCRATCH(m_Device, D3D12_HIT_GROUP_DESC, rayTracingPipelineDesc.shaderGroupNum);
     memset(&hitGroups[0], 0, rayTracingPipelineDesc.shaderGroupNum * sizeof(D3D12_HIT_GROUP_DESC)); // some fields can stay untouched
     m_ShaderGroupNames.reserve(rayTracingPipelineDesc.shaderGroupNum);
+
     for (uint32_t i = 0; i < rayTracingPipelineDesc.shaderGroupNum; i++) {
         bool isHitGroup = true;
         bool hasIntersectionShader = false;
@@ -688,7 +688,6 @@ NRI_INLINE Result PipelineD3D12::WriteShaderGroupIdentifiers(uint32_t baseShader
     uint8_t* ptr = (uint8_t*)dst;
     size_t identifierSize = (size_t)m_Device.GetDesc().shaderStage.rayTracing.shaderGroupIdentifierSize;
     uint32_t shaderGroupIndex = baseShaderGroupIndex;
-
     for (uint32_t i = 0; i < shaderGroupNum; i++) {
         const void* identifier = m_StateObjectProperties->GetShaderIdentifier(m_ShaderGroupNames[shaderGroupIndex].c_str());
         memcpy(ptr, identifier, identifierSize);

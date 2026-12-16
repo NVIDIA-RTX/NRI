@@ -70,7 +70,7 @@ static PlaneBits NormalizeClearPlanes(PlaneBits planes, Format format) {
 }
 
 static inline bool IsDepthStencilPlaneReadOnly(const DescriptorWGPU& descriptor, PlaneBits plane) {
-    const Layout layout = GetTextureViewLayout(descriptor.GetTextureViewDesc());
+    Layout layout = GetTextureViewLayout(descriptor.GetTextureViewDesc());
 
     return plane == PlaneBits::DEPTH ? IsDepthReadOnly(layout) : IsStencilReadOnly(layout);
 }
@@ -111,34 +111,57 @@ static uint32_t DivideUp(uint32_t x, uint32_t y) {
 
 static const char* GetStorageTextureFormatName(Format format) {
     switch (format) {
-        case Format::BGRA8_UNORM: return "bgra8unorm";
-        case Format::RGBA8_UNORM: return "rgba8unorm";
-        case Format::RGBA8_SNORM: return "rgba8snorm";
-        case Format::RGBA8_UINT: return "rgba8uint";
-        case Format::RGBA8_SINT: return "rgba8sint";
-        case Format::RGBA16_UINT: return "rgba16uint";
-        case Format::RGBA16_SINT: return "rgba16sint";
-        case Format::RGBA16_SFLOAT: return "rgba16float";
-        case Format::R32_UINT: return "r32uint";
-        case Format::R32_SINT: return "r32sint";
-        case Format::R32_SFLOAT: return "r32float";
-        case Format::RG32_UINT: return "rg32uint";
-        case Format::RG32_SINT: return "rg32sint";
-        case Format::RG32_SFLOAT: return "rg32float";
-        case Format::RGBA32_UINT: return "rgba32uint";
-        case Format::RGBA32_SINT: return "rgba32sint";
-        case Format::RGBA32_SFLOAT: return "rgba32float";
-        default: return nullptr;
+        case Format::BGRA8_UNORM:
+            return "bgra8unorm";
+        case Format::RGBA8_UNORM:
+            return "rgba8unorm";
+        case Format::RGBA8_SNORM:
+            return "rgba8snorm";
+        case Format::RGBA8_UINT:
+            return "rgba8uint";
+        case Format::RGBA8_SINT:
+            return "rgba8sint";
+        case Format::RGBA16_UINT:
+            return "rgba16uint";
+        case Format::RGBA16_SINT:
+            return "rgba16sint";
+        case Format::RGBA16_SFLOAT:
+            return "rgba16float";
+        case Format::R32_UINT:
+            return "r32uint";
+        case Format::R32_SINT:
+            return "r32sint";
+        case Format::R32_SFLOAT:
+            return "r32float";
+        case Format::RG32_UINT:
+            return "rg32uint";
+        case Format::RG32_SINT:
+            return "rg32sint";
+        case Format::RG32_SFLOAT:
+            return "rg32float";
+        case Format::RGBA32_UINT:
+            return "rgba32uint";
+        case Format::RGBA32_SINT:
+            return "rgba32sint";
+        case Format::RGBA32_SFLOAT:
+            return "rgba32float";
+        default:
+            return nullptr;
     }
 }
 
 static const char* GetStorageTextureDimensionName(WGPUTextureViewDimension dimension) {
     switch (dimension) {
-        case WGPUTextureViewDimension_1D: return "1d";
-        case WGPUTextureViewDimension_2D: return "2d";
-        case WGPUTextureViewDimension_2DArray: return "2d_array";
-        case WGPUTextureViewDimension_3D: return "3d";
-        default: return nullptr;
+        case WGPUTextureViewDimension_1D:
+            return "1d";
+        case WGPUTextureViewDimension_2D:
+            return "2d";
+        case WGPUTextureViewDimension_2DArray:
+            return "2d_array";
+        case WGPUTextureViewDimension_3D:
+            return "3d";
+        default:
+            return nullptr;
     }
 }
 
@@ -482,6 +505,7 @@ WGPURenderPipeline CommandBufferWGPU::GetClearPipeline(uint32_t colorAttachmentI
     pipelineLayout = wgpuDeviceCreatePipelineLayout(m_Device, &layoutDesc);
     if (!pipelineLayout) {
         wgpuShaderModuleRelease(shader);
+
         return nullptr;
     }
 
@@ -629,6 +653,7 @@ WGPUComputePipeline CommandBufferWGPU::GetClearStorageBufferPipeline(WGPUBindGro
     WGPUBindGroupLayout layout = wgpuDeviceCreateBindGroupLayout(m_Device, &bindGroupLayoutDesc);
     if (!layout) {
         wgpuShaderModuleRelease(shader);
+
         return nullptr;
     }
 
@@ -641,6 +666,7 @@ WGPUComputePipeline CommandBufferWGPU::GetClearStorageBufferPipeline(WGPUBindGro
     if (!pipelineLayout) {
         wgpuBindGroupLayoutRelease(layout);
         wgpuShaderModuleRelease(shader);
+
         return nullptr;
     }
 
@@ -655,6 +681,7 @@ WGPUComputePipeline CommandBufferWGPU::GetClearStorageBufferPipeline(WGPUBindGro
     if (!pipeline) {
         wgpuPipelineLayoutRelease(pipelineLayout);
         wgpuBindGroupLayoutRelease(layout);
+
         return nullptr;
     }
 
@@ -719,6 +746,7 @@ WGPUComputePipeline CommandBufferWGPU::GetClearStorageTexturePipeline(Format for
     WGPUBindGroupLayout layout = wgpuDeviceCreateBindGroupLayout(m_Device, &bindGroupLayoutDesc);
     if (!layout) {
         wgpuShaderModuleRelease(shader);
+
         return nullptr;
     }
 
@@ -731,6 +759,7 @@ WGPUComputePipeline CommandBufferWGPU::GetClearStorageTexturePipeline(Format for
     if (!pipelineLayout) {
         wgpuBindGroupLayoutRelease(layout);
         wgpuShaderModuleRelease(shader);
+
         return nullptr;
     }
 
@@ -745,6 +774,7 @@ WGPUComputePipeline CommandBufferWGPU::GetClearStorageTexturePipeline(Format for
     if (!pipeline) {
         wgpuPipelineLayoutRelease(pipelineLayout);
         wgpuBindGroupLayoutRelease(layout);
+
         return nullptr;
     }
 
@@ -894,10 +924,12 @@ bool CommandBufferWGPU::SetScissorRect(const Rect& rect) {
 
     if (x1 <= x0 || y1 <= y0) {
         wgpuRenderPassEncoderSetScissorRect(m_RenderPass, 0, 0, 0, 0);
+
         return false;
     }
 
     wgpuRenderPassEncoderSetScissorRect(m_RenderPass, (uint32_t)x0, (uint32_t)y0, (uint32_t)(x1 - x0), (uint32_t)(y1 - y0));
+
     return true;
 }
 
@@ -926,6 +958,7 @@ void CommandBufferWGPU::SetPipelineLayout(BindPoint bindPoint, const PipelineLay
     m_GraphicsRootConstants.mask.resize(m_PipelineLayout->GetImmediateDataSize());
     m_ComputeRootConstants.data.resize(m_PipelineLayout->GetImmediateDataSize());
     m_ComputeRootConstants.mask.resize(m_PipelineLayout->GetImmediateDataSize());
+
     if (!m_GraphicsRootConstants.data.empty()) {
         memset(m_GraphicsRootConstants.data.data(), 0, m_GraphicsRootConstants.data.size());
         memset(m_GraphicsRootConstants.mask.data(), 0, m_GraphicsRootConstants.mask.size());
@@ -971,7 +1004,6 @@ void CommandBufferWGPU::SetPipeline(const Pipeline& pipeline) {
         if (m_ComputePass)
             RestoreRootConstants(BindPoint::COMPUTE);
     }
-
 }
 
 void CommandBufferWGPU::SetDescriptorSet(const SetDescriptorSetDesc& setDescriptorSetDesc) {
@@ -1167,7 +1199,6 @@ void CommandBufferWGPU::BindRootGroup(BindPoint bindPoint) {
     uint32_t dynamicOffsetNum = m_PipelineLayout->GetRootDynamicOffsetNum();
     const RootDescriptorStateWGPU& state = GetRootDescriptorState(resolvedBindPoint);
     const uint32_t* dynamicOffsets = dynamicOffsetNum ? state.dynamicOffsets.data() : nullptr;
-
     if (resolvedBindPoint == BindPoint::COMPUTE) {
         if (m_ComputePass)
             wgpuComputePassEncoderSetBindGroup(m_ComputePass, m_PipelineLayout->GetRootSamplerGroupIndex(), bindGroup, dynamicOffsetNum, dynamicOffsets);
@@ -1255,7 +1286,6 @@ void CommandBufferWGPU::SetRootDescriptor(const SetRootDescriptorDesc& setRootDe
     bool descriptorChanged = rootBinding.buffer != descriptor.GetBuffer() || rootBinding.bufferOffset != descriptor.GetOffset() || rootBinding.bufferSize != descriptor.GetSize();
     bool recreateBindGroup = descriptorChanged || GetRootDescriptorBaseOffset(rootDescriptor, rootBinding.offset) != GetRootDescriptorBaseOffset(rootDescriptor, setRootDescriptorDesc.offset);
     bool dynamicOffsetChanged = rootDescriptor.dynamicOffsetIndex != uint32_t(-1) && state.dynamicOffsets[rootDescriptor.dynamicOffsetIndex] != (uint32_t)setRootDescriptorDesc.offset;
-
     if (!recreateBindGroup && !dynamicOffsetChanged)
         return;
 
@@ -1294,7 +1324,6 @@ void CommandBufferWGPU::BindVertexBuffers() {
         return;
 
     const Vector<uint16_t>& bindingSlots = m_GraphicsPipelineWGPU->GetVertexBindingSlots();
-
     for (uint32_t i = 0; i < bindingSlots.size(); i++) {
         const VertexBufferBinding& binding = m_VertexBuffers[bindingSlots[i]];
         wgpuRenderPassEncoderSetVertexBuffer(m_RenderPass, i, binding.buffer, binding.offset, binding.size);
@@ -1347,6 +1376,8 @@ void CommandBufferWGPU::BeginRendering(const RenderingDesc& renderingDesc) {
         DescriptorWGPU& descriptor = *(DescriptorWGPU*)in.descriptor;
         const TextureDesc* textureDesc = descriptor.GetTextureDesc();
         WGPURenderPassColorAttachment& out = colorAttachments[i];
+        const FormatProps& formatProps = GetFormatProps(descriptor.GetFormat());
+
         out = WGPU_RENDER_PASS_COLOR_ATTACHMENT_INIT;
         out.view = descriptor.GetTextureView();
 
@@ -1355,7 +1386,6 @@ void CommandBufferWGPU::BeginRendering(const RenderingDesc& renderingDesc) {
 
         out.loadOp = GetLoadOp(in.loadOp);
         out.storeOp = GetStoreOp(in.storeOp);
-        const FormatProps& formatProps = GetFormatProps(descriptor.GetFormat());
 
         if (formatProps.isInteger && formatProps.isSigned)
             out.clearValue = {double(in.clearValue.color.i.x), double(in.clearValue.color.i.y), double(in.clearValue.color.i.z), double(in.clearValue.color.i.w)};
@@ -1388,8 +1418,10 @@ void CommandBufferWGPU::BeginRendering(const RenderingDesc& renderingDesc) {
         m_RenderDepthStencilFormat = descriptor.GetFormat();
 
         bool hasSeparateDepthStencilDescriptors = renderingDesc.depth.descriptor && renderingDesc.stencil.descriptor;
-        const Layout layout = GetTextureViewLayout(descriptor.GetTextureViewDesc());
-        bool hasReadOnlyDepthStencilPlane = formatProps.isDepth && formatProps.isStencil && (descriptor.GetTextureViewDesc().planes != PlaneBits::ALL || IsDepthReadOnly(layout) || IsStencilReadOnly(layout));
+        Layout layout = GetTextureViewLayout(descriptor.GetTextureViewDesc());
+        bool hasReadOnlyDepthStencilPlane = formatProps.isDepth
+            && formatProps.isStencil
+            && (descriptor.GetTextureViewDesc().planes != PlaneBits::ALL || IsDepthReadOnly(layout) || IsStencilReadOnly(layout));
         if (hasSeparateDepthStencilDescriptors || hasReadOnlyDepthStencilPlane) {
             // Combined formats need a view of both planes even when one is read-only
             m_RenderDepthStencilView = CreateDepthStencilView(descriptor);
@@ -1480,12 +1512,14 @@ void CommandBufferWGPU::ClearAttachments(const ClearAttachmentDesc* clearAttachm
 
     for (uint32_t i = 0; i < clearAttachmentDescNum; i++) {
         const ClearAttachmentDesc& clearAttachmentDesc = clearAttachmentDescs[i];
-
         uint32_t colorAttachmentIndex = clearAttachmentDesc.colorAttachmentIndex;
-        if (colorAttachmentIndex < m_RenderColorNum && (NormalizeClearPlanes(clearAttachmentDesc.planes, m_RenderColorFormats[colorAttachmentIndex]) & PlaneBits::COLOR) && m_RenderColorFormats[colorAttachmentIndex] != Format::UNKNOWN) {
+        if (colorAttachmentIndex < m_RenderColorNum
+            && (NormalizeClearPlanes(clearAttachmentDesc.planes, m_RenderColorFormats[colorAttachmentIndex]) & PlaneBits::COLOR)
+            && m_RenderColorFormats[colorAttachmentIndex] != Format::UNKNOWN) {
             WGPUPipelineLayout clearPipelineLayout = nullptr;
             WGPURenderPipeline clearPipeline = GetClearPipeline(colorAttachmentIndex, PlaneBits::COLOR, clearPipelineLayout);
             MaybeUnused(clearPipelineLayout);
+
             if (clearPipeline) {
                 const FormatProps& props = GetFormatProps(m_RenderColorFormats[colorAttachmentIndex]);
                 const void* clearData = props.isInteger ? (props.isSigned ? (const void*)&clearAttachmentDesc.value.color.i : (const void*)&clearAttachmentDesc.value.color.ui) : (const void*)&clearAttachmentDesc.value.color.f;
@@ -1501,10 +1535,12 @@ void CommandBufferWGPU::ClearAttachments(const ClearAttachmentDesc* clearAttachm
             WGPUPipelineLayout clearPipelineLayout = nullptr;
             WGPURenderPipeline clearPipeline = GetClearPipeline(0, depthStencilPlanes, clearPipelineLayout);
             MaybeUnused(clearPipelineLayout);
+
             if (clearPipeline) {
                 Color32f clearValue = {clearAttachmentDesc.value.depthStencil.depth, 0.0f, 0.0f, 0.0f};
                 wgpuRenderPassEncoderSetPipeline(m_RenderPass, clearPipeline);
                 wgpuRenderPassEncoderSetImmediates(m_RenderPass, 0, &clearValue, sizeof(clearValue));
+
                 if (depthStencilPlanes & PlaneBits::STENCIL)
                     wgpuRenderPassEncoderSetStencilReference(m_RenderPass, clearAttachmentDesc.value.depthStencil.stencil);
 
@@ -1547,6 +1583,7 @@ void CommandBufferWGPU::Draw(const DrawDesc& drawDesc) {
     if (m_RenderPass) {
         BindVertexBuffers();
         BindRootGroup(BindPoint::GRAPHICS);
+
         if (!BindDescriptorSets(BindPoint::GRAPHICS)) {
             m_Result = Result::UNSUPPORTED;
 
@@ -1568,6 +1605,7 @@ void CommandBufferWGPU::DrawIndexed(const DrawIndexedDesc& drawIndexedDesc) {
     if (m_RenderPass) {
         BindVertexBuffers();
         BindRootGroup(BindPoint::GRAPHICS);
+
         if (!BindDescriptorSets(BindPoint::GRAPHICS)) {
             m_Result = Result::UNSUPPORTED;
 
@@ -1587,6 +1625,7 @@ void CommandBufferWGPU::DrawIndirect(const Buffer& buffer, uint64_t offset, uint
 
     BindVertexBuffers();
     BindRootGroup(BindPoint::GRAPHICS);
+
     if (!BindDescriptorSets(BindPoint::GRAPHICS)) {
         m_Result = Result::UNSUPPORTED;
 
@@ -1614,6 +1653,7 @@ void CommandBufferWGPU::DrawIndexedIndirect(const Buffer& buffer, uint64_t offse
 
     BindVertexBuffers();
     BindRootGroup(BindPoint::GRAPHICS);
+
     if (!BindDescriptorSets(BindPoint::GRAPHICS)) {
         m_Result = Result::UNSUPPORTED;
 
@@ -1640,6 +1680,7 @@ void CommandBufferWGPU::Dispatch(const DispatchDesc& dispatchDesc) {
     }
 
     BindRootGroup(BindPoint::COMPUTE);
+
     if (!BindDescriptorSets(BindPoint::COMPUTE)) {
         m_Result = Result::UNSUPPORTED;
 
@@ -1664,6 +1705,7 @@ void CommandBufferWGPU::DispatchIndirect(const Buffer& buffer, uint64_t offset) 
     }
 
     BindRootGroup(BindPoint::COMPUTE);
+
     if (!BindDescriptorSets(BindPoint::COMPUTE)) {
         m_Result = Result::UNSUPPORTED;
 
@@ -1693,7 +1735,7 @@ void CommandBufferWGPU::CopyBuffer(Buffer& dstBuffer, uint64_t dstOffset, const 
     uint64_t srcSize = srcBufferWGPU.GetSize();
     uint64_t dstSize = dstBufferWGPU.GetSize();
     uint64_t copySize = size == WHOLE_SIZE ? srcSize : size;
-    if (srcOffset > srcSize || dstOffset > dstSize || copySize > srcSize - srcOffset || copySize > dstSize - dstOffset
+    if (srcOffset > srcSize || dstOffset > dstSize || copySize > (srcSize - srcOffset) || copySize > (dstSize - dstOffset)
         || (size == WHOLE_SIZE && (srcOffset != 0 || dstOffset != 0 || srcSize != dstSize))) {
         NRI_REPORT_WARNING(&m_Device, "invalid buffer copy range");
         m_Result = Result::INVALID_ARGUMENT;
@@ -1740,7 +1782,6 @@ void CommandBufferWGPU::CopyTexture(Texture& dstTexture, const TextureRegionDesc
     TextureRegionDesc srcWholeRegion = GetWholeTextureRegion(srcTextureDesc);
     const TextureRegionDesc& dst = dstRegion ? *dstRegion : dstWholeRegion;
     const TextureRegionDesc& src = srcRegion ? *srcRegion : srcWholeRegion;
-
     bool isWholeResource = !dstRegion && !srcRegion;
     Dim_t mipNum = isWholeResource ? dstTextureDesc.mipNum : 1;
     for (Dim_t mip = 0; mip < mipNum; mip++) {
@@ -1906,6 +1947,7 @@ void CommandBufferWGPU::ClearStorage(const ClearStorageDesc& clearStorageDesc) {
 
         if (IsClearValueZero(clearStorageDesc.value)) {
             wgpuCommandEncoderClearBuffer(m_CommandEncoder, buffer, offset, clearSize);
+
             return;
         }
 
@@ -1948,6 +1990,7 @@ void CommandBufferWGPU::ClearStorage(const ClearStorageDesc& clearStorageDesc) {
         }
 
         wgpuBindGroupRelease(bindGroup);
+
         return;
     }
 
@@ -1966,7 +2009,6 @@ void CommandBufferWGPU::ClearStorage(const ClearStorageDesc& clearStorageDesc) {
     uint32_t layerNum = viewDesc.layerNum == REMAINING ? textureDesc.layerNum - viewDesc.layerOffset : viewDesc.layerNum;
     uint32_t depth = textureDesc.type == TextureType::TEXTURE_3D ? GetDimension(GraphicsAPI::WGPU, textureDesc, 2, viewDesc.mipOffset) : std::max(layerNum, 1u);
     WGPUTextureViewDimension dimension = GetTextureViewDimension(viewDesc.type, textureDesc);
-
     WGPUBindGroupLayout bindGroupLayout = nullptr;
     WGPUComputePipeline pipeline = GetClearStorageTexturePipeline(format, dimension, bindGroupLayout);
     if (!pipeline)
@@ -2062,7 +2104,7 @@ void CommandBufferWGPU::CopyQueries(const QueryPool& queryPool, uint32_t offset,
         return;
 
     uint64_t dstSize = dstBufferWGPU.GetSize();
-    if (dstOffset > dstSize || queryDataSize > dstSize - dstOffset || (dstOffset & 3)) {
+    if (dstOffset > dstSize || queryDataSize > (dstSize - dstOffset) || (dstOffset & 3)) {
         NRI_REPORT_WARNING(&m_Device, "query copy must fit in the destination buffer at a 4-byte aligned offset");
         m_Result = Result::INVALID_ARGUMENT;
 
@@ -2087,12 +2129,14 @@ void CommandBufferWGPU::BeginAnnotation(const char* name, uint32_t bgra) {
     if (m_RenderPass) {
         wgpuRenderPassEncoderPushDebugGroup(m_RenderPass, WGPUString(name));
         m_AnnotationScopes.push_back(AnnotationScopeWGPU::RENDER_PASS);
+
         return;
     }
 
     if (m_ComputePass) {
         wgpuComputePassEncoderPushDebugGroup(m_ComputePass, WGPUString(name));
         m_AnnotationScopes.push_back(AnnotationScopeWGPU::COMPUTE_PASS);
+
         return;
     }
 
@@ -2137,11 +2181,13 @@ void CommandBufferWGPU::Annotation(const char* name, uint32_t bgra) {
 
     if (m_RenderPass) {
         wgpuRenderPassEncoderInsertDebugMarker(m_RenderPass, WGPUString(name));
+
         return;
     }
 
     if (m_ComputePass) {
         wgpuComputePassEncoderInsertDebugMarker(m_ComputePass, WGPUString(name));
+
         return;
     }
 

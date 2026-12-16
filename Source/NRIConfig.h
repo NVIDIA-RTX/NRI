@@ -1,6 +1,6 @@
 #pragma once
 
-// Editable global compile-time settings. Values below match the defaults in "SharedExternal.h". This file is ignored in ".gitignore".
+// Editable global compile-time settings. Values below match the defaults in "SharedExternal.h". This file is ignored in ".gitignore"
 
 // NRI stuff
 

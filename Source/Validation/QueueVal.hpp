@@ -34,11 +34,9 @@ NRI_INLINE void QueueVal::GetCalibratedTimestamps(uint64_t& timestampGPU, uint64
 
 NRI_INLINE Result QueueVal::Submit(const QueueSubmitDesc& queueSubmitDesc) {
     NRI_RETURN_ON_FAILURE(&m_Device, !queueSubmitDesc.swapChain || queueSubmitDesc.presentId != 0, Result::INVALID_ARGUMENT, "'presentId' is 0");
-
     NRI_RETURN_ON_FAILURE(&m_Device, queueSubmitDesc.commandBufferNum == 0 || queueSubmitDesc.commandBuffers, Result::INVALID_ARGUMENT, "'commandBuffers' is NULL");
 
     auto queueSubmitDescImpl = queueSubmitDesc;
-
     Scratch<FenceSubmitDesc> waitFences = NRI_ALLOCATE_SCRATCH(m_Device, FenceSubmitDesc, queueSubmitDesc.waitFenceNum);
     if (!ConvertFenceSubmits(m_Device, queueSubmitDesc.waitFences, queueSubmitDesc.waitFenceNum, waitFences))
         return Result::INVALID_ARGUMENT;
@@ -64,16 +62,14 @@ NRI_INLINE Result QueueVal::Submit(const QueueSubmitDesc& queueSubmitDesc) {
 
 NRI_INLINE Result QueueVal::BindSparseMemory(const BindSparseMemoryDesc& bindSparseMemoryDesc) {
     const DeviceDesc& deviceDesc = m_Device.GetDesc();
-    const bool isQueueSupported = m_QueueType == QueueType::GRAPHICS
+    bool isQueueSupported = m_QueueType == QueueType::GRAPHICS
         || (m_QueueType == QueueType::COMPUTE && deviceDesc.features.sparseBindingOnCompute)
         || (m_QueueType == QueueType::COPY && deviceDesc.features.sparseBindingOnCopy);
     NRI_RETURN_ON_FAILURE(&m_Device, isQueueSupported, Result::UNSUPPORTED, "'QueueBindSparseMemory' is not supported on this queue (see 'features.sparseBindingOnCompute' and 'features.sparseBindingOnCopy')");
-
     NRI_RETURN_ON_FAILURE(&m_Device, bindSparseMemoryDesc.bufferNum == 0 || bindSparseMemoryDesc.buffers, Result::INVALID_ARGUMENT, "'buffers' is NULL");
     NRI_RETURN_ON_FAILURE(&m_Device, bindSparseMemoryDesc.textureNum == 0 || bindSparseMemoryDesc.textures, Result::INVALID_ARGUMENT, "'textures' is NULL");
 
     auto bindSparseMemoryDescImpl = bindSparseMemoryDesc;
-
     Scratch<FenceSubmitDesc> waitFences = NRI_ALLOCATE_SCRATCH(m_Device, FenceSubmitDesc, bindSparseMemoryDesc.waitFenceNum);
 
     if (!ConvertFenceSubmits(m_Device, bindSparseMemoryDesc.waitFences, bindSparseMemoryDesc.waitFenceNum, waitFences))
@@ -91,12 +87,11 @@ NRI_INLINE Result QueueVal::BindSparseMemory(const BindSparseMemoryDesc& bindSpa
         NRI_RETURN_ON_FAILURE(&m_Device, bufferDesc.usage & BufferUsageBits::SPARSE, Result::INVALID_ARGUMENT, "'buffers[%u].buffer' is not 'SPARSE'", i);
         NRI_RETURN_ON_FAILURE(&m_Device, bindingDesc.offset < bufferDesc.size, Result::INVALID_ARGUMENT, "'buffers[%u]' is out of bounds", i);
 
-        const uint64_t size = bindingDesc.size == WHOLE_SIZE ? bufferDesc.size - bindingDesc.offset : bindingDesc.size;
-        const uint64_t end = bindingDesc.offset + size;
+        uint64_t size = bindingDesc.size == WHOLE_SIZE ? bufferDesc.size - bindingDesc.offset : bindingDesc.size;
+        uint64_t end = bindingDesc.offset + size;
 
         NRI_RETURN_ON_FAILURE(&m_Device, end <= bufferDesc.size, Result::INVALID_ARGUMENT, "'buffers[%u]' is out of bounds", i);
-        NRI_RETURN_ON_FAILURE(&m_Device, ((bindingDesc.offset % SPARSE_TILE_SIZE) == 0) && (((size % SPARSE_TILE_SIZE) == 0) || (end == bufferDesc.size)), Result::INVALID_ARGUMENT,
-            "'buffers[%u].offset' and 'size' must be multiples of 'SPARSE_TILE_SIZE'", i);
+        NRI_RETURN_ON_FAILURE(&m_Device, ((bindingDesc.offset % SPARSE_TILE_SIZE) == 0) && (((size % SPARSE_TILE_SIZE) == 0) || (end == bufferDesc.size)), Result::INVALID_ARGUMENT, "'buffers[%u].offset' and 'size' must be multiples of 'SPARSE_TILE_SIZE'", i);
 
         // A tile can only be bound once per call
         for (uint32_t j = 0; j < i; j++) {
@@ -105,8 +100,8 @@ NRI_INLINE Result QueueVal::BindSparseMemory(const BindSparseMemoryDesc& bindSpa
             if (other.buffer != bindingDesc.buffer)
                 continue;
 
-            const uint64_t otherSize = other.size == WHOLE_SIZE ? bufferDesc.size - other.offset : other.size;
-            const bool isOverlapping = (other.offset < end) && (bindingDesc.offset < (other.offset + otherSize));
+            uint64_t otherSize = other.size == WHOLE_SIZE ? bufferDesc.size - other.offset : other.size;
+            bool isOverlapping = (other.offset < end) && (bindingDesc.offset < (other.offset + otherSize));
             NRI_RETURN_ON_FAILURE(&m_Device, !isOverlapping, Result::INVALID_ARGUMENT, "'buffers[%u]' overlaps 'buffers[%u]'", i, j);
         }
 
@@ -114,9 +109,8 @@ NRI_INLINE Result QueueVal::BindSparseMemory(const BindSparseMemoryDesc& bindSpa
             MemoryDesc memoryDesc = {};
             GetCoreInterfaceImpl().GetBufferMemoryDesc(*bufferVal.GetImpl(), MemoryLocation::DEVICE, memoryDesc);
 
-            const uint64_t tileNum = bindingDesc.singleMemoryTile ? 1 : (size + SPARSE_TILE_SIZE - 1) / SPARSE_TILE_SIZE;
+            uint64_t tileNum = bindingDesc.singleMemoryTile ? 1 : (size + SPARSE_TILE_SIZE - 1) / SPARSE_TILE_SIZE;
             Result result = ValidateTileMemory(*(MemoryVal*)bindingDesc.memory, memoryDesc.type, bindingDesc.memoryOffset, tileNum);
-
             if (result != Result::SUCCESS)
                 return result;
         }
@@ -143,32 +137,30 @@ NRI_INLINE Result QueueVal::BindSparseMemory(const BindSparseMemoryDesc& bindSpa
         TextureSparseDesc textureSparseDesc = {};
         GetSparseInterfaceImpl().GetTextureSparseDesc(*textureVal.GetImpl(), textureSparseDesc);
 
-        const bool isPacked = region.mipOffset >= textureSparseDesc.standardMipNum;
+        bool isPacked = region.mipOffset >= textureSparseDesc.standardMipNum;
         NRI_RETURN_ON_FAILURE(&m_Device, !isPacked || !bindingDesc.singleMemoryTile || (textureSparseDesc.packedTileNum <= 1), Result::INVALID_ARGUMENT, "'textures[%u].singleMemoryTile' can't map packed mips in more than 1 tile", i);
 
         uint64_t tileNum = textureSparseDesc.packedTileNum;
         Dim_t x0 = 0, y0 = 0, z0 = 0, x1 = 0, y1 = 0, z1 = 0;
 
         if (!isPacked) {
-            const Dim_t mipWidth = GetDimension(deviceDesc.graphicsAPI, textureDesc, 0, region.mipOffset);
-            const Dim_t mipHeight = GetDimension(deviceDesc.graphicsAPI, textureDesc, 1, region.mipOffset);
-            const Dim_t mipDepth = GetDimension(deviceDesc.graphicsAPI, textureDesc, 2, region.mipOffset);
+            Dim_t mipWidth = GetDimension(deviceDesc.graphicsAPI, textureDesc, 0, region.mipOffset);
+            Dim_t mipHeight = GetDimension(deviceDesc.graphicsAPI, textureDesc, 1, region.mipOffset);
+            Dim_t mipDepth = GetDimension(deviceDesc.graphicsAPI, textureDesc, 2, region.mipOffset);
 
             NRI_RETURN_ON_FAILURE(&m_Device, (region.x < mipWidth) && (region.y < mipHeight) && (region.z < mipDepth), Result::INVALID_ARGUMENT, "'textures[%u].region' is out of bounds", i);
 
-            const Dim_t width = region.width == WHOLE_SIZE ? mipWidth - region.x : region.width;
-            const Dim_t height = region.height == WHOLE_SIZE ? mipHeight - region.y : region.height;
-            const Dim_t depth = region.depth == WHOLE_SIZE ? mipDepth - region.z : region.depth;
-            const Dim_t tileWidth = textureSparseDesc.tileWidth;
-            const Dim_t tileHeight = textureSparseDesc.tileHeight;
-            const Dim_t tileDepth = textureSparseDesc.tileDepth;
+            Dim_t width = region.width == WHOLE_SIZE ? mipWidth - region.x : region.width;
+            Dim_t height = region.height == WHOLE_SIZE ? mipHeight - region.y : region.height;
+            Dim_t depth = region.depth == WHOLE_SIZE ? mipDepth - region.z : region.depth;
+            Dim_t tileWidth = textureSparseDesc.tileWidth;
+            Dim_t tileHeight = textureSparseDesc.tileHeight;
+            Dim_t tileDepth = textureSparseDesc.tileDepth;
 
             NRI_RETURN_ON_FAILURE(&m_Device, ((region.x + width) <= mipWidth) && ((region.y + height) <= mipHeight) && ((region.z + depth) <= mipDepth), Result::INVALID_ARGUMENT, "'textures[%u].region' is out of bounds", i);
             NRI_RETURN_ON_FAILURE(&m_Device, (tileWidth != 0) && (tileHeight != 0) && (tileDepth != 0), Result::UNSUPPORTED, "'textures[%u].texture' has no tile shape", i);
-            NRI_RETURN_ON_FAILURE(&m_Device, ((region.x % tileWidth) == 0) && ((region.y % tileHeight) == 0) && ((region.z % tileDepth) == 0), Result::INVALID_ARGUMENT,
-                "'textures[%u].region' must start at a tile", i);
-            NRI_RETURN_ON_FAILURE(&m_Device, (((width % tileWidth) == 0) || ((region.x + width) == mipWidth)) && (((height % tileHeight) == 0) || ((region.y + height) == mipHeight)) && (((depth % tileDepth) == 0) || ((region.z + depth) == mipDepth)), Result::INVALID_ARGUMENT,
-                "'textures[%u].region' must end at a tile or at the edge of the mip", i);
+            NRI_RETURN_ON_FAILURE(&m_Device, ((region.x % tileWidth) == 0) && ((region.y % tileHeight) == 0) && ((region.z % tileDepth) == 0), Result::INVALID_ARGUMENT, "'textures[%u].region' must start at a tile", i);
+            NRI_RETURN_ON_FAILURE(&m_Device, (((width % tileWidth) == 0) || ((region.x + width) == mipWidth)) && (((height % tileHeight) == 0) || ((region.y + height) == mipHeight)) && (((depth % tileDepth) == 0) || ((region.z + depth) == mipDepth)), Result::INVALID_ARGUMENT, "'textures[%u].region' must end at a tile or at the edge of the mip", i);
 
             tileNum = (uint64_t)((width + tileWidth - 1) / tileWidth) * ((height + tileHeight - 1) / tileHeight) * ((depth + tileDepth - 1) / tileDepth);
             x0 = region.x;
@@ -186,16 +178,16 @@ NRI_INLINE Result QueueVal::BindSparseMemory(const BindSparseMemoryDesc& bindSpa
             if ((other.texture != bindingDesc.texture) || (other.region.layerOffset != region.layerOffset))
                 continue;
 
-            const bool isOtherPacked = other.region.mipOffset >= textureSparseDesc.standardMipNum;
+            bool isOtherPacked = other.region.mipOffset >= textureSparseDesc.standardMipNum;
             bool isOverlapping = isPacked && isOtherPacked;
 
             if (!isPacked && !isOtherPacked && (other.region.mipOffset == region.mipOffset)) {
-                const Dim_t mipWidth = GetDimension(deviceDesc.graphicsAPI, textureDesc, 0, region.mipOffset);
-                const Dim_t mipHeight = GetDimension(deviceDesc.graphicsAPI, textureDesc, 1, region.mipOffset);
-                const Dim_t mipDepth = GetDimension(deviceDesc.graphicsAPI, textureDesc, 2, region.mipOffset);
-                const Dim_t otherX1 = other.region.width == WHOLE_SIZE ? mipWidth : other.region.x + other.region.width;
-                const Dim_t otherY1 = other.region.height == WHOLE_SIZE ? mipHeight : other.region.y + other.region.height;
-                const Dim_t otherZ1 = other.region.depth == WHOLE_SIZE ? mipDepth : other.region.z + other.region.depth;
+                Dim_t mipWidth = GetDimension(deviceDesc.graphicsAPI, textureDesc, 0, region.mipOffset);
+                Dim_t mipHeight = GetDimension(deviceDesc.graphicsAPI, textureDesc, 1, region.mipOffset);
+                Dim_t mipDepth = GetDimension(deviceDesc.graphicsAPI, textureDesc, 2, region.mipOffset);
+                Dim_t otherX1 = other.region.width == WHOLE_SIZE ? mipWidth : other.region.x + other.region.width;
+                Dim_t otherY1 = other.region.height == WHOLE_SIZE ? mipHeight : other.region.y + other.region.height;
+                Dim_t otherZ1 = other.region.depth == WHOLE_SIZE ? mipDepth : other.region.z + other.region.depth;
 
                 isOverlapping = (other.region.x < x1) && (x0 < otherX1) && (other.region.y < y1) && (y0 < otherY1) && (other.region.z < z1) && (z0 < otherZ1);
             }
@@ -208,7 +200,6 @@ NRI_INLINE Result QueueVal::BindSparseMemory(const BindSparseMemoryDesc& bindSpa
             GetCoreInterfaceImpl().GetTextureMemoryDesc(*textureVal.GetImpl(), MemoryLocation::DEVICE, memoryDesc);
 
             Result result = ValidateTileMemory(*(MemoryVal*)bindingDesc.memory, memoryDesc.type, bindingDesc.memoryOffset, bindingDesc.singleMemoryTile ? 1 : tileNum);
-
             if (result != Result::SUCCESS)
                 return result;
         }

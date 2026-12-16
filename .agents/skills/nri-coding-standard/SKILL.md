@@ -10,22 +10,26 @@ Apply these rules to changes under `Include`, `Source`, CMake, and build scripts
 ## General
 
 - Preserve CRLF and C++17 compatibility.
-- Use the repository `.clang-format`: 4 spaces, no tabs, attached braces, left pointer/reference alignment, unlimited columns, preserved include blocks, and case-sensitive include sorting.
-- Use `const` selectively for locals when it communicates a meaningful invariant. Ordinary temporaries do not need it just because they are assigned once.
-- Leave an empty line before `return`, `if`, `for`, `while`, and `switch` in touched code. Keep a local predicate directly above the `if` when it serves only that block, with no blank line between them. If several logical blocks use it, declare it before the first use and keep a blank line between the declaration and the first block.
+- Follow the repository `.clang-format` defaults where consistent with the rules below: 4 spaces, no tabs, attached braces, left pointer/reference alignment, unlimited columns, preserved include blocks, and case-sensitive include sorting.
+- Use `const` for read-only pointers/references and compile-time constants. Omit top-level `const` on runtime values unless required by an API or type contract.
+- Keep consecutive declarations together, including initialized declarations, unless they form two or more clear logical groups. Unrelated declarations alone do not justify a split.
+- Separate logical blocks with an empty line. Keep declarations adjacent to the following control flow block when used only there; separate shared locals from the first block that uses them.
+- Leave an empty line before `return`, `if`, `for`, `while`, and `switch`, except between a block-specific declaration and its control flow statement or within structure population.
+- Keep structure initialization and field assignments, including conditional assignments, together. Place independent locals before this block, separated by an empty line; preserve evaluation order and lifetimes.
+- Separate a completed standalone call from a following declaration or control flow statement with an empty line. Consecutive calls may stay together. Never separate a control statement from its body.
+- Keep compound conditions on one line when shorter than 180 characters, including indentation. At 180 characters or more, split into logical groups with leading `&&`/`||` and a 4-space continuation indent. Preserve manual grouping in multiline conditions. Keep `NRI_RETURN_ON_FAILURE(...)` invocations on one line regardless of length.
 - Parenthesize compound conditions used by the conditional (`?:`) operator, for example: `(isEnabled && value != 0) ? enabled : disabled`.
 - Parenthesize arithmetic subexpressions used as comparison operands in compound conditions, for example: `offsetA < (offsetB + numB) && offsetB < (offsetA + numA)`.
 - Use existing NRI macros and patterns.
 - Preserve the public C/C++ facade: `NriStruct`, `NriEnum`, `NriBits`, `NriRef`, `NriPtr`, `NriNamespaceBegin/End`, `NriOptional`, `NriOut`, and `NRI_CALL`.
-- Avoid unrelated churn and preserve user changes. Mark an unavoidable unrelated fix with `FIXED BY AI`.
 
 ## Comments
 
-Prefer fewer comments. Keep them short and easy to read. Explain why the code is written that way when the intent, constraint, or invariant is hard to infer. Short labels that name and separate logical blocks are welcome when they help readers scan a function. Remove comments that restate what the code already makes clear.
+Keep comments brief: explain non-obvious intent, constraints, or invariants; omit restatements of the code. Short labels may separate logical blocks.
 
 Start the text after `// TODO:` with a lowercase letter unless the first word has fixed capitalization, such as an acronym or a code identifier. In comment prose, put macro names, function names, and filenames in double quotes. Keep code examples valid as written.
 
-Treat consecutive `//` comment lines as one comment block. For a block containing multiple sentences, use normal sentence punctuation, including periods at the ends of intermediate sentences, but omit the final period of the entire block. For a single-sentence comment, omit its final period.
+Treat consecutive `//` lines as one comment block. Use normal sentence punctuation, but omit the final period of the block.
 
 ### Public API comments
 
@@ -58,8 +62,9 @@ Start backend-specific notes with `GAPI: note`, using the NRI backend name. Grou
 
 - Public-input validation belongs in `Source/Validation`, not D3D11, D3D12, Vulkan, WGPU, or NONE.
 - Use `NRI_RETURN_ON_FAILURE` to reject invalid public inputs in Validation.
+- Group consecutive `NRI_RETURN_ON_FAILURE` checks using already available data. Separate groups when new declarations or computations prepare data for further checks; preserve dependency order and conditional scope.
 - Validation may check required pointers, NRI-specific object relationships, simple ranges, counts, alignment, and advertised capability limits.
-- Validation must never check whether an object belongs to the same or another device. Device ownership and cross-device object use are checked by GAPI validation; do not compare object devices or add device-ownership diagnostics in Validation.
+- Leave device ownership and cross-device use checks to GAPI validation; never compare object devices or add ownership diagnostics in Validation.
 - Null-check before casting or dereferencing validation wrappers; unwrap `*Val` objects consistently.
 - Update validation bookkeeping only after backend success or provide rollback.
 - Validation enforces the NRI usage contract. Do not duplicate complex GAPI-specific checks or state tracking handled by native debug or validation layers.
@@ -80,7 +85,7 @@ Start backend-specific notes with `GAPI: note`, using the NRI backend name. Grou
 ## D3D12
 
 - Keep `NRI_ENABLE_AGILITY_SDK_SUPPORT` blocks tight and feature-specific.
-- Assume the supported Agility SDK, currently v1.619.x, or Windows SDK 10.0.20348 as the non-Agility minimum.
+- Use the Agility SDK version selected in `CMakeLists.txt`; retain Windows SDK 10.0.20348 as the non-Agility minimum.
 - Do not invent fallback D3D12 constants, enums, structures, or magic values for unsupported SDKs.
 - Keep `ID3D12DeviceBest`, interface queries, and version-gated calls consistent with `DeviceD3D12`.
 
@@ -90,4 +95,4 @@ Start backend-specific notes with `GAPI: note`, using the NRI backend name. Grou
 - Add new files to every applicable explicit source list.
 - Prefer targeted builds first. CI baselines are `.\Scripts\Windows\1-Deploy.bat`, `.\Scripts\Windows\2-Build.bat`, and `.\Scripts\Windows\3-PrepareSDK.bat` on Windows, with corresponding shell scripts in `Scripts/Linux/` and `Scripts/MacOS/`. Scripts resolve paths relative to the NRI repository root.
 - Keep noisy logs under `_Tmp` when requested and report the first unique error plus the summary.
-- Run `.clang-format` on touched C/C++ when available, inspect the diff, run `git diff --check`, and verify CRLF.
+- Format touched C/C++ selectively; preserve manual condition layout, facade macro indentation, and dependency-sensitive include order. Inspect the diff, run `git diff --check`, and verify CRLF.
