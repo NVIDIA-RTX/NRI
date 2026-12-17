@@ -71,6 +71,10 @@ struct ObjectVal : public DebugNameBaseVal {
         return m_Device.GetCoreInterfaceImpl();
     }
 
+    inline const LegacyInterface& GetLegacyInterfaceImpl() const {
+        return m_Device.GetLegacyInterfaceImpl();
+    }
+
     inline const HelperInterface& GetHelperInterfaceImpl() const {
         return m_Device.GetHelperInterfaceImpl();
     }

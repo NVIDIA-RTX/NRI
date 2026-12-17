@@ -10,8 +10,8 @@
 
 NriNamespaceBegin
 
-NriForwardStruct(AccelerationStructure); // bottom- or top- level acceleration structure (aka BLAS or TLAS respectively)
-NriForwardStruct(Micromap);              // a micromap that encodes sub-triangle opacity (aka OMM, can be attached to a triangle BLAS)
+NriForwardStruct(AccelerationStructure); // bottom- or top- level acceleration structure (aka BLAS or TLAS respectively), requires "tiers.rayTracing >= 1"
+NriForwardStruct(Micromap);              // a micromap that encodes sub-triangle opacity (aka OMM, can be attached to a triangle BLAS), requires "tiers.rayTracing >= 3"
 
 static const NriPtr(Buffer) NriConstant(HAS_BUFFER) = (NriPtr(Buffer))1; // only to indicate buffer presence in "AccelerationStructureDesc"
 
@@ -92,12 +92,6 @@ NriStruct(MicromapDesc) {
     const NriPtr(MicromapUsageDesc) usages;
     uint32_t usageNum;
     Nri(MicromapBits) flags;
-};
-
-NriStruct(BindMicromapMemoryDesc) {
-    NriPtr(Micromap) micromap;
-    NriPtr(Memory) memory;
-    uint64_t memoryOffset;
 };
 
 NriStruct(BuildMicromapDesc) {
@@ -254,12 +248,6 @@ NriStruct(AccelerationStructureDesc) {
     Nri(AccelerationStructureType) type;
 };
 
-NriStruct(BindAccelerationStructureMemoryDesc) {
-    NriPtr(AccelerationStructure) accelerationStructure;
-    NriPtr(Memory) memory;
-    uint64_t memoryOffset;
-};
-
 NriStruct(BuildTopLevelAccelerationStructureDesc) {
     NriPtr(AccelerationStructure) dst;
     NriOptional const NriPtr(AccelerationStructure) src;    // implies "update" instead of "build" if provided (requires "ALLOW_UPDATE")
@@ -327,6 +315,7 @@ NriStruct(DispatchRaysIndirectDesc) {
 
 #pragma endregion
 
+// Requires "tiers.rayTracing != 0"
 // Threadsafe: yes
 NriStruct(RayTracingInterface) {
     // Create
@@ -347,15 +336,7 @@ NriStruct(RayTracingInterface) {
     void            (NRI_CALL *DestroyAccelerationStructure)                    (NriPtr(AccelerationStructure) accelerationStructure);
     void            (NRI_CALL *DestroyMicromap)                                 (NriPtr(Micromap) micromap);
 
-    // Resources and memory (VK style)
-    Nri(Result)     (NRI_CALL *CreateAccelerationStructure)                     (NriRef(Device) device, const NriRef(AccelerationStructureDesc) accelerationStructureDesc, NriOut NriRef(AccelerationStructure*) accelerationStructure);
-    Nri(Result)     (NRI_CALL *CreateMicromap)                                  (NriRef(Device) device, const NriRef(MicromapDesc) micromapDesc, NriOut NriRef(Micromap*) micromap);
-    void            (NRI_CALL *GetAccelerationStructureMemoryDesc)              (const NriRef(AccelerationStructure) accelerationStructure, Nri(MemoryLocation) memoryLocation, NriOut NriRef(MemoryDesc) memoryDesc);
-    void            (NRI_CALL *GetMicromapMemoryDesc)                           (const NriRef(Micromap) micromap, Nri(MemoryLocation) memoryLocation, NriOut NriRef(MemoryDesc) memoryDesc);
-    Nri(Result)     (NRI_CALL *BindAccelerationStructureMemory)                 (const NriPtr(BindAccelerationStructureMemoryDesc) bindAccelerationStructureMemoryDescs, uint32_t bindAccelerationStructureMemoryDescNum);
-    Nri(Result)     (NRI_CALL *BindMicromapMemory)                              (const NriPtr(BindMicromapMemoryDesc) bindMicromapMemoryDescs, uint32_t bindMicromapMemoryDescNum);
-
-    // Resources and memory (D3D12 style)
+    // Resources and memory (D3D12 style, see "NRILegacy.h" for VK style)
     void            (NRI_CALL *GetAccelerationStructureMemoryDesc2)             (const NriRef(Device) device, const NriRef(AccelerationStructureDesc) accelerationStructureDesc, Nri(MemoryLocation) memoryLocation, NriOut NriRef(MemoryDesc) memoryDesc); // requires "features.getMemoryDesc2"
     void            (NRI_CALL *GetMicromapMemoryDesc2)                          (const NriRef(Device) device, const NriRef(MicromapDesc) micromapDesc, Nri(MemoryLocation) memoryLocation, NriOut NriRef(MemoryDesc) memoryDesc); // requires "features.getMemoryDesc2"
     Nri(Result)     (NRI_CALL *CreateCommittedAccelerationStructure)            (NriRef(Device) device, Nri(MemoryLocation) memoryLocation, float priority, const NriRef(AccelerationStructureDesc) accelerationStructureDesc, NriOut NriRef(AccelerationStructure*) accelerationStructure);

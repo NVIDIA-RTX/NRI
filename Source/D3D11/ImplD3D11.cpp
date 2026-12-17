@@ -190,39 +190,6 @@ static void NRI_CALL FreeMemory(Memory* memory) {
     Destroy((MemoryD3D11*)memory);
 }
 
-static Result NRI_CALL CreateBuffer(Device& device, const BufferDesc& bufferDesc, Buffer*& buffer) {
-    return ((DeviceD3D11&)device).CreateImplementation<BufferD3D11>(buffer, bufferDesc);
-}
-
-static Result NRI_CALL CreateTexture(Device& device, const TextureDesc& textureDesc, Texture*& texture) {
-    return ((DeviceD3D11&)device).CreateImplementation<TextureD3D11>(texture, textureDesc);
-}
-
-static void NRI_CALL GetBufferMemoryDesc(const Buffer& buffer, MemoryLocation memoryLocation, MemoryDesc& memoryDesc) {
-    const BufferD3D11& bufferD3D11 = (BufferD3D11&)buffer;
-    bufferD3D11.GetDevice().GetMemoryDesc(bufferD3D11.GetDesc(), memoryLocation, memoryDesc);
-}
-
-static void NRI_CALL GetTextureMemoryDesc(const Texture& texture, MemoryLocation memoryLocation, MemoryDesc& memoryDesc) {
-    const TextureD3D11& textureD3D11 = (TextureD3D11&)texture;
-
-    if (textureD3D11.GetDesc().usage & TextureUsageBits::SPARSE) {
-        memoryDesc = {(uint64_t)textureD3D11.GetSparseTileNum() * SPARSE_TILE_SIZE, SPARSE_TILE_SIZE, (MemoryType)memoryLocation | SPARSE_MEMORY_TYPE, false};
-
-        return;
-    }
-
-    textureD3D11.GetDevice().GetMemoryDesc(textureD3D11.GetDesc(), memoryLocation, memoryDesc);
-}
-
-static Result NRI_CALL BindBufferMemory(const BindBufferMemoryDesc* bindBufferMemoryDescs, uint32_t bindBufferMemoryDescNum) {
-    return BindBufferMemoryD3D11(bindBufferMemoryDescs, bindBufferMemoryDescNum);
-}
-
-static Result NRI_CALL BindTextureMemory(const BindTextureMemoryDesc* bindTextureMemoryDescs, uint32_t bindTextureMemoryDescNum) {
-    return BindTextureMemoryD3D11(bindTextureMemoryDescs, bindTextureMemoryDescNum);
-}
-
 static void NRI_CALL GetBufferMemoryDesc2(const Device& device, const BufferDesc& bufferDesc, MemoryLocation memoryLocation, MemoryDesc& memoryDesc) {
     ((DeviceD3D11&)device).GetMemoryDesc(bufferDesc, memoryLocation, memoryDesc);
 }
@@ -797,12 +764,6 @@ Result DeviceD3D11::FillFunctionTable(CoreInterface& table) const {
     table.DestroyFence = ::DestroyFence;
     table.AllocateMemory = ::AllocateMemory;
     table.FreeMemory = ::FreeMemory;
-    table.CreateBuffer = ::CreateBuffer;
-    table.CreateTexture = ::CreateTexture;
-    table.GetBufferMemoryDesc = ::GetBufferMemoryDesc;
-    table.GetTextureMemoryDesc = ::GetTextureMemoryDesc;
-    table.BindBufferMemory = ::BindBufferMemory;
-    table.BindTextureMemory = ::BindTextureMemory;
     table.GetBufferMemoryDesc2 = ::GetBufferMemoryDesc2;
     table.GetTextureMemoryDesc2 = ::GetTextureMemoryDesc2;
     table.CreateCommittedBuffer = ::CreateCommittedBuffer;
@@ -936,14 +897,67 @@ Result DeviceD3D11::FillFunctionTable(CoreInterface& table) const {
 #pragma endregion
 
 //============================================================================================================================================================================================
-#pragma region[  Helper  ]
+#pragma region[  Legacy  ]
 
-static Result NRI_CALL UploadData(Queue& queue, const TextureUploadDesc* textureUploadDescs, uint32_t textureUploadDescNum, const BufferUploadDesc* bufferUploadDescs, uint32_t bufferUploadDescNum) {
-    QueueD3D11& queueD3D11 = (QueueD3D11&)queue;
-    DeviceD3D11& deviceD3D11 = queueD3D11.GetDevice();
-    HelperDataUpload helperDataUpload(deviceD3D11.GetCoreInterface(), (Device&)deviceD3D11, queue);
+static Result NRI_CALL CreateBuffer(Device& device, const BufferDesc& bufferDesc, Buffer*& buffer) {
+    return ((DeviceD3D11&)device).CreateImplementation<BufferD3D11>(buffer, bufferDesc);
+}
 
-    return helperDataUpload.UploadData(textureUploadDescs, textureUploadDescNum, bufferUploadDescs, bufferUploadDescNum);
+static Result NRI_CALL CreateTexture(Device& device, const TextureDesc& textureDesc, Texture*& texture) {
+    return ((DeviceD3D11&)device).CreateImplementation<TextureD3D11>(texture, textureDesc);
+}
+
+static Result NRI_CALL CreateAccelerationStructure(Device&, const AccelerationStructureDesc&, AccelerationStructure*& accelerationStructure) {
+    accelerationStructure = nullptr;
+
+    return Result::UNSUPPORTED;
+}
+
+static Result NRI_CALL CreateMicromap(Device&, const MicromapDesc&, Micromap*& micromap) {
+    micromap = nullptr;
+
+    return Result::UNSUPPORTED;
+}
+
+static void NRI_CALL GetBufferMemoryDesc(const Buffer& buffer, MemoryLocation memoryLocation, MemoryDesc& memoryDesc) {
+    const BufferD3D11& bufferD3D11 = (BufferD3D11&)buffer;
+    bufferD3D11.GetDevice().GetMemoryDesc(bufferD3D11.GetDesc(), memoryLocation, memoryDesc);
+}
+
+static void NRI_CALL GetTextureMemoryDesc(const Texture& texture, MemoryLocation memoryLocation, MemoryDesc& memoryDesc) {
+    const TextureD3D11& textureD3D11 = (TextureD3D11&)texture;
+
+    if (textureD3D11.GetDesc().usage & TextureUsageBits::SPARSE) {
+        memoryDesc = {(uint64_t)textureD3D11.GetSparseTileNum() * SPARSE_TILE_SIZE, SPARSE_TILE_SIZE, (MemoryType)memoryLocation | SPARSE_MEMORY_TYPE, false};
+
+        return;
+    }
+
+    textureD3D11.GetDevice().GetMemoryDesc(textureD3D11.GetDesc(), memoryLocation, memoryDesc);
+}
+
+static void NRI_CALL GetAccelerationStructureMemoryDesc(const AccelerationStructure&, MemoryLocation, MemoryDesc& memoryDesc) {
+    memoryDesc = {};
+}
+
+static void NRI_CALL GetMicromapMemoryDesc(const Micromap&, MemoryLocation, MemoryDesc& memoryDesc) {
+    memoryDesc = {};
+}
+
+static Result NRI_CALL BindBufferMemory(const BindBufferMemoryDesc* bindBufferMemoryDescs, uint32_t bindBufferMemoryDescNum) {
+    return BindBufferMemoryD3D11(bindBufferMemoryDescs, bindBufferMemoryDescNum);
+}
+
+static Result NRI_CALL BindTextureMemory(const BindTextureMemoryDesc* bindTextureMemoryDescs, uint32_t bindTextureMemoryDescNum) {
+    return BindTextureMemoryD3D11(bindTextureMemoryDescs, bindTextureMemoryDescNum);
+}
+
+static Result NRI_CALL BindAccelerationStructureMemory(const BindAccelerationStructureMemoryDesc*, uint32_t) {
+    return Result::UNSUPPORTED;
+}
+
+static Result NRI_CALL BindMicromapMemory(const BindMicromapMemoryDesc*, uint32_t) {
+    return Result::UNSUPPORTED;
 }
 
 static uint32_t NRI_CALL CalculateAllocationNumber(const Device& device, const ResourceGroupDesc& resourceGroupDesc) {
@@ -960,6 +974,38 @@ static Result NRI_CALL AllocateAndBindMemory(Device& device, const ResourceGroup
     return allocator.AllocateAndBindMemory(resourceGroupDesc, allocations);
 }
 
+Result DeviceD3D11::FillFunctionTable(LegacyInterface& table) const {
+    table.CreateBuffer = ::CreateBuffer;
+    table.CreateTexture = ::CreateTexture;
+    table.CreateAccelerationStructure = ::CreateAccelerationStructure;
+    table.CreateMicromap = ::CreateMicromap;
+    table.GetBufferMemoryDesc = ::GetBufferMemoryDesc;
+    table.GetTextureMemoryDesc = ::GetTextureMemoryDesc;
+    table.GetAccelerationStructureMemoryDesc = ::GetAccelerationStructureMemoryDesc;
+    table.GetMicromapMemoryDesc = ::GetMicromapMemoryDesc;
+    table.BindBufferMemory = ::BindBufferMemory;
+    table.BindTextureMemory = ::BindTextureMemory;
+    table.BindAccelerationStructureMemory = ::BindAccelerationStructureMemory;
+    table.BindMicromapMemory = ::BindMicromapMemory;
+    table.CalculateAllocationNumber = ::CalculateAllocationNumber;
+    table.AllocateAndBindMemory = ::AllocateAndBindMemory;
+
+    return Result::SUCCESS;
+}
+
+#pragma endregion
+
+//============================================================================================================================================================================================
+#pragma region[  Helper  ]
+
+static Result NRI_CALL UploadData(Queue& queue, const TextureUploadDesc* textureUploadDescs, uint32_t textureUploadDescNum, const BufferUploadDesc* bufferUploadDescs, uint32_t bufferUploadDescNum) {
+    QueueD3D11& queueD3D11 = (QueueD3D11&)queue;
+    DeviceD3D11& deviceD3D11 = queueD3D11.GetDevice();
+    HelperDataUpload helperDataUpload(deviceD3D11.GetCoreInterface(), (Device&)deviceD3D11, queue);
+
+    return helperDataUpload.UploadData(textureUploadDescs, textureUploadDescNum, bufferUploadDescs, bufferUploadDescNum);
+}
+
 static Result NRI_CALL QueryVideoMemoryInfo(const Device& device, MemoryLocation memoryLocation, VideoMemoryInfo& videoMemoryInfo) {
     uint64_t luid = ((DeviceD3D11&)device).GetDesc().adapterDesc.uid.low;
 
@@ -967,8 +1013,6 @@ static Result NRI_CALL QueryVideoMemoryInfo(const Device& device, MemoryLocation
 }
 
 Result DeviceD3D11::FillFunctionTable(HelperInterface& table) const {
-    table.CalculateAllocationNumber = ::CalculateAllocationNumber;
-    table.AllocateAndBindMemory = ::AllocateAndBindMemory;
     table.UploadData = ::UploadData;
     table.QueryVideoMemoryInfo = ::QueryVideoMemoryInfo;
 
@@ -979,6 +1023,28 @@ Result DeviceD3D11::FillFunctionTable(HelperInterface& table) const {
 
 //============================================================================================================================================================================================
 #pragma region[  Sparse  ]
+
+static Result NRI_CALL CreateSparseBuffer(Device& device, const BufferDesc& bufferDesc, Buffer*& buffer) {
+    BufferDesc desc = bufferDesc;
+    desc.usage |= BufferUsageBits::SPARSE;
+
+    return CreateBuffer(device, desc, buffer);
+}
+
+static Result NRI_CALL CreateSparseTexture(Device& device, const TextureDesc& textureDesc, Texture*& texture) {
+    TextureDesc desc = textureDesc;
+    desc.usage |= TextureUsageBits::SPARSE;
+
+    return CreateTexture(device, desc, texture);
+}
+
+static void NRI_CALL GetSparseBufferMemoryDesc(const Buffer& buffer, MemoryDesc& memoryDesc) {
+    GetBufferMemoryDesc(buffer, MemoryLocation::DEVICE, memoryDesc);
+}
+
+static void NRI_CALL GetSparseTextureMemoryDesc(const Texture& texture, MemoryDesc& memoryDesc) {
+    GetTextureMemoryDesc(texture, MemoryLocation::DEVICE, memoryDesc);
+}
 
 static void NRI_CALL GetTextureSparseDesc(const Texture& texture, TextureSparseDesc& textureSparseDesc) {
     textureSparseDesc = ((TextureD3D11&)texture).GetSparseDesc();
@@ -992,6 +1058,10 @@ Result DeviceD3D11::FillFunctionTable(SparseInterface& table) const {
     if (!m_Desc.tiers.sparseResources)
         return Result::UNSUPPORTED;
 
+    table.CreateSparseBuffer = ::CreateSparseBuffer;
+    table.CreateSparseTexture = ::CreateSparseTexture;
+    table.GetSparseBufferMemoryDesc = ::GetSparseBufferMemoryDesc;
+    table.GetSparseTextureMemoryDesc = ::GetSparseTextureMemoryDesc;
     table.GetTextureSparseDesc = ::GetTextureSparseDesc;
     table.QueueBindSparseMemory = ::QueueBindSparseMemory;
 

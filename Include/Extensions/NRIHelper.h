@@ -35,17 +35,6 @@ NriStruct(BufferUploadDesc) {
     Nri(AccessStage) after;
 };
 
-NriStruct(ResourceGroupDesc) {
-    Nri(MemoryLocation) memoryLocation;
-    NriPtr(Texture) const* textures;
-    uint32_t textureNum;
-    NriPtr(Buffer) const* buffers;
-    uint32_t bufferNum;
-    NriOptional uint64_t preferredMemorySize; // desired chunk size (but can be greater if a resource doesn't fit), 256 Mb if 0
-    NriOptional float residencyPriority;      // [-1; 1]: low < 0, normal = 0, high > 0
-    NriOptional bool vma;                     // memory allocation goes through "AMD Virtual Memory Allocator"
-};
-
 NriStruct(FormatProps) {
     const char* name;       // format name
     Nri(Format) format;     // self
@@ -71,15 +60,11 @@ NriStruct(FormatProps) {
 
 // Threadsafe: yes
 NriStruct(HelperInterface) {
-    // Optimized memory allocation for a group of resources
-    uint32_t    (NRI_CALL *CalculateAllocationNumber)   (const NriRef(Device) device, const NriRef(ResourceGroupDesc) resourceGroupDesc);
-    Nri(Result) (NRI_CALL *AllocateAndBindMemory)       (NriRef(Device) device, const NriRef(ResourceGroupDesc) resourceGroupDesc, NriOut NriPtr(Memory)* allocations); // "allocations" must have entries >= returned by "CalculateAllocationNumber"
-
     // One-off uploads. Use "NRIStreamer" for streaming
-    Nri(Result) (NRI_CALL *UploadData)                  (NriRef(Queue) queue, const NriPtr(TextureUploadDesc) textureUploadDescs, uint32_t textureUploadDescNum, const NriPtr(BufferUploadDesc) bufferUploadDescs, uint32_t bufferUploadDescNum);
+    Nri(Result) (NRI_CALL *UploadData)              (NriRef(Queue) queue, const NriPtr(TextureUploadDesc) textureUploadDescs, uint32_t textureUploadDescNum, const NriPtr(BufferUploadDesc) bufferUploadDescs, uint32_t bufferUploadDescNum);
 
     // Information about video memory
-    Nri(Result) (NRI_CALL *QueryVideoMemoryInfo)        (const NriRef(Device) device, Nri(MemoryLocation) memoryLocation, NriOut NriRef(VideoMemoryInfo) videoMemoryInfo);
+    Nri(Result) (NRI_CALL *QueryVideoMemoryInfo)    (const NriRef(Device) device, Nri(MemoryLocation) memoryLocation, NriOut NriRef(VideoMemoryInfo) videoMemoryInfo);
 };
 
 // Format utilities

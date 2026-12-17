@@ -387,23 +387,41 @@ Result HelperDataUpload::CopyTextureContent(const TextureUploadDesc& textureUplo
 HelperDeviceMemoryAllocator::HelperDeviceMemoryAllocator(const CoreInterface& NRI, Device& device)
     : m_Heaps(((DeviceBase&)device).GetStdAllocator())
     , m_DedicatedBuffers(((DeviceBase&)device).GetStdAllocator())
+    , m_DedicatedAccelerationStructures(((DeviceBase&)device).GetStdAllocator())
+    , m_DedicatedMicromaps(((DeviceBase&)device).GetStdAllocator())
     , m_DedicatedTextures(((DeviceBase&)device).GetStdAllocator())
     , m_BufferBindingDescs(((DeviceBase&)device).GetStdAllocator())
+    , m_AccelerationStructureBindingDescs(((DeviceBase&)device).GetStdAllocator())
+    , m_MicromapBindingDescs(((DeviceBase&)device).GetStdAllocator())
     , m_TextureBindingDescs(((DeviceBase&)device).GetStdAllocator())
     , m_iCore(NRI)
     , m_Device(device) {
+    ((DeviceBase&)device).FillFunctionTable(m_iLegacy);
 }
 
 Result HelperDeviceMemoryAllocator::AllocateAndBindMemory(const ResourceGroupDesc& resourceGroupDesc, Memory** allocations) {
     size_t allocationNum = 0;
-    Result result = TryToAllocateAndBindMemory(resourceGroupDesc, allocations, allocationNum);
+    Result result = AllocateMemory(resourceGroupDesc, allocations, allocationNum);
 
     if (result != Result::SUCCESS) {
         for (size_t i = 0; i < allocationNum; i++) {
             m_iCore.FreeMemory(allocations[i]);
             allocations[i] = nullptr;
         }
+
+        return result;
     }
+
+    result = m_iLegacy.BindBufferMemory(m_BufferBindingDescs.data(), (uint32_t)m_BufferBindingDescs.size());
+
+    if (result == Result::SUCCESS)
+        result = m_iLegacy.BindTextureMemory(m_TextureBindingDescs.data(), (uint32_t)m_TextureBindingDescs.size());
+
+    if (result == Result::SUCCESS && !m_AccelerationStructureBindingDescs.empty())
+        result = m_iLegacy.BindAccelerationStructureMemory(m_AccelerationStructureBindingDescs.data(), (uint32_t)m_AccelerationStructureBindingDescs.size());
+
+    if (result == Result::SUCCESS && !m_MicromapBindingDescs.empty())
+        result = m_iLegacy.BindMicromapMemory(m_MicromapBindingDescs.data(), (uint32_t)m_MicromapBindingDescs.size());
 
     return result;
 }
@@ -411,7 +429,7 @@ Result HelperDeviceMemoryAllocator::AllocateAndBindMemory(const ResourceGroupDes
 uint32_t HelperDeviceMemoryAllocator::CalculateAllocationNumber(const ResourceGroupDesc& resourceGroupDesc) {
     GroupByMemoryType(resourceGroupDesc.memoryLocation, resourceGroupDesc);
 
-    size_t allocationNum = m_Heaps.size() + m_DedicatedBuffers.size() + m_DedicatedTextures.size();
+    size_t allocationNum = m_Heaps.size() + m_DedicatedBuffers.size() + m_DedicatedTextures.size() + m_DedicatedAccelerationStructures.size() + m_DedicatedMicromaps.size();
 
     return (uint32_t)allocationNum;
 }
@@ -419,6 +437,16 @@ uint32_t HelperDeviceMemoryAllocator::CalculateAllocationNumber(const ResourceGr
 void HelperDeviceMemoryAllocator::GroupByMemoryType(MemoryLocation memoryLocation, const ResourceGroupDesc& resourceGroupDesc) {
     struct BufferAndMemoryDesc {
         Buffer* buffer;
+        MemoryDesc memoryDesc;
+    };
+
+    struct AccelerationStructureAndMemoryDesc {
+        AccelerationStructure* accelerationStructure;
+        MemoryDesc memoryDesc;
+    };
+
+    struct MicromapAndMemoryDesc {
+        Micromap* micromap;
         MemoryDesc memoryDesc;
     };
 
@@ -433,7 +461,23 @@ void HelperDeviceMemoryAllocator::GroupByMemoryType(MemoryLocation memoryLocatio
         Buffer* buffer = resourceGroupDesc.buffers[i];
 
         buffers[i].buffer = buffer;
-        m_iCore.GetBufferMemoryDesc(*buffer, memoryLocation, buffers[i].memoryDesc);
+        m_iLegacy.GetBufferMemoryDesc(*buffer, memoryLocation, buffers[i].memoryDesc);
+    }
+
+    Scratch<AccelerationStructureAndMemoryDesc> accelerationStructures = NRI_ALLOCATE_SCRATCH((DeviceBase&)m_Device, AccelerationStructureAndMemoryDesc, resourceGroupDesc.accelerationStructureNum);
+    for (uint32_t i = 0; i < resourceGroupDesc.accelerationStructureNum; i++) {
+        AccelerationStructure* accelerationStructure = resourceGroupDesc.accelerationStructures[i];
+
+        accelerationStructures[i].accelerationStructure = accelerationStructure;
+        m_iLegacy.GetAccelerationStructureMemoryDesc(*accelerationStructure, memoryLocation, accelerationStructures[i].memoryDesc);
+    }
+
+    Scratch<MicromapAndMemoryDesc> micromaps = NRI_ALLOCATE_SCRATCH((DeviceBase&)m_Device, MicromapAndMemoryDesc, resourceGroupDesc.micromapNum);
+    for (uint32_t i = 0; i < resourceGroupDesc.micromapNum; i++) {
+        Micromap* micromap = resourceGroupDesc.micromaps[i];
+
+        micromaps[i].micromap = micromap;
+        m_iLegacy.GetMicromapMemoryDesc(*micromap, memoryLocation, micromaps[i].memoryDesc);
     }
 
     Scratch<TextureAndMemoryDesc> textures = NRI_ALLOCATE_SCRATCH((DeviceBase&)m_Device, TextureAndMemoryDesc, resourceGroupDesc.textureNum);
@@ -441,13 +485,37 @@ void HelperDeviceMemoryAllocator::GroupByMemoryType(MemoryLocation memoryLocatio
         Texture* texture = resourceGroupDesc.textures[i];
 
         textures[i].texture = texture;
-        m_iCore.GetTextureMemoryDesc(*texture, memoryLocation, textures[i].memoryDesc);
+        m_iLegacy.GetTextureMemoryDesc(*texture, memoryLocation, textures[i].memoryDesc);
     }
 
     // Sort by "alignment"
     if (resourceGroupDesc.bufferNum > 1) {
         std::sort(&buffers[0], &buffers[0] + resourceGroupDesc.bufferNum,
             [](const BufferAndMemoryDesc& a, const BufferAndMemoryDesc& b) -> bool {
+                // Primary key: group by type
+                if (a.memoryDesc.type != b.memoryDesc.type)
+                    return a.memoryDesc.type < b.memoryDesc.type;
+
+                // Secondary key: smallest to largest alignment
+                return a.memoryDesc.alignment < b.memoryDesc.alignment;
+            });
+    }
+
+    if (resourceGroupDesc.accelerationStructureNum > 1) {
+        std::sort(&accelerationStructures[0], &accelerationStructures[0] + resourceGroupDesc.accelerationStructureNum,
+            [](const AccelerationStructureAndMemoryDesc& a, const AccelerationStructureAndMemoryDesc& b) -> bool {
+                // Primary key: group by type
+                if (a.memoryDesc.type != b.memoryDesc.type)
+                    return a.memoryDesc.type < b.memoryDesc.type;
+
+                // Secondary key: smallest to largest alignment
+                return a.memoryDesc.alignment < b.memoryDesc.alignment;
+            });
+    }
+
+    if (resourceGroupDesc.micromapNum > 1) {
+        std::sort(&micromaps[0], &micromaps[0] + resourceGroupDesc.micromapNum,
+            [](const MicromapAndMemoryDesc& a, const MicromapAndMemoryDesc& b) -> bool {
                 // Primary key: group by type
                 if (a.memoryDesc.type != b.memoryDesc.type)
                     return a.memoryDesc.type < b.memoryDesc.type;
@@ -481,6 +549,38 @@ void HelperDeviceMemoryAllocator::GroupByMemoryType(MemoryLocation memoryLocatio
 
             heap.buffers.push_back(buffer);
             heap.bufferOffsets.push_back(offset);
+            heap.size = offset + memoryDesc.size;
+            heap.alignment = std::max(heap.alignment, memoryDesc.alignment);
+        }
+    }
+
+    for (uint32_t i = 0; i < resourceGroupDesc.accelerationStructureNum; i++) {
+        AccelerationStructure* accelerationStructure = accelerationStructures[i].accelerationStructure;
+        const MemoryDesc& memoryDesc = accelerationStructures[i].memoryDesc;
+        if (memoryDesc.mustBeDedicated)
+            m_DedicatedAccelerationStructures.push_back(accelerationStructure);
+        else {
+            MemoryHeap& heap = FindOrCreateHeap(memoryDesc, resourceGroupDesc.preferredMemorySize);
+            uint64_t offset = Align(heap.size, memoryDesc.alignment);
+
+            heap.accelerationStructures.push_back(accelerationStructure);
+            heap.accelerationStructureOffsets.push_back(offset);
+            heap.size = offset + memoryDesc.size;
+            heap.alignment = std::max(heap.alignment, memoryDesc.alignment);
+        }
+    }
+
+    for (uint32_t i = 0; i < resourceGroupDesc.micromapNum; i++) {
+        Micromap* micromap = micromaps[i].micromap;
+        const MemoryDesc& memoryDesc = micromaps[i].memoryDesc;
+        if (memoryDesc.mustBeDedicated)
+            m_DedicatedMicromaps.push_back(micromap);
+        else {
+            MemoryHeap& heap = FindOrCreateHeap(memoryDesc, resourceGroupDesc.preferredMemorySize);
+            uint64_t offset = Align(heap.size, memoryDesc.alignment);
+
+            heap.micromaps.push_back(micromap);
+            heap.micromapOffsets.push_back(offset);
             heap.size = offset + memoryDesc.size;
             heap.alignment = std::max(heap.alignment, memoryDesc.alignment);
         }
@@ -520,6 +620,28 @@ void HelperDeviceMemoryAllocator::FillMemoryBindingDescs(Buffer* const* buffers,
     }
 }
 
+void HelperDeviceMemoryAllocator::FillMemoryBindingDescs(AccelerationStructure* const* accelerationStructures, const uint64_t* accelerationStructureOffsets, uint32_t accelerationStructureNum, Memory& memory) {
+    m_AccelerationStructureBindingDescs.reserve(m_AccelerationStructureBindingDescs.size() + accelerationStructureNum);
+
+    for (uint32_t i = 0; i < accelerationStructureNum; i++) {
+        BindAccelerationStructureMemoryDesc& desc = m_AccelerationStructureBindingDescs.emplace_back();
+        desc.memory = &memory;
+        desc.accelerationStructure = accelerationStructures[i];
+        desc.memoryOffset = accelerationStructureOffsets[i];
+    }
+}
+
+void HelperDeviceMemoryAllocator::FillMemoryBindingDescs(Micromap* const* micromaps, const uint64_t* micromapOffsets, uint32_t micromapNum, Memory& memory) {
+    m_MicromapBindingDescs.reserve(m_MicromapBindingDescs.size() + micromapNum);
+
+    for (uint32_t i = 0; i < micromapNum; i++) {
+        BindMicromapMemoryDesc& desc = m_MicromapBindingDescs.emplace_back();
+        desc.memory = &memory;
+        desc.micromap = micromaps[i];
+        desc.memoryOffset = micromapOffsets[i];
+    }
+}
+
 void HelperDeviceMemoryAllocator::FillMemoryBindingDescs(Texture* const* textures, const uint64_t* textureOffsets, uint32_t textureNum, Memory& memory) {
     m_TextureBindingDescs.reserve(m_TextureBindingDescs.size() + textureNum);
 
@@ -531,7 +653,7 @@ void HelperDeviceMemoryAllocator::FillMemoryBindingDescs(Texture* const* texture
     }
 }
 
-Result HelperDeviceMemoryAllocator::TryToAllocateAndBindMemory(const ResourceGroupDesc& resourceGroupDesc, Memory** allocations, size_t& allocationNum) {
+Result HelperDeviceMemoryAllocator::AllocateMemory(const ResourceGroupDesc& resourceGroupDesc, Memory** allocations, size_t& allocationNum) {
     GroupByMemoryType(resourceGroupDesc.memoryLocation, resourceGroupDesc);
 
     for (MemoryHeap& heap : m_Heaps) {
@@ -558,20 +680,14 @@ Result HelperDeviceMemoryAllocator::TryToAllocateAndBindMemory(const ResourceGro
             return result;
 
         FillMemoryBindingDescs(heap.buffers.data(), heap.bufferOffsets.data(), (uint32_t)heap.buffers.size(), *memory);
+        FillMemoryBindingDescs(heap.accelerationStructures.data(), heap.accelerationStructureOffsets.data(), (uint32_t)heap.accelerationStructures.size(), *memory);
+        FillMemoryBindingDescs(heap.micromaps.data(), heap.micromapOffsets.data(), (uint32_t)heap.micromaps.size(), *memory);
         FillMemoryBindingDescs(heap.textures.data(), heap.textureOffsets.data(), (uint32_t)heap.textures.size(), *memory);
 
         allocationNum++;
     }
 
-    Result result = ProcessDedicatedResources(resourceGroupDesc, allocations, allocationNum);
-
-    if (result == Result::SUCCESS)
-        result = m_iCore.BindBufferMemory(m_BufferBindingDescs.data(), (uint32_t)m_BufferBindingDescs.size());
-
-    if (result == Result::SUCCESS)
-        result = m_iCore.BindTextureMemory(m_TextureBindingDescs.data(), (uint32_t)m_TextureBindingDescs.size());
-
-    return result;
+    return ProcessDedicatedResources(resourceGroupDesc, allocations, allocationNum);
 }
 
 Result HelperDeviceMemoryAllocator::ProcessDedicatedResources(const ResourceGroupDesc& resourceGroupDesc, Memory** allocations, size_t& allocationNum) {
@@ -579,7 +695,7 @@ Result HelperDeviceMemoryAllocator::ProcessDedicatedResources(const ResourceGrou
     MemoryDesc memoryDesc = {};
 
     for (size_t i = 0; i < m_DedicatedBuffers.size(); i++) {
-        m_iCore.GetBufferMemoryDesc(*m_DedicatedBuffers[i], resourceGroupDesc.memoryLocation, memoryDesc);
+        m_iLegacy.GetBufferMemoryDesc(*m_DedicatedBuffers[i], resourceGroupDesc.memoryLocation, memoryDesc);
 
         Memory*& memory = allocations[allocationNum];
 
@@ -597,8 +713,46 @@ Result HelperDeviceMemoryAllocator::ProcessDedicatedResources(const ResourceGrou
         allocationNum++;
     }
 
+    for (size_t i = 0; i < m_DedicatedAccelerationStructures.size(); i++) {
+        m_iLegacy.GetAccelerationStructureMemoryDesc(*m_DedicatedAccelerationStructures[i], resourceGroupDesc.memoryLocation, memoryDesc);
+
+        Memory*& memory = allocations[allocationNum];
+
+        AllocateMemoryDesc allocateMemoryDesc = {};
+        allocateMemoryDesc.type = memoryDesc.type;
+        allocateMemoryDesc.size = memoryDesc.size;
+        allocateMemoryDesc.priority = resourceGroupDesc.residencyPriority;
+
+        Result result = m_iCore.AllocateMemory(m_Device, allocateMemoryDesc, memory);
+        if (result != Result::SUCCESS)
+            return result;
+
+        FillMemoryBindingDescs(m_DedicatedAccelerationStructures.data() + i, &zeroOffset, 1, *memory);
+
+        allocationNum++;
+    }
+
+    for (size_t i = 0; i < m_DedicatedMicromaps.size(); i++) {
+        m_iLegacy.GetMicromapMemoryDesc(*m_DedicatedMicromaps[i], resourceGroupDesc.memoryLocation, memoryDesc);
+
+        Memory*& memory = allocations[allocationNum];
+
+        AllocateMemoryDesc allocateMemoryDesc = {};
+        allocateMemoryDesc.type = memoryDesc.type;
+        allocateMemoryDesc.size = memoryDesc.size;
+        allocateMemoryDesc.priority = resourceGroupDesc.residencyPriority;
+
+        Result result = m_iCore.AllocateMemory(m_Device, allocateMemoryDesc, memory);
+        if (result != Result::SUCCESS)
+            return result;
+
+        FillMemoryBindingDescs(m_DedicatedMicromaps.data() + i, &zeroOffset, 1, *memory);
+
+        allocationNum++;
+    }
+
     for (size_t i = 0; i < m_DedicatedTextures.size(); i++) {
-        m_iCore.GetTextureMemoryDesc(*m_DedicatedTextures[i], resourceGroupDesc.memoryLocation, memoryDesc);
+        m_iLegacy.GetTextureMemoryDesc(*m_DedicatedTextures[i], resourceGroupDesc.memoryLocation, memoryDesc);
 
         Memory*& memory = allocations[allocationNum];
 
@@ -639,6 +793,10 @@ HelperDeviceMemoryAllocator::MemoryHeap& HelperDeviceMemoryAllocator::FindOrCrea
 HelperDeviceMemoryAllocator::MemoryHeap::MemoryHeap(MemoryType memoryType, const StdAllocator<uint8_t>& stdAllocator)
     : buffers(stdAllocator)
     , bufferOffsets(stdAllocator)
+    , accelerationStructures(stdAllocator)
+    , accelerationStructureOffsets(stdAllocator)
+    , micromaps(stdAllocator)
+    , micromapOffsets(stdAllocator)
     , textures(stdAllocator)
     , textureOffsets(stdAllocator)
     , type(memoryType) {

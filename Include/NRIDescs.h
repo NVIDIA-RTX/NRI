@@ -742,7 +742,9 @@ NriBits(TextureUsageBits, uint16_t,                 // Min compatible access:   
     VIDEO_ENCODE                        = NriBit(8),    // VIDEO_ENCODE                             Video encode input / DPB picture
     VIDEO_REFERENCE_ONLY                = NriBit(9),    // VIDEO_*                                  Video DPB/reference-only allocation
     VIDEO_OUTPUT_ONLY                   = NriBit(10),   // VIDEO_*                                  Video decode output / encode input never used as a DPB picture (required if "decodeDpbAndOutputCoincide" is false; encode: pair with "VIDEO_REFERENCE_ONLY" DPB textures, VK may not support the combined usage)
-    SPARSE                              = NriBit(11)    // -                                        Sparse texture, created without memory (see "NRISparse.h", requires "tiers.sparseResources != 0")
+
+    // Internal
+    SPARSE                              = NriBit(11)    // -                                        Marks a sparse texture
 );
 
 // https://docs.vulkan.org/refpages/latest/refpages/source/VkBufferUsageFlagBits.html
@@ -757,12 +759,14 @@ NriBits(BufferUsageBits, uint16_t,                  // Min compatible access:   
     SCRATCH                             = NriBit(6),    // SCRATCH_BUFFER                           Scratch buffer in "CmdBuild*" commands
     SHADER_BINDING_TABLE                = NriBit(7),    // SHADER_BINDING_TABLE                     Shader binding table (SBT) in "CmdDispatchRays*" commands
     ACCELERATION_STRUCTURE_BUILD_INPUT  = NriBit(8),    // SHADER_RESOURCE                          Read-only input in "CmdBuildAccelerationStructures" command
-    ACCELERATION_STRUCTURE_STORAGE      = NriBit(9),    // ACCELERATION_STRUCTURE_READ/WRITE        (INTERNAL) acceleration structure storage
-    MICROMAP_BUILD_INPUT                = NriBit(10),   // SHADER_RESOURCE                          Read-only input in "CmdBuildMicromaps" command
-    MICROMAP_STORAGE                    = NriBit(11),   // MICROMAP_READ/WRITE                      (INTERNAL) micromap storage
-    VIDEO_DECODE                        = NriBit(12),   // VIDEO_DECODE                             Video decode bitstream input
-    VIDEO_ENCODE                        = NriBit(13),   // VIDEO_ENCODE                             Video encode bitstream output
-    SPARSE                              = NriBit(14)    // -                                        Sparse buffer, created without memory (see "NRISparse.h", requires "tiers.sparseResources != 0")
+    MICROMAP_BUILD_INPUT                = NriBit(9),    // SHADER_RESOURCE                          Read-only input in "CmdBuildMicromaps" command
+    VIDEO_DECODE                        = NriBit(10),   // VIDEO_DECODE                             Video decode bitstream input
+    VIDEO_ENCODE                        = NriBit(11),   // VIDEO_ENCODE                             Video encode bitstream output
+
+    // Internal
+    ACCELERATION_STRUCTURE_STORAGE      = NriBit(12),   // ACCELERATION_STRUCTURE_READ/WRITE        Storage for an AccelerationStructure
+    MICROMAP_STORAGE                    = NriBit(13),   // MICROMAP_READ/WRITE                      Storage for a Micromap
+    SPARSE                              = NriBit(14)    // -                                        Marks a sparse buffer
 );
 
 NriEnum(VideoCodec, uint8_t,
@@ -804,7 +808,7 @@ NriStruct(BufferDesc) {
 #pragma endregion
 
 //============================================================================================================================================================================================
-#pragma region [ Resources: binding to memory ]
+#pragma region [ Memory ]
 //============================================================================================================================================================================================
 
 // Contains some encoded implementation specific details
@@ -848,19 +852,6 @@ NriStruct(AllocateMemoryDesc) {
 
     // If "false", may reduce alignment requirements
     bool allowMultisampleTextures;
-};
-
-// Binding resources to a memory (resources can overlap, i.e. alias)
-NriStruct(BindBufferMemoryDesc) {
-    NriPtr(Buffer) buffer;
-    NriPtr(Memory) memory;
-    uint64_t memoryOffset;
-};
-
-NriStruct(BindTextureMemoryDesc) {
-    NriPtr(Texture) texture;
-    NriPtr(Memory) memory;
-    uint64_t memoryOffset;
 };
 
 #pragma endregion

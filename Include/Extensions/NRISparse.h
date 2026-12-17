@@ -9,9 +9,9 @@ Specs:
 - https://docs.vulkan.org/spec/latest/chapters/sparsemem.html
 
 Usage:
-- create sparse resources with "CreateBuffer" / "CreateTexture" and "BufferUsageBits::SPARSE" / "TextureUsageBits::SPARSE"
+- create sparse resources with "CreateSparseBuffer" / "CreateSparseTexture"; the internal "SPARSE" usage bit is added automatically
 - bind their tiles with "QueueBindSparseMemory"; never bind the whole resource with "BindBufferMemory" / "BindTextureMemory"
-- tile memory must use "MemoryLocation::DEVICE"; memory queries return the size of the whole resource
+- query tile memory requirements with "GetSparseBufferMemoryDesc" / "GetSparseTextureMemoryDesc"; the queries use "MemoryLocation::DEVICE" and return the size of the whole resource
 - one "Memory" can back tiles of many resources. If "tiers.memory = 0", those resources must belong to one category: buffers, attachments or other textures
 - D3D11: sparse buffers cannot have vertex, index or constant buffer usage
 - when "vma.enable = true", "vma.alignment" must be a multiple of "SPARSE_TILE_SIZE"
@@ -74,16 +74,24 @@ NriStruct(BindSparseMemoryDesc) {
     uint32_t signalFenceNum;
 };
 
-// Available if "nriGetInterface" succeeds (requires "tiers.sparseResources != 0").
-// Threadsafe: "GetTextureSparseDesc" - yes, "QueueBindSparseMemory" - no (as with "QueueSubmit")
+// Requires "tiers.sparseResources != 0"
+// Threadsafe: yes, except "QueueBindSparseMemory" - no (as with "QueueSubmit")
 NriStruct(SparseInterface) {
-    void        (NRI_CALL *GetTextureSparseDesc)    (const NriRef(Texture) texture, NriOut NriRef(TextureSparseDesc) textureSparseDesc);
+    // Create
+    Nri(Result)     (NRI_CALL *CreateSparseBuffer)          (NriRef(Device) device, const NriRef(BufferDesc) bufferDesc, NriOut NriRef(Buffer*) buffer);
+    Nri(Result)     (NRI_CALL *CreateSparseTexture)         (NriRef(Device) device, const NriRef(TextureDesc) textureDesc, NriOut NriRef(Texture*) texture);
+
+    // Get memory requirements for sparse resources in "DEVICE" memory
+    void            (NRI_CALL *GetSparseBufferMemoryDesc)   (const NriRef(Buffer) buffer, NriOut NriRef(MemoryDesc) memoryDesc);
+    void            (NRI_CALL *GetSparseTextureMemoryDesc)  (const NriRef(Texture) texture, NriOut NriRef(MemoryDesc) memoryDesc);
+
+    void            (NRI_CALL *GetTextureSparseDesc)        (const NriRef(Texture) texture, NriOut NriRef(TextureSparseDesc) textureSparseDesc);
 
     // Bind tiles on a "GRAPHICS" queue; "COMPUTE" / "COPY" support is reported by "features.sparseBindingOnCompute" / "features.sparseBindingOnCopy". Bind each tile at most once per call.
     // Use "waitFences" to finish work using the old mappings, and make work using the new mappings wait for "signalFences".
     // VK: "QueueSubmit" on the same queue does not order these bindings; fences are still required.
     // D3D12: group consecutive bindings of the same resource to the same memory to reduce costly "UpdateTileMappings" calls
-    Nri(Result) (NRI_CALL *QueueBindSparseMemory)   (NriRef(Queue) queue, const NriRef(BindSparseMemoryDesc) bindSparseMemoryDesc);
+    Nri(Result)     (NRI_CALL *QueueBindSparseMemory)       (NriRef(Queue) queue, const NriRef(BindSparseMemoryDesc) bindSparseMemoryDesc);
 };
 
 NriNamespaceEnd

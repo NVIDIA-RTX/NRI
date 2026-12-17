@@ -219,38 +219,6 @@ static void NRI_CALL FreeMemory(Memory* memory) {
     Destroy((MemoryMetal*)memory);
 }
 
-static Result NRI_CALL CreateBuffer(Device& device, const BufferDesc& bufferDesc, Buffer*& buffer) {
-    return ((DeviceMetal&)device).CreateImplementation<BufferMetal>(buffer, bufferDesc);
-}
-
-static Result NRI_CALL CreateTexture(Device& device, const TextureDesc& textureDesc, Texture*& texture) {
-    return ((DeviceMetal&)device).CreateImplementation<TextureMetal>(texture, textureDesc);
-}
-
-static void NRI_CALL GetBufferMemoryDesc(const Buffer& buffer, MemoryLocation memoryLocation, MemoryDesc& memoryDesc) {
-    ((BufferMetal&)buffer).GetMemoryDesc(memoryLocation, memoryDesc);
-}
-
-static void NRI_CALL GetTextureMemoryDesc(const Texture& texture, MemoryLocation memoryLocation, MemoryDesc& memoryDesc) {
-    ((TextureMetal&)texture).GetMemoryDesc(memoryLocation, memoryDesc);
-}
-
-static Result NRI_CALL BindBufferMemory(const BindBufferMemoryDesc* bindBufferMemoryDescs, uint32_t bindBufferMemoryDescNum) {
-    if (!bindBufferMemoryDescNum)
-        return Result::SUCCESS;
-
-    DeviceMetal& deviceMetal = ((BufferMetal*)bindBufferMemoryDescs->buffer)->GetDevice();
-    return deviceMetal.BindBufferMemory(bindBufferMemoryDescs, bindBufferMemoryDescNum);
-}
-
-static Result NRI_CALL BindTextureMemory(const BindTextureMemoryDesc* bindTextureMemoryDescs, uint32_t bindTextureMemoryDescNum) {
-    if (!bindTextureMemoryDescNum)
-        return Result::SUCCESS;
-
-    DeviceMetal& deviceMetal = ((TextureMetal*)bindTextureMemoryDescs->texture)->GetDevice();
-    return deviceMetal.BindTextureMemory(bindTextureMemoryDescs, bindTextureMemoryDescNum);
-}
-
 static void NRI_CALL GetBufferMemoryDesc2(const Device& device, const BufferDesc& bufferDesc, MemoryLocation memoryLocation, MemoryDesc& memoryDesc) {
     ((DeviceMetal&)device).GetMemoryDesc2(bufferDesc, memoryLocation, memoryDesc);
 }
@@ -654,12 +622,6 @@ Result DeviceMetal::FillFunctionTable(CoreInterface& table) const {
     table.DestroyFence = ::DestroyFence;
     table.AllocateMemory = ::AllocateMemory;
     table.FreeMemory = ::FreeMemory;
-    table.CreateBuffer = ::CreateBuffer;
-    table.CreateTexture = ::CreateTexture;
-    table.GetBufferMemoryDesc = ::GetBufferMemoryDesc;
-    table.GetTextureMemoryDesc = ::GetTextureMemoryDesc;
-    table.BindBufferMemory = ::BindBufferMemory;
-    table.BindTextureMemory = ::BindTextureMemory;
     table.GetBufferMemoryDesc2 = ::GetBufferMemoryDesc2;
     table.GetTextureMemoryDesc2 = ::GetTextureMemoryDesc2;
     table.CreateCommittedBuffer = ::CreateCommittedBuffer;
@@ -810,10 +772,6 @@ static Result NRI_CALL CreateRayTracingPipeline(Device& device, const RayTracing
     return ((DeviceMetal&)device).CreateImplementation<PipelineMetal>(pipeline, desc);
 }
 
-static Result NRI_CALL CreateAccelerationStructure(Device& device, const AccelerationStructureDesc& desc, AccelerationStructure*& structure) {
-    return ((DeviceMetal&)device).CreateImplementation<AccelerationStructureMetal>(structure, desc);
-}
-
 static Result NRI_CALL CreateAccelerationStructureDescriptor(const AccelerationStructure& structure, Descriptor*& descriptor) {
     const auto& impl = (const AccelerationStructureMetal&)structure;
 
@@ -840,20 +798,8 @@ static Buffer* NRI_CALL GetAccelerationStructureBuffer(const AccelerationStructu
     return ((const AccelerationStructureMetal&)structure).GetBuffer();
 }
 
-static void NRI_CALL GetAccelerationStructureMemoryDesc(const AccelerationStructure& structure, MemoryLocation location, MemoryDesc& desc) {
-    ((const AccelerationStructureMetal&)structure).GetMemoryDesc(location, desc);
-}
-
 static void NRI_CALL GetAccelerationStructureMemoryDesc2(const Device& device, const AccelerationStructureDesc& desc, MemoryLocation location, MemoryDesc& memoryDesc) {
     ((DeviceMetal&)device).GetMemoryDesc2(desc, location, memoryDesc);
-}
-
-static Result NRI_CALL BindAccelerationStructureMemory(const BindAccelerationStructureMemoryDesc* bindAccelerationStructureMemoryDescs, uint32_t bindAccelerationStructureMemoryDescNum) {
-    if (!bindAccelerationStructureMemoryDescNum)
-        return Result::SUCCESS;
-
-    DeviceMetal& deviceMetal = ((AccelerationStructureMetal*)bindAccelerationStructureMemoryDescs->accelerationStructure)->GetDevice();
-    return deviceMetal.BindAccelerationStructureMemory(bindAccelerationStructureMemoryDescs, bindAccelerationStructureMemoryDescNum);
 }
 
 static Result NRI_CALL CreateCommittedAccelerationStructure(Device& device, MemoryLocation memoryLocation, float priority, const AccelerationStructureDesc& desc, AccelerationStructure*& structure) {
@@ -910,20 +856,6 @@ static Buffer* NRI_CALL GetMicromapBuffer(const Micromap&) {
 static void NRI_CALL DestroyMicromap(Micromap*) {
 }
 
-static Result NRI_CALL CreateMicromap(Device&, const MicromapDesc&, Micromap*& micromap) {
-    micromap = nullptr;
-
-    return Result::UNSUPPORTED;
-}
-
-static void NRI_CALL GetMicromapMemoryDesc(const Micromap&, MemoryLocation, MemoryDesc& memoryDesc) {
-    memoryDesc = {};
-}
-
-static Result NRI_CALL BindMicromapMemory(const BindMicromapMemoryDesc*, uint32_t) {
-    return Result::UNSUPPORTED;
-}
-
 static void NRI_CALL GetMicromapMemoryDesc2(const Device&, const MicromapDesc&, MemoryLocation, MemoryDesc& memoryDesc) {
     memoryDesc = {};
 }
@@ -959,16 +891,13 @@ Result DeviceMetal::FillFunctionTable(RayTracingInterface& table) const {
 
     table = {};
     table.CreateRayTracingPipeline = ::CreateRayTracingPipeline;
-    table.CreateAccelerationStructure = ::CreateAccelerationStructure;
     table.CreateAccelerationStructureDescriptor = ::CreateAccelerationStructureDescriptor;
     table.DestroyAccelerationStructure = ::DestroyAccelerationStructure;
     table.GetAccelerationStructureHandle = ::GetAccelerationStructureHandle;
     table.GetAccelerationStructureBuildScratchBufferSize = ::GetAccelerationStructureBuildScratchBufferSize;
     table.GetAccelerationStructureUpdateScratchBufferSize = ::GetAccelerationStructureUpdateScratchBufferSize;
     table.GetAccelerationStructureBuffer = ::GetAccelerationStructureBuffer;
-    table.GetAccelerationStructureMemoryDesc = ::GetAccelerationStructureMemoryDesc;
     table.GetAccelerationStructureMemoryDesc2 = ::GetAccelerationStructureMemoryDesc2;
-    table.BindAccelerationStructureMemory = ::BindAccelerationStructureMemory;
     table.CreateCommittedAccelerationStructure = ::CreateCommittedAccelerationStructure;
     table.CreatePlacedAccelerationStructure = ::CreatePlacedAccelerationStructure;
     table.WriteShaderGroupIdentifiers = ::WriteShaderGroupIdentifiers;
@@ -982,9 +911,6 @@ Result DeviceMetal::FillFunctionTable(RayTracingInterface& table) const {
     table.GetMicromapBuildScratchBufferSize = ::GetMicromapBuildScratchBufferSize;
     table.GetMicromapBuffer = ::GetMicromapBuffer;
     table.DestroyMicromap = ::DestroyMicromap;
-    table.CreateMicromap = ::CreateMicromap;
-    table.GetMicromapMemoryDesc = ::GetMicromapMemoryDesc;
-    table.BindMicromapMemory = ::BindMicromapMemory;
     table.GetMicromapMemoryDesc2 = ::GetMicromapMemoryDesc2;
     table.CreateCommittedMicromap = ::CreateCommittedMicromap;
     table.CreatePlacedMicromap = ::CreatePlacedMicromap;
@@ -992,6 +918,112 @@ Result DeviceMetal::FillFunctionTable(RayTracingInterface& table) const {
     table.CmdWriteMicromapSizes = ::CmdWriteMicromapSizes;
     table.CmdCopyMicromap = ::CmdCopyMicromap;
     table.GetMicromapNativeObject = ::GetMicromapNativeObject;
+
+    return Result::SUCCESS;
+}
+
+#pragma endregion
+
+//============================================================================================================================================================================================
+#pragma region[  Legacy  ]
+
+static Result NRI_CALL CreateBuffer(Device& device, const BufferDesc& bufferDesc, Buffer*& buffer) {
+    return ((DeviceMetal&)device).CreateImplementation<BufferMetal>(buffer, bufferDesc);
+}
+
+static Result NRI_CALL CreateTexture(Device& device, const TextureDesc& textureDesc, Texture*& texture) {
+    return ((DeviceMetal&)device).CreateImplementation<TextureMetal>(texture, textureDesc);
+}
+
+static Result NRI_CALL CreateAccelerationStructure(Device& device, const AccelerationStructureDesc& desc, AccelerationStructure*& structure) {
+    if (((DeviceMetal&)device).GetDesc().tiers.rayTracing < 1) {
+        structure = nullptr;
+
+        return Result::UNSUPPORTED;
+    }
+
+    return ((DeviceMetal&)device).CreateImplementation<AccelerationStructureMetal>(structure, desc);
+}
+
+static Result NRI_CALL CreateMicromap(Device&, const MicromapDesc&, Micromap*& micromap) {
+    micromap = nullptr;
+
+    return Result::UNSUPPORTED;
+}
+
+static void NRI_CALL GetBufferMemoryDesc(const Buffer& buffer, MemoryLocation memoryLocation, MemoryDesc& memoryDesc) {
+    ((BufferMetal&)buffer).GetMemoryDesc(memoryLocation, memoryDesc);
+}
+
+static void NRI_CALL GetTextureMemoryDesc(const Texture& texture, MemoryLocation memoryLocation, MemoryDesc& memoryDesc) {
+    ((TextureMetal&)texture).GetMemoryDesc(memoryLocation, memoryDesc);
+}
+
+static void NRI_CALL GetAccelerationStructureMemoryDesc(const AccelerationStructure& structure, MemoryLocation location, MemoryDesc& desc) {
+    ((const AccelerationStructureMetal&)structure).GetMemoryDesc(location, desc);
+}
+
+static void NRI_CALL GetMicromapMemoryDesc(const Micromap&, MemoryLocation, MemoryDesc& memoryDesc) {
+    memoryDesc = {};
+}
+
+static Result NRI_CALL BindBufferMemory(const BindBufferMemoryDesc* bindBufferMemoryDescs, uint32_t bindBufferMemoryDescNum) {
+    if (!bindBufferMemoryDescNum)
+        return Result::SUCCESS;
+
+    DeviceMetal& deviceMetal = ((BufferMetal*)bindBufferMemoryDescs->buffer)->GetDevice();
+    return deviceMetal.BindBufferMemory(bindBufferMemoryDescs, bindBufferMemoryDescNum);
+}
+
+static Result NRI_CALL BindTextureMemory(const BindTextureMemoryDesc* bindTextureMemoryDescs, uint32_t bindTextureMemoryDescNum) {
+    if (!bindTextureMemoryDescNum)
+        return Result::SUCCESS;
+
+    DeviceMetal& deviceMetal = ((TextureMetal*)bindTextureMemoryDescs->texture)->GetDevice();
+    return deviceMetal.BindTextureMemory(bindTextureMemoryDescs, bindTextureMemoryDescNum);
+}
+
+static Result NRI_CALL BindAccelerationStructureMemory(const BindAccelerationStructureMemoryDesc* bindAccelerationStructureMemoryDescs, uint32_t bindAccelerationStructureMemoryDescNum) {
+    if (!bindAccelerationStructureMemoryDescNum)
+        return Result::SUCCESS;
+
+    DeviceMetal& deviceMetal = ((AccelerationStructureMetal*)bindAccelerationStructureMemoryDescs->accelerationStructure)->GetDevice();
+    return deviceMetal.BindAccelerationStructureMemory(bindAccelerationStructureMemoryDescs, bindAccelerationStructureMemoryDescNum);
+}
+
+static Result NRI_CALL BindMicromapMemory(const BindMicromapMemoryDesc*, uint32_t) {
+    return Result::UNSUPPORTED;
+}
+
+static uint32_t NRI_CALL CalculateAllocationNumber(const Device& device, const ResourceGroupDesc& resourceGroupDesc) {
+    DeviceMetal& deviceMetal = (DeviceMetal&)device;
+    HelperDeviceMemoryAllocator allocator(deviceMetal.GetCoreInterface(), (Device&)device);
+
+    return allocator.CalculateAllocationNumber(resourceGroupDesc);
+}
+
+static Result NRI_CALL AllocateAndBindMemory(Device& device, const ResourceGroupDesc& resourceGroupDesc, Memory** allocations) {
+    DeviceMetal& deviceMetal = (DeviceMetal&)device;
+    HelperDeviceMemoryAllocator allocator(deviceMetal.GetCoreInterface(), device);
+
+    return allocator.AllocateAndBindMemory(resourceGroupDesc, allocations);
+}
+
+Result DeviceMetal::FillFunctionTable(LegacyInterface& table) const {
+    table.CreateBuffer = ::CreateBuffer;
+    table.CreateTexture = ::CreateTexture;
+    table.CreateAccelerationStructure = ::CreateAccelerationStructure;
+    table.CreateMicromap = ::CreateMicromap;
+    table.GetBufferMemoryDesc = ::GetBufferMemoryDesc;
+    table.GetTextureMemoryDesc = ::GetTextureMemoryDesc;
+    table.GetAccelerationStructureMemoryDesc = ::GetAccelerationStructureMemoryDesc;
+    table.GetMicromapMemoryDesc = ::GetMicromapMemoryDesc;
+    table.BindBufferMemory = ::BindBufferMemory;
+    table.BindTextureMemory = ::BindTextureMemory;
+    table.BindAccelerationStructureMemory = ::BindAccelerationStructureMemory;
+    table.BindMicromapMemory = ::BindMicromapMemory;
+    table.CalculateAllocationNumber = ::CalculateAllocationNumber;
+    table.AllocateAndBindMemory = ::AllocateAndBindMemory;
 
     return Result::SUCCESS;
 }
@@ -1009,27 +1041,11 @@ static Result NRI_CALL UploadData(Queue& queue, const TextureUploadDesc* texture
     return helperDataUpload.UploadData(textureUploadDescs, textureUploadDescNum, bufferUploadDescs, bufferUploadDescNum);
 }
 
-static uint32_t NRI_CALL CalculateAllocationNumber(const Device& device, const ResourceGroupDesc& resourceGroupDesc) {
-    DeviceMetal& deviceMetal = (DeviceMetal&)device;
-    HelperDeviceMemoryAllocator allocator(deviceMetal.GetCoreInterface(), (Device&)device);
-
-    return allocator.CalculateAllocationNumber(resourceGroupDesc);
-}
-
-static Result NRI_CALL AllocateAndBindMemory(Device& device, const ResourceGroupDesc& resourceGroupDesc, Memory** allocations) {
-    DeviceMetal& deviceMetal = (DeviceMetal&)device;
-    HelperDeviceMemoryAllocator allocator(deviceMetal.GetCoreInterface(), device);
-
-    return allocator.AllocateAndBindMemory(resourceGroupDesc, allocations);
-}
-
 static Result NRI_CALL QueryVideoMemoryInfo(const Device& device, MemoryLocation memoryLocation, VideoMemoryInfo& videoMemoryInfo) {
     return ((const DeviceMetal&)device).QueryVideoMemoryInfo(memoryLocation, videoMemoryInfo);
 }
 
 Result DeviceMetal::FillFunctionTable(HelperInterface& table) const {
-    table.CalculateAllocationNumber = ::CalculateAllocationNumber;
-    table.AllocateAndBindMemory = ::AllocateAndBindMemory;
     table.UploadData = ::UploadData;
     table.QueryVideoMemoryInfo = ::QueryVideoMemoryInfo;
 

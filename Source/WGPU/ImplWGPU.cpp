@@ -187,42 +187,6 @@ static void NRI_CALL FreeMemory(Memory* memory) {
     Destroy((MemoryWGPU*)memory);
 }
 
-static Result NRI_CALL CreateBuffer(Device& device, const BufferDesc& bufferDesc, Buffer*& buffer) {
-    return ((DeviceWGPU&)device).CreateImplementation<BufferWGPU>(buffer, bufferDesc);
-}
-
-static Result NRI_CALL CreateTexture(Device& device, const TextureDesc& textureDesc, Texture*& texture) {
-    return ((DeviceWGPU&)device).CreateImplementation<TextureWGPU>(texture, textureDesc);
-}
-
-static void NRI_CALL GetBufferMemoryDesc(const Buffer& buffer, MemoryLocation memoryLocation, MemoryDesc& memoryDesc) {
-    const BufferDesc& bufferDesc = ((BufferWGPU&)buffer).GetDesc();
-    memoryDesc = {std::max<uint64_t>(bufferDesc.size, 1), 1, (MemoryType)memoryLocation, false};
-}
-
-static void NRI_CALL GetTextureMemoryDesc(const Texture& texture, MemoryLocation memoryLocation, MemoryDesc& memoryDesc) {
-    const TextureDesc& textureDesc = ((TextureWGPU&)texture).GetDesc();
-    uint64_t size = (uint64_t)textureDesc.width * std::max((Dim_t)1, textureDesc.height) * std::max((Dim_t)1, textureDesc.depth) * std::max((Dim_t)1, textureDesc.layerNum) * std::max((Dim_t)1, textureDesc.mipNum);
-
-    memoryDesc = {std::max<uint64_t>(size, 1), 1, (MemoryType)memoryLocation, false};
-}
-
-static Result NRI_CALL BindBufferMemory(const BindBufferMemoryDesc* bindBufferMemoryDescs, uint32_t bindBufferMemoryDescNum) {
-    for (uint32_t i = 0; i < bindBufferMemoryDescNum; i++) {
-        BufferWGPU& buffer = *(BufferWGPU*)bindBufferMemoryDescs[i].buffer;
-        const MemoryWGPU& memory = *(MemoryWGPU*)bindBufferMemoryDescs[i].memory;
-        Result result = buffer.SetHostVisible(memory.GetMemoryLocation());
-        if (result != Result::SUCCESS)
-            return result;
-    }
-
-    return Result::SUCCESS;
-}
-
-static Result NRI_CALL BindTextureMemory(const BindTextureMemoryDesc*, uint32_t) {
-    return Result::SUCCESS;
-}
-
 static void NRI_CALL GetBufferMemoryDesc2(const Device&, const BufferDesc& bufferDesc, MemoryLocation memoryLocation, MemoryDesc& memoryDesc) {
     memoryDesc = {std::max<uint64_t>(bufferDesc.size, 1), 1, (MemoryType)memoryLocation, false};
 }
@@ -667,12 +631,6 @@ Result DeviceWGPU::FillFunctionTable(CoreInterface& table) const {
     table.DestroyFence = ::DestroyFence;
     table.AllocateMemory = ::AllocateMemory;
     table.FreeMemory = ::FreeMemory;
-    table.CreateBuffer = ::CreateBuffer;
-    table.CreateTexture = ::CreateTexture;
-    table.GetBufferMemoryDesc = ::GetBufferMemoryDesc;
-    table.GetTextureMemoryDesc = ::GetTextureMemoryDesc;
-    table.BindBufferMemory = ::BindBufferMemory;
-    table.BindTextureMemory = ::BindTextureMemory;
     table.GetBufferMemoryDesc2 = ::GetBufferMemoryDesc2;
     table.GetTextureMemoryDesc2 = ::GetTextureMemoryDesc2;
     table.CreateCommittedBuffer = ::CreateCommittedBuffer;
@@ -758,14 +716,70 @@ Result DeviceWGPU::FillFunctionTable(CoreInterface& table) const {
 #pragma endregion
 
 //============================================================================================================================================================================================
-#pragma region[  Helper  ]
+#pragma region[  Legacy  ]
 
-static Result NRI_CALL UploadData(Queue& queue, const TextureUploadDesc* textureUploadDescs, uint32_t textureUploadDescNum, const BufferUploadDesc* bufferUploadDescs, uint32_t bufferUploadDescNum) {
-    QueueWGPU& queueWGPU = (QueueWGPU&)queue;
-    DeviceWGPU& deviceWGPU = queueWGPU.GetDevice();
-    HelperDataUpload helperDataUpload(deviceWGPU.GetCoreInterface(), (Device&)deviceWGPU, queue);
+static Result NRI_CALL CreateBuffer(Device& device, const BufferDesc& bufferDesc, Buffer*& buffer) {
+    return ((DeviceWGPU&)device).CreateImplementation<BufferWGPU>(buffer, bufferDesc);
+}
 
-    return helperDataUpload.UploadData(textureUploadDescs, textureUploadDescNum, bufferUploadDescs, bufferUploadDescNum);
+static Result NRI_CALL CreateTexture(Device& device, const TextureDesc& textureDesc, Texture*& texture) {
+    return ((DeviceWGPU&)device).CreateImplementation<TextureWGPU>(texture, textureDesc);
+}
+
+static Result NRI_CALL CreateAccelerationStructure(Device&, const AccelerationStructureDesc&, AccelerationStructure*& accelerationStructure) {
+    accelerationStructure = nullptr;
+
+    return Result::UNSUPPORTED;
+}
+
+static Result NRI_CALL CreateMicromap(Device&, const MicromapDesc&, Micromap*& micromap) {
+    micromap = nullptr;
+
+    return Result::UNSUPPORTED;
+}
+
+static void NRI_CALL GetBufferMemoryDesc(const Buffer& buffer, MemoryLocation memoryLocation, MemoryDesc& memoryDesc) {
+    const BufferDesc& bufferDesc = ((BufferWGPU&)buffer).GetDesc();
+    memoryDesc = {std::max<uint64_t>(bufferDesc.size, 1), 1, (MemoryType)memoryLocation, false};
+}
+
+static void NRI_CALL GetTextureMemoryDesc(const Texture& texture, MemoryLocation memoryLocation, MemoryDesc& memoryDesc) {
+    const TextureDesc& textureDesc = ((TextureWGPU&)texture).GetDesc();
+    uint64_t size = (uint64_t)textureDesc.width * std::max((Dim_t)1, textureDesc.height) * std::max((Dim_t)1, textureDesc.depth) * std::max((Dim_t)1, textureDesc.layerNum) * std::max((Dim_t)1, textureDesc.mipNum);
+
+    memoryDesc = {std::max<uint64_t>(size, 1), 1, (MemoryType)memoryLocation, false};
+}
+
+static void NRI_CALL GetAccelerationStructureMemoryDesc(const AccelerationStructure&, MemoryLocation, MemoryDesc& memoryDesc) {
+    memoryDesc = {};
+}
+
+static void NRI_CALL GetMicromapMemoryDesc(const Micromap&, MemoryLocation, MemoryDesc& memoryDesc) {
+    memoryDesc = {};
+}
+
+static Result NRI_CALL BindBufferMemory(const BindBufferMemoryDesc* bindBufferMemoryDescs, uint32_t bindBufferMemoryDescNum) {
+    for (uint32_t i = 0; i < bindBufferMemoryDescNum; i++) {
+        BufferWGPU& buffer = *(BufferWGPU*)bindBufferMemoryDescs[i].buffer;
+        const MemoryWGPU& memory = *(MemoryWGPU*)bindBufferMemoryDescs[i].memory;
+        Result result = buffer.SetHostVisible(memory.GetMemoryLocation());
+        if (result != Result::SUCCESS)
+            return result;
+    }
+
+    return Result::SUCCESS;
+}
+
+static Result NRI_CALL BindTextureMemory(const BindTextureMemoryDesc*, uint32_t) {
+    return Result::SUCCESS;
+}
+
+static Result NRI_CALL BindAccelerationStructureMemory(const BindAccelerationStructureMemoryDesc*, uint32_t) {
+    return Result::UNSUPPORTED;
+}
+
+static Result NRI_CALL BindMicromapMemory(const BindMicromapMemoryDesc*, uint32_t) {
+    return Result::UNSUPPORTED;
 }
 
 static uint32_t NRI_CALL CalculateAllocationNumber(const Device& device, const ResourceGroupDesc& resourceGroupDesc) {
@@ -782,6 +796,38 @@ static Result NRI_CALL AllocateAndBindMemory(Device& device, const ResourceGroup
     return allocator.AllocateAndBindMemory(resourceGroupDesc, allocations);
 }
 
+Result DeviceWGPU::FillFunctionTable(LegacyInterface& table) const {
+    table.CreateBuffer = ::CreateBuffer;
+    table.CreateTexture = ::CreateTexture;
+    table.CreateAccelerationStructure = ::CreateAccelerationStructure;
+    table.CreateMicromap = ::CreateMicromap;
+    table.GetBufferMemoryDesc = ::GetBufferMemoryDesc;
+    table.GetTextureMemoryDesc = ::GetTextureMemoryDesc;
+    table.GetAccelerationStructureMemoryDesc = ::GetAccelerationStructureMemoryDesc;
+    table.GetMicromapMemoryDesc = ::GetMicromapMemoryDesc;
+    table.BindBufferMemory = ::BindBufferMemory;
+    table.BindTextureMemory = ::BindTextureMemory;
+    table.BindAccelerationStructureMemory = ::BindAccelerationStructureMemory;
+    table.BindMicromapMemory = ::BindMicromapMemory;
+    table.CalculateAllocationNumber = ::CalculateAllocationNumber;
+    table.AllocateAndBindMemory = ::AllocateAndBindMemory;
+
+    return Result::SUCCESS;
+}
+
+#pragma endregion
+
+//============================================================================================================================================================================================
+#pragma region[  Helper  ]
+
+static Result NRI_CALL UploadData(Queue& queue, const TextureUploadDesc* textureUploadDescs, uint32_t textureUploadDescNum, const BufferUploadDesc* bufferUploadDescs, uint32_t bufferUploadDescNum) {
+    QueueWGPU& queueWGPU = (QueueWGPU&)queue;
+    DeviceWGPU& deviceWGPU = queueWGPU.GetDevice();
+    HelperDataUpload helperDataUpload(deviceWGPU.GetCoreInterface(), (Device&)deviceWGPU, queue);
+
+    return helperDataUpload.UploadData(textureUploadDescs, textureUploadDescNum, bufferUploadDescs, bufferUploadDescNum);
+}
+
 static Result NRI_CALL QueryVideoMemoryInfo(const Device&, MemoryLocation, VideoMemoryInfo& videoMemoryInfo) {
     videoMemoryInfo = {};
 
@@ -789,8 +835,6 @@ static Result NRI_CALL QueryVideoMemoryInfo(const Device&, MemoryLocation, Video
 }
 
 Result DeviceWGPU::FillFunctionTable(HelperInterface& table) const {
-    table.CalculateAllocationNumber = ::CalculateAllocationNumber;
-    table.AllocateAndBindMemory = ::AllocateAndBindMemory;
     table.UploadData = ::UploadData;
     table.QueryVideoMemoryInfo = ::QueryVideoMemoryInfo;
 

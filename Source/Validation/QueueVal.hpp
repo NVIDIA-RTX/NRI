@@ -107,7 +107,7 @@ NRI_INLINE Result QueueVal::BindSparseMemory(const BindSparseMemoryDesc& bindSpa
 
         if (bindingDesc.memory) {
             MemoryDesc memoryDesc = {};
-            GetCoreInterfaceImpl().GetBufferMemoryDesc(*bufferVal.GetImpl(), MemoryLocation::DEVICE, memoryDesc);
+            GetSparseInterfaceImpl().GetSparseBufferMemoryDesc(*bufferVal.GetImpl(), memoryDesc);
 
             uint64_t tileNum = bindingDesc.singleMemoryTile ? 1 : (size + SPARSE_TILE_SIZE - 1) / SPARSE_TILE_SIZE;
             Result result = ValidateTileMemory(*(MemoryVal*)bindingDesc.memory, memoryDesc.type, bindingDesc.memoryOffset, tileNum);
@@ -197,7 +197,7 @@ NRI_INLINE Result QueueVal::BindSparseMemory(const BindSparseMemoryDesc& bindSpa
 
         if (bindingDesc.memory) {
             MemoryDesc memoryDesc = {};
-            GetCoreInterfaceImpl().GetTextureMemoryDesc(*textureVal.GetImpl(), MemoryLocation::DEVICE, memoryDesc);
+            GetSparseInterfaceImpl().GetSparseTextureMemoryDesc(*textureVal.GetImpl(), memoryDesc);
 
             Result result = ValidateTileMemory(*(MemoryVal*)bindingDesc.memory, memoryDesc.type, bindingDesc.memoryOffset, bindingDesc.singleMemoryTile ? 1 : tileNum);
             if (result != Result::SUCCESS)
@@ -232,7 +232,7 @@ NRI_INLINE Result QueueVal::ValidateTileMemory(const MemoryVal& memoryVal, Memor
 
     NRI_RETURN_ON_FAILURE(&m_Device, (memoryOffset + tileNum * SPARSE_TILE_SIZE) <= memoryVal.GetSize(), Result::INVALID_ARGUMENT, "the tiles are out of memory bounds");
     NRI_RETURN_ON_FAILURE(&m_Device, memoryVal.GetMemoryLocation() == MemoryLocation::DEVICE, Result::INVALID_ARGUMENT, "the memory must be in 'DEVICE' memory");
-    NRI_RETURN_ON_FAILURE(&m_Device, memoryVal.GetType() == resourceMemoryType, Result::INVALID_ARGUMENT, "the memory 'type' must match the resource (see 'GetBufferMemoryDesc' / 'GetTextureMemoryDesc')");
+    NRI_RETURN_ON_FAILURE(&m_Device, memoryVal.GetType() == resourceMemoryType, Result::INVALID_ARGUMENT, "the memory 'type' must match the resource (see 'GetSparseBufferMemoryDesc' / 'GetSparseTextureMemoryDesc')");
     NRI_RETURN_ON_FAILURE(&m_Device, (memoryVal.GetVmaAlignment() % SPARSE_TILE_SIZE) == 0, Result::INVALID_ARGUMENT, "the 'vma' alignment must be a multiple of 'SPARSE_TILE_SIZE'");
 
     return Result::SUCCESS;

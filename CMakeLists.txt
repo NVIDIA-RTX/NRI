@@ -1240,6 +1240,7 @@ set(NRI_EXTENSIONS
     "Include/Extensions/NRIDeviceCreation.h"
     "Include/Extensions/NRIHelper.h"
     "Include/Extensions/NRIImgui.h"
+    "Include/Extensions/NRILegacy.h"
     "Include/Extensions/NRILowLatency.h"
     "Include/Extensions/NRIMeshShader.h"
     "Include/Extensions/NRIRayTracing.h"

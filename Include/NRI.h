@@ -39,7 +39,7 @@ Implicit:
 #pragma once
 
 #define NRI_VERSION 193
-#define NRI_VERSION_DATE "16 December 2026"
+#define NRI_VERSION_DATE "17 December 2026"
 
 // Selects the C or C++ interface automatically. Define "NRI_FORCE_C" to use the C interface in C++
 #include "NRIDescs.h"
@@ -105,22 +105,7 @@ NriStruct(CoreInterface) {
     Nri(Result)         (NRI_CALL *AllocateMemory)                  (NriRef(Device) device, const NriRef(AllocateMemoryDesc) allocateMemoryDesc, NriOut NriRef(Memory*) memory);
     void                (NRI_CALL *FreeMemory)                      (NriPtr(Memory) memory);
 
-    // Resources and memory (VK style)
-    // - create a resource (buffer or texture)
-    // - use "Get[Resource]MemoryDesc" to get "MemoryDesc" ("usageBits" and "MemoryLocation" affect returned "MemoryType")
-    // - (optional) group returned "MemoryDesc"s by "MemoryType", but don't group if "mustBeDedicated = true"
-    // - (optional) sort returned "MemoryDesc"s by alignment
-    // - call "AllocateMemory" (even if "mustBeDedicated = true")
-    // - call "Bind[Resource]Memory" to bind resources to "Memory" objects
-    // - (optional) "CalculateAllocationNumber" and "AllocateAndBindMemory" from "NRIHelper" interface simplify this process for buffers and textures
-    Nri(Result)         (NRI_CALL *CreateBuffer)                    (NriRef(Device) device, const NriRef(BufferDesc) bufferDesc, NriOut NriRef(Buffer*) buffer);
-    Nri(Result)         (NRI_CALL *CreateTexture)                   (NriRef(Device) device, const NriRef(TextureDesc) textureDesc, NriOut NriRef(Texture*) texture);
-    void                (NRI_CALL *GetBufferMemoryDesc)             (const NriRef(Buffer) buffer, Nri(MemoryLocation) memoryLocation, NriOut NriRef(MemoryDesc) memoryDesc);
-    void                (NRI_CALL *GetTextureMemoryDesc)            (const NriRef(Texture) texture, Nri(MemoryLocation) memoryLocation, NriOut NriRef(MemoryDesc) memoryDesc);
-    Nri(Result)         (NRI_CALL *BindBufferMemory)                (const NriPtr(BindBufferMemoryDesc) bindBufferMemoryDescs, uint32_t bindBufferMemoryDescNum);
-    Nri(Result)         (NRI_CALL *BindTextureMemory)               (const NriPtr(BindTextureMemoryDesc) bindTextureMemoryDescs, uint32_t bindTextureMemoryDescNum);
-
-    // Resources and memory (D3D12 style)
+    // Resources and memory (D3D12 style, see "NRILegacy.h" for VK style)
     // - VK: "Get[Resource]MemoryDesc2" requires "maintenance4"
     // - Pass a "Nri[Device/DeviceUpload/HostUpload/HostReadback]Heap" macro in place of "memory, offset" to select a heap and let NRI allocate the backing memory
     void                (NRI_CALL *GetBufferMemoryDesc2)            (const NriRef(Device) device, const NriRef(BufferDesc) bufferDesc, Nri(MemoryLocation) memoryLocation, NriOut NriRef(MemoryDesc) memoryDesc); // requires "features.getMemoryDesc2"

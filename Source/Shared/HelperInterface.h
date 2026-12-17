@@ -46,6 +46,10 @@ private:
 
         Vector<Buffer*> buffers;
         Vector<uint64_t> bufferOffsets;
+        Vector<AccelerationStructure*> accelerationStructures;
+        Vector<uint64_t> accelerationStructureOffsets;
+        Vector<Micromap*> micromaps;
+        Vector<uint64_t> micromapOffsets;
         Vector<Texture*> textures;
         Vector<uint64_t> textureOffsets;
         uint64_t size = 0;
@@ -55,16 +59,23 @@ private:
 
     void GroupByMemoryType(MemoryLocation memoryLocation, const ResourceGroupDesc& resourceGroupDesc);
     void FillMemoryBindingDescs(Buffer* const* buffers, const uint64_t* bufferOffsets, uint32_t bufferNum, Memory& memory);
+    void FillMemoryBindingDescs(AccelerationStructure* const* accelerationStructures, const uint64_t* accelerationStructureOffsets, uint32_t accelerationStructureNum, Memory& memory);
+    void FillMemoryBindingDescs(Micromap* const* micromaps, const uint64_t* micromapOffsets, uint32_t micromapNum, Memory& memory);
     void FillMemoryBindingDescs(Texture* const* texture, const uint64_t* textureOffsets, uint32_t textureNum, Memory& memory);
-    Result TryToAllocateAndBindMemory(const ResourceGroupDesc& resourceGroupDesc, Memory** allocations, size_t& allocationNum);
+    Result AllocateMemory(const ResourceGroupDesc& resourceGroupDesc, Memory** allocations, size_t& allocationNum);
     Result ProcessDedicatedResources(const ResourceGroupDesc& resourceGroupDesc, Memory** allocations, size_t& allocationNum);
     MemoryHeap& FindOrCreateHeap(const MemoryDesc& memoryDesc, uint64_t preferredMemorySize);
 
 private:
+    LegacyInterface m_iLegacy = {};
     Vector<MemoryHeap> m_Heaps;
     Vector<Buffer*> m_DedicatedBuffers;
+    Vector<AccelerationStructure*> m_DedicatedAccelerationStructures;
+    Vector<Micromap*> m_DedicatedMicromaps;
     Vector<Texture*> m_DedicatedTextures;
     Vector<BindBufferMemoryDesc> m_BufferBindingDescs;
+    Vector<BindAccelerationStructureMemoryDesc> m_AccelerationStructureBindingDescs;
+    Vector<BindMicromapMemoryDesc> m_MicromapBindingDescs;
     Vector<BindTextureMemoryDesc> m_TextureBindingDescs;
     const CoreInterface& m_iCore;
     Device& m_Device;

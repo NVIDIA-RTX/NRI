@@ -604,52 +604,6 @@ static void NRI_CALL FreeMemory(Memory* memory) {
         GetDeviceVal(*memory).FreeMemory(memory);
 }
 
-static Result NRI_CALL CreateBuffer(Device& device, const BufferDesc& bufferDesc, Buffer*& buffer) {
-    return ((DeviceVal&)device).CreateBuffer(bufferDesc, buffer);
-}
-
-static Result NRI_CALL CreateTexture(Device& device, const TextureDesc& textureDesc, Texture*& texture) {
-    return ((DeviceVal&)device).CreateTexture(textureDesc, texture);
-}
-
-static void NRI_CALL GetBufferMemoryDesc(const Buffer& buffer, MemoryLocation memoryLocation, MemoryDesc& memoryDesc) {
-    const BufferVal& bufferVal = (BufferVal&)buffer;
-    DeviceVal& deviceVal = bufferVal.GetDevice();
-
-    deviceVal.GetCoreInterfaceImpl().GetBufferMemoryDesc(*bufferVal.GetImpl(), memoryLocation, memoryDesc);
-    deviceVal.RegisterMemoryType(memoryDesc.type, memoryLocation);
-}
-
-static void NRI_CALL GetTextureMemoryDesc(const Texture& texture, MemoryLocation memoryLocation, MemoryDesc& memoryDesc) {
-    const TextureVal& bufferVal = (TextureVal&)texture;
-    DeviceVal& deviceVal = bufferVal.GetDevice();
-
-    deviceVal.GetCoreInterfaceImpl().GetTextureMemoryDesc(*bufferVal.GetImpl(), memoryLocation, memoryDesc);
-    deviceVal.RegisterMemoryType(memoryDesc.type, memoryLocation);
-}
-
-static Result NRI_CALL BindBufferMemory(const BindBufferMemoryDesc* bindBufferMemoryDescs, uint32_t bindBufferMemoryDescNum) {
-    if (!bindBufferMemoryDescNum)
-        return Result::SUCCESS;
-
-    if (!bindBufferMemoryDescs)
-        return Result::INVALID_ARGUMENT;
-
-    DeviceVal& deviceVal = ((BufferVal*)bindBufferMemoryDescs->buffer)->GetDevice();
-    return deviceVal.BindBufferMemory(bindBufferMemoryDescs, bindBufferMemoryDescNum);
-}
-
-static Result NRI_CALL BindTextureMemory(const BindTextureMemoryDesc* bindTextureMemoryDescs, uint32_t bindTextureMemoryDescNum) {
-    if (!bindTextureMemoryDescNum)
-        return Result::SUCCESS;
-
-    if (!bindTextureMemoryDescs)
-        return Result::INVALID_ARGUMENT;
-
-    DeviceVal& deviceVal = ((TextureVal*)bindTextureMemoryDescs->texture)->GetDevice();
-    return deviceVal.BindTextureMemory(bindTextureMemoryDescs, bindTextureMemoryDescNum);
-}
-
 static void NRI_CALL GetBufferMemoryDesc2(const Device& device, const BufferDesc& bufferDesc, MemoryLocation memoryLocation, MemoryDesc& memoryDesc) {
     DeviceVal& deviceVal = (DeviceVal&)device;
     deviceVal.GetCoreInterfaceImpl().GetBufferMemoryDesc2(deviceVal.GetImpl(), bufferDesc, memoryLocation, memoryDesc);
@@ -1147,12 +1101,6 @@ Result DeviceVal::FillFunctionTable(CoreInterface& table) const {
     table.DestroyFence = ::DestroyFence;
     table.AllocateMemory = ::AllocateMemory;
     table.FreeMemory = ::FreeMemory;
-    table.CreateBuffer = ::CreateBuffer;
-    table.CreateTexture = ::CreateTexture;
-    table.GetBufferMemoryDesc = ::GetBufferMemoryDesc;
-    table.GetTextureMemoryDesc = ::GetTextureMemoryDesc;
-    table.BindBufferMemory = ::BindBufferMemory;
-    table.BindTextureMemory = ::BindTextureMemory;
     table.GetBufferMemoryDesc2 = ::GetBufferMemoryDesc2;
     table.GetTextureMemoryDesc2 = ::GetTextureMemoryDesc2;
     table.CreateCommittedBuffer = ::CreateCommittedBuffer;
@@ -1299,6 +1247,183 @@ Result DeviceVal::FillFunctionTable(DescriptorHeapInterface& table) const {
 #pragma endregion
 
 //============================================================================================================================================================================================
+#pragma region[  Legacy  ]
+
+static Result NRI_CALL CreateBuffer(Device& device, const BufferDesc& bufferDesc, Buffer*& buffer) {
+    NRI_RETURN_ON_FAILURE((DeviceVal*)&device, !(bufferDesc.usage & BufferUsageBits::SPARSE), Result::INVALID_ARGUMENT, "'SPARSE' resources must be created with 'CreateSparseBuffer'");
+
+    return ((DeviceVal&)device).CreateBuffer(bufferDesc, buffer);
+}
+
+static Result NRI_CALL CreateTexture(Device& device, const TextureDesc& textureDesc, Texture*& texture) {
+    NRI_RETURN_ON_FAILURE((DeviceVal*)&device, !(textureDesc.usage & TextureUsageBits::SPARSE), Result::INVALID_ARGUMENT, "'SPARSE' resources must be created with 'CreateSparseTexture'");
+
+    return ((DeviceVal&)device).CreateTexture(textureDesc, texture);
+}
+
+static Result NRI_CALL CreateAccelerationStructure(Device& device, const AccelerationStructureDesc& accelerationStructureDesc, AccelerationStructure*& accelerationStructure) {
+    return ((DeviceVal&)device).CreateAccelerationStructure(accelerationStructureDesc, accelerationStructure);
+}
+
+static Result NRI_CALL CreateMicromap(Device& device, const MicromapDesc& micromapDesc, Micromap*& micromap) {
+    return ((DeviceVal&)device).CreateMicromap(micromapDesc, micromap);
+}
+
+static void NRI_CALL GetBufferMemoryDesc(const Buffer& buffer, MemoryLocation memoryLocation, MemoryDesc& memoryDesc) {
+    const BufferVal& bufferVal = (BufferVal&)buffer;
+    DeviceVal& deviceVal = bufferVal.GetDevice();
+
+    deviceVal.GetLegacyInterfaceImpl().GetBufferMemoryDesc(*bufferVal.GetImpl(), memoryLocation, memoryDesc);
+    deviceVal.RegisterMemoryType(memoryDesc.type, memoryLocation);
+}
+
+static void NRI_CALL GetTextureMemoryDesc(const Texture& texture, MemoryLocation memoryLocation, MemoryDesc& memoryDesc) {
+    const TextureVal& bufferVal = (TextureVal&)texture;
+    DeviceVal& deviceVal = bufferVal.GetDevice();
+
+    deviceVal.GetLegacyInterfaceImpl().GetTextureMemoryDesc(*bufferVal.GetImpl(), memoryLocation, memoryDesc);
+    deviceVal.RegisterMemoryType(memoryDesc.type, memoryLocation);
+}
+
+static void NRI_CALL GetAccelerationStructureMemoryDesc(const AccelerationStructure& accelerationStructure, MemoryLocation memoryLocation, MemoryDesc& memoryDesc) {
+    const AccelerationStructureVal& accelerationStructureVal = (AccelerationStructureVal&)accelerationStructure;
+    DeviceVal& deviceVal = (DeviceVal&)accelerationStructureVal.GetDevice();
+
+    deviceVal.GetLegacyInterfaceImpl().GetAccelerationStructureMemoryDesc(*accelerationStructureVal.GetImpl(), memoryLocation, memoryDesc);
+    deviceVal.RegisterMemoryType(memoryDesc.type, memoryLocation);
+}
+
+static void NRI_CALL GetMicromapMemoryDesc(const Micromap& micromap, MemoryLocation memoryLocation, MemoryDesc& memoryDesc) {
+    const MicromapVal& micromapVal = (MicromapVal&)micromap;
+    DeviceVal& deviceVal = (DeviceVal&)micromapVal.GetDevice();
+
+    deviceVal.GetLegacyInterfaceImpl().GetMicromapMemoryDesc(*micromapVal.GetImpl(), memoryLocation, memoryDesc);
+    deviceVal.RegisterMemoryType(memoryDesc.type, memoryLocation);
+}
+
+static Result NRI_CALL BindBufferMemory(const BindBufferMemoryDesc* bindBufferMemoryDescs, uint32_t bindBufferMemoryDescNum) {
+    if (!bindBufferMemoryDescNum)
+        return Result::SUCCESS;
+
+    if (!bindBufferMemoryDescs)
+        return Result::INVALID_ARGUMENT;
+
+    DeviceVal& deviceVal = ((BufferVal*)bindBufferMemoryDescs->buffer)->GetDevice();
+    return deviceVal.BindBufferMemory(bindBufferMemoryDescs, bindBufferMemoryDescNum);
+}
+
+static Result NRI_CALL BindTextureMemory(const BindTextureMemoryDesc* bindTextureMemoryDescs, uint32_t bindTextureMemoryDescNum) {
+    if (!bindTextureMemoryDescNum)
+        return Result::SUCCESS;
+
+    if (!bindTextureMemoryDescs)
+        return Result::INVALID_ARGUMENT;
+
+    DeviceVal& deviceVal = ((TextureVal*)bindTextureMemoryDescs->texture)->GetDevice();
+    return deviceVal.BindTextureMemory(bindTextureMemoryDescs, bindTextureMemoryDescNum);
+}
+
+static Result NRI_CALL BindAccelerationStructureMemory(const BindAccelerationStructureMemoryDesc* bindAccelerationStructureMemoryDescs, uint32_t bindAccelerationStructureMemoryDescNum) {
+    if (!bindAccelerationStructureMemoryDescNum)
+        return Result::SUCCESS;
+
+    if (!bindAccelerationStructureMemoryDescs)
+        return Result::INVALID_ARGUMENT;
+
+    DeviceVal& deviceVal = ((AccelerationStructureVal*)bindAccelerationStructureMemoryDescs->accelerationStructure)->GetDevice();
+    return deviceVal.BindAccelerationStructureMemory(bindAccelerationStructureMemoryDescs, bindAccelerationStructureMemoryDescNum);
+}
+
+static Result NRI_CALL BindMicromapMemory(const BindMicromapMemoryDesc* bindMicromapMemoryDescs, uint32_t bindMicromapMemoryDescNum) {
+    if (!bindMicromapMemoryDescNum)
+        return Result::SUCCESS;
+
+    if (!bindMicromapMemoryDescs)
+        return Result::INVALID_ARGUMENT;
+
+    DeviceVal& deviceVal = ((MicromapVal*)bindMicromapMemoryDescs->micromap)->GetDevice();
+    return deviceVal.BindMicromapMemory(bindMicromapMemoryDescs, bindMicromapMemoryDescNum);
+}
+
+static inline bool ValidateResourceGroupDesc(DeviceVal& deviceVal, const ResourceGroupDesc& resourceGroupDesc) {
+    NRI_RETURN_ON_FAILURE(&deviceVal, resourceGroupDesc.memoryLocation < MemoryLocation::MAX_NUM, false, "'memoryLocation' is invalid");
+    NRI_RETURN_ON_FAILURE(&deviceVal, resourceGroupDesc.bufferNum == 0 || resourceGroupDesc.buffers != nullptr, false, "'buffers' is NULL");
+    NRI_RETURN_ON_FAILURE(&deviceVal, resourceGroupDesc.textureNum == 0 || resourceGroupDesc.textures != nullptr, false, "'textures' is NULL");
+
+    NRI_RETURN_ON_FAILURE(&deviceVal, resourceGroupDesc.accelerationStructureNum == 0 || resourceGroupDesc.accelerationStructures != nullptr, false, "'accelerationStructures' is NULL");
+    NRI_RETURN_ON_FAILURE(&deviceVal, resourceGroupDesc.micromapNum == 0 || resourceGroupDesc.micromaps != nullptr, false, "'micromaps' is NULL");
+    NRI_RETURN_ON_FAILURE(&deviceVal, resourceGroupDesc.accelerationStructureNum == 0 || deviceVal.GetDesc().tiers.rayTracing >= 1, false, "'accelerationStructures' requires 'tiers.rayTracing >= 1'");
+    NRI_RETURN_ON_FAILURE(&deviceVal, resourceGroupDesc.micromapNum == 0 || deviceVal.GetDesc().tiers.rayTracing >= 3, false, "'micromaps' requires 'tiers.rayTracing >= 3'");
+
+    for (uint32_t i = 0; i < resourceGroupDesc.bufferNum; i++) {
+        NRI_RETURN_ON_FAILURE(&deviceVal, resourceGroupDesc.buffers[i] != nullptr, false, "'buffers[%u]' is NULL", i);
+        NRI_RETURN_ON_FAILURE(&deviceVal, !(((BufferVal*)resourceGroupDesc.buffers[i])->GetDesc().usage & BufferUsageBits::SPARSE), false, "'buffers[%u]' is sparse (see 'QueueBindSparseMemory')", i);
+    }
+
+    for (uint32_t i = 0; i < resourceGroupDesc.textureNum; i++) {
+        NRI_RETURN_ON_FAILURE(&deviceVal, resourceGroupDesc.textures[i] != nullptr, false, "'textures[%u]' is NULL", i);
+        NRI_RETURN_ON_FAILURE(&deviceVal, !(((TextureVal*)resourceGroupDesc.textures[i])->GetDesc().usage & TextureUsageBits::SPARSE), false, "'textures[%u]' is sparse (see 'QueueBindSparseMemory')", i);
+    }
+
+    for (uint32_t i = 0; i < resourceGroupDesc.accelerationStructureNum; i++) {
+        NRI_RETURN_ON_FAILURE(&deviceVal, resourceGroupDesc.accelerationStructures[i] != nullptr, false, "'accelerationStructures[%u]' is NULL", i);
+        NRI_RETURN_ON_FAILURE(&deviceVal, !((AccelerationStructureVal*)resourceGroupDesc.accelerationStructures[i])->IsBoundToMemory(), false, "'accelerationStructures[%u]' is already bound to memory", i);
+    }
+
+    for (uint32_t i = 0; i < resourceGroupDesc.micromapNum; i++) {
+        NRI_RETURN_ON_FAILURE(&deviceVal, resourceGroupDesc.micromaps[i] != nullptr, false, "'micromaps[%u]' is NULL", i);
+        NRI_RETURN_ON_FAILURE(&deviceVal, !((MicromapVal*)resourceGroupDesc.micromaps[i])->IsBoundToMemory(), false, "'micromaps[%u]' is already bound to memory", i);
+    }
+
+    return true;
+}
+
+static uint32_t NRI_CALL CalculateAllocationNumber(const Device& device, const ResourceGroupDesc& resourceGroupDesc) {
+    DeviceVal& deviceVal = (DeviceVal&)device;
+
+    if (!ValidateResourceGroupDesc(deviceVal, resourceGroupDesc))
+        return 0;
+
+    HelperDeviceMemoryAllocator allocator(deviceVal.GetCoreInterface(), (Device&)device);
+
+    return allocator.CalculateAllocationNumber(resourceGroupDesc);
+}
+
+static Result NRI_CALL AllocateAndBindMemory(Device& device, const ResourceGroupDesc& resourceGroupDesc, Memory** allocations) {
+    DeviceVal& deviceVal = (DeviceVal&)device;
+
+    NRI_RETURN_ON_FAILURE(&deviceVal, allocations != nullptr, Result::INVALID_ARGUMENT, "'allocations' is NULL");
+
+    if (!ValidateResourceGroupDesc(deviceVal, resourceGroupDesc))
+        return Result::INVALID_ARGUMENT;
+
+    HelperDeviceMemoryAllocator allocator(deviceVal.GetCoreInterface(), device);
+
+    return allocator.AllocateAndBindMemory(resourceGroupDesc, allocations);
+}
+
+Result DeviceVal::FillFunctionTable(LegacyInterface& table) const {
+    table.CreateBuffer = ::CreateBuffer;
+    table.CreateTexture = ::CreateTexture;
+    table.CreateAccelerationStructure = ::CreateAccelerationStructure;
+    table.CreateMicromap = ::CreateMicromap;
+    table.GetBufferMemoryDesc = ::GetBufferMemoryDesc;
+    table.GetTextureMemoryDesc = ::GetTextureMemoryDesc;
+    table.GetAccelerationStructureMemoryDesc = ::GetAccelerationStructureMemoryDesc;
+    table.GetMicromapMemoryDesc = ::GetMicromapMemoryDesc;
+    table.BindBufferMemory = ::BindBufferMemory;
+    table.BindTextureMemory = ::BindTextureMemory;
+    table.BindAccelerationStructureMemory = ::BindAccelerationStructureMemory;
+    table.BindMicromapMemory = ::BindMicromapMemory;
+    table.CalculateAllocationNumber = ::CalculateAllocationNumber;
+    table.AllocateAndBindMemory = ::AllocateAndBindMemory;
+
+    return Result::SUCCESS;
+}
+
+#pragma endregion
+
+//============================================================================================================================================================================================
 #pragma region[  Helper  ]
 
 static inline bool ValidateTextureUploadPlane(DeviceVal& device, const TextureDesc& textureDesc, PlaneBits planes) {
@@ -1382,48 +1507,6 @@ static Result NRI_CALL UploadData(Queue& queue, const TextureUploadDesc* texture
     return helperDataUpload.UploadData(textureUploadDescs, textureUploadDescNum, bufferUploadDescs, bufferUploadDescNum);
 }
 
-static inline bool ValidateResourceGroupDesc(DeviceVal& deviceVal, const ResourceGroupDesc& resourceGroupDesc) {
-    NRI_RETURN_ON_FAILURE(&deviceVal, resourceGroupDesc.memoryLocation < MemoryLocation::MAX_NUM, false, "'memoryLocation' is invalid");
-    NRI_RETURN_ON_FAILURE(&deviceVal, resourceGroupDesc.bufferNum == 0 || resourceGroupDesc.buffers != nullptr, false, "'buffers' is NULL");
-    NRI_RETURN_ON_FAILURE(&deviceVal, resourceGroupDesc.textureNum == 0 || resourceGroupDesc.textures != nullptr, false, "'textures' is NULL");
-
-    for (uint32_t i = 0; i < resourceGroupDesc.bufferNum; i++) {
-        NRI_RETURN_ON_FAILURE(&deviceVal, resourceGroupDesc.buffers[i] != nullptr, false, "'buffers[%u]' is NULL", i);
-        NRI_RETURN_ON_FAILURE(&deviceVal, !(((BufferVal*)resourceGroupDesc.buffers[i])->GetDesc().usage & BufferUsageBits::SPARSE), false, "'buffers[%u]' is sparse (see 'QueueBindSparseMemory')", i);
-    }
-
-    for (uint32_t i = 0; i < resourceGroupDesc.textureNum; i++) {
-        NRI_RETURN_ON_FAILURE(&deviceVal, resourceGroupDesc.textures[i] != nullptr, false, "'textures[%u]' is NULL", i);
-        NRI_RETURN_ON_FAILURE(&deviceVal, !(((TextureVal*)resourceGroupDesc.textures[i])->GetDesc().usage & TextureUsageBits::SPARSE), false, "'textures[%u]' is sparse (see 'QueueBindSparseMemory')", i);
-    }
-
-    return true;
-}
-
-static uint32_t NRI_CALL CalculateAllocationNumber(const Device& device, const ResourceGroupDesc& resourceGroupDesc) {
-    DeviceVal& deviceVal = (DeviceVal&)device;
-
-    if (!ValidateResourceGroupDesc(deviceVal, resourceGroupDesc))
-        return 0;
-
-    HelperDeviceMemoryAllocator allocator(deviceVal.GetCoreInterface(), (Device&)device);
-
-    return allocator.CalculateAllocationNumber(resourceGroupDesc);
-}
-
-static Result NRI_CALL AllocateAndBindMemory(Device& device, const ResourceGroupDesc& resourceGroupDesc, Memory** allocations) {
-    DeviceVal& deviceVal = (DeviceVal&)device;
-
-    NRI_RETURN_ON_FAILURE(&deviceVal, allocations != nullptr, Result::INVALID_ARGUMENT, "'allocations' is NULL");
-
-    if (!ValidateResourceGroupDesc(deviceVal, resourceGroupDesc))
-        return Result::INVALID_ARGUMENT;
-
-    HelperDeviceMemoryAllocator allocator(deviceVal.GetCoreInterface(), device);
-
-    return allocator.AllocateAndBindMemory(resourceGroupDesc, allocations);
-}
-
 static Result NRI_CALL QueryVideoMemoryInfo(const Device& device, MemoryLocation memoryLocation, VideoMemoryInfo& videoMemoryInfo) {
     DeviceVal& deviceVal = (DeviceVal&)device;
 
@@ -1431,8 +1514,6 @@ static Result NRI_CALL QueryVideoMemoryInfo(const Device& device, MemoryLocation
 }
 
 Result DeviceVal::FillFunctionTable(HelperInterface& table) const {
-    table.CalculateAllocationNumber = ::CalculateAllocationNumber;
-    table.AllocateAndBindMemory = ::AllocateAndBindMemory;
     table.UploadData = ::UploadData;
     table.QueryVideoMemoryInfo = ::QueryVideoMemoryInfo;
 
@@ -1610,6 +1691,42 @@ Result DeviceVal::FillFunctionTable(MeshShaderInterface& table) const {
 //============================================================================================================================================================================================
 #pragma region[  Sparse  ]
 
+static Result NRI_CALL CreateSparseBuffer(Device& device, const BufferDesc& bufferDesc, Buffer*& buffer) {
+    BufferDesc desc = bufferDesc;
+    desc.usage |= BufferUsageBits::SPARSE;
+
+    return ((DeviceVal&)device).CreateBuffer(desc, buffer);
+}
+
+static Result NRI_CALL CreateSparseTexture(Device& device, const TextureDesc& textureDesc, Texture*& texture) {
+    TextureDesc desc = textureDesc;
+    desc.usage |= TextureUsageBits::SPARSE;
+
+    return ((DeviceVal&)device).CreateTexture(desc, texture);
+}
+
+static void NRI_CALL GetSparseBufferMemoryDesc(const Buffer& buffer, MemoryDesc& memoryDesc) {
+    const BufferVal& bufferVal = (BufferVal&)buffer;
+    DeviceVal& deviceVal = bufferVal.GetDevice();
+
+    memoryDesc = {};
+    NRI_RETURN_ON_FAILURE(&deviceVal, bufferVal.GetDesc().usage & BufferUsageBits::SPARSE, ReturnVoid(), "'buffer' is not 'SPARSE'");
+
+    deviceVal.GetSparseInterfaceImpl().GetSparseBufferMemoryDesc(*bufferVal.GetImpl(), memoryDesc);
+    deviceVal.RegisterMemoryType(memoryDesc.type, MemoryLocation::DEVICE);
+}
+
+static void NRI_CALL GetSparseTextureMemoryDesc(const Texture& texture, MemoryDesc& memoryDesc) {
+    const TextureVal& textureVal = (TextureVal&)texture;
+    DeviceVal& deviceVal = textureVal.GetDevice();
+
+    memoryDesc = {};
+    NRI_RETURN_ON_FAILURE(&deviceVal, textureVal.GetDesc().usage & TextureUsageBits::SPARSE, ReturnVoid(), "'texture' is not 'SPARSE'");
+
+    deviceVal.GetSparseInterfaceImpl().GetSparseTextureMemoryDesc(*textureVal.GetImpl(), memoryDesc);
+    deviceVal.RegisterMemoryType(memoryDesc.type, MemoryLocation::DEVICE);
+}
+
 static void NRI_CALL GetTextureSparseDesc(const Texture& texture, TextureSparseDesc& textureSparseDesc) {
     const TextureVal& textureVal = (TextureVal&)texture;
 
@@ -1627,6 +1744,10 @@ Result DeviceVal::FillFunctionTable(SparseInterface& table) const {
     if (!m_IsExtSupported.sparse)
         return Result::UNSUPPORTED;
 
+    table.CreateSparseBuffer = ::CreateSparseBuffer;
+    table.CreateSparseTexture = ::CreateSparseTexture;
+    table.GetSparseBufferMemoryDesc = ::GetSparseBufferMemoryDesc;
+    table.GetSparseTextureMemoryDesc = ::GetSparseTextureMemoryDesc;
     table.GetTextureSparseDesc = ::GetTextureSparseDesc;
     table.QueueBindSparseMemory = ::QueueBindSparseMemory;
 
@@ -1678,52 +1799,6 @@ static void NRI_CALL DestroyAccelerationStructure(AccelerationStructure* acceler
 static void NRI_CALL DestroyMicromap(Micromap* micromap) {
     if (micromap)
         GetDeviceVal(*micromap).DestroyMicromap(micromap);
-}
-
-static Result NRI_CALL CreateAccelerationStructure(Device& device, const AccelerationStructureDesc& accelerationStructureDesc, AccelerationStructure*& accelerationStructure) {
-    return ((DeviceVal&)device).CreateAccelerationStructure(accelerationStructureDesc, accelerationStructure);
-}
-
-static Result NRI_CALL CreateMicromap(Device& device, const MicromapDesc& micromapDesc, Micromap*& micromap) {
-    return ((DeviceVal&)device).CreateMicromap(micromapDesc, micromap);
-}
-
-static void NRI_CALL GetAccelerationStructureMemoryDesc(const AccelerationStructure& accelerationStructure, MemoryLocation memoryLocation, MemoryDesc& memoryDesc) {
-    const AccelerationStructureVal& accelerationStructureVal = (AccelerationStructureVal&)accelerationStructure;
-    DeviceVal& deviceVal = (DeviceVal&)accelerationStructureVal.GetDevice();
-
-    deviceVal.GetRayTracingInterfaceImpl().GetAccelerationStructureMemoryDesc(*accelerationStructureVal.GetImpl(), memoryLocation, memoryDesc);
-    deviceVal.RegisterMemoryType(memoryDesc.type, memoryLocation);
-}
-
-static void NRI_CALL GetMicromapMemoryDesc(const Micromap& micromap, MemoryLocation memoryLocation, MemoryDesc& memoryDesc) {
-    const MicromapVal& micromapVal = (MicromapVal&)micromap;
-    DeviceVal& deviceVal = (DeviceVal&)micromapVal.GetDevice();
-
-    deviceVal.GetRayTracingInterfaceImpl().GetMicromapMemoryDesc(*micromapVal.GetImpl(), memoryLocation, memoryDesc);
-    deviceVal.RegisterMemoryType(memoryDesc.type, memoryLocation);
-}
-
-static Result NRI_CALL BindAccelerationStructureMemory(const BindAccelerationStructureMemoryDesc* bindAccelerationStructureMemoryDescs, uint32_t bindAccelerationStructureMemoryDescNum) {
-    if (!bindAccelerationStructureMemoryDescNum)
-        return Result::SUCCESS;
-
-    if (!bindAccelerationStructureMemoryDescs)
-        return Result::INVALID_ARGUMENT;
-
-    DeviceVal& deviceVal = ((AccelerationStructureVal*)bindAccelerationStructureMemoryDescs->accelerationStructure)->GetDevice();
-    return deviceVal.BindAccelerationStructureMemory(bindAccelerationStructureMemoryDescs, bindAccelerationStructureMemoryDescNum);
-}
-
-static Result NRI_CALL BindMicromapMemory(const BindMicromapMemoryDesc* bindMicromapMemoryDescs, uint32_t bindMicromapMemoryDescNum) {
-    if (!bindMicromapMemoryDescNum)
-        return Result::SUCCESS;
-
-    if (!bindMicromapMemoryDescs)
-        return Result::INVALID_ARGUMENT;
-
-    DeviceVal& deviceVal = ((MicromapVal*)bindMicromapMemoryDescs->micromap)->GetDevice();
-    return deviceVal.BindMicromapMemory(bindMicromapMemoryDescs, bindMicromapMemoryDescNum);
 }
 
 static void NRI_CALL GetAccelerationStructureMemoryDesc2(const Device& device, const AccelerationStructureDesc& accelerationStructureDesc, MemoryLocation memoryLocation, MemoryDesc& memoryDesc) {
@@ -1862,12 +1937,6 @@ Result DeviceVal::FillFunctionTable(RayTracingInterface& table) const {
     table.GetMicromapBuffer = ::GetMicromapBuffer;
     table.DestroyAccelerationStructure = ::DestroyAccelerationStructure;
     table.DestroyMicromap = ::DestroyMicromap;
-    table.CreateAccelerationStructure = ::CreateAccelerationStructure;
-    table.CreateMicromap = ::CreateMicromap;
-    table.GetAccelerationStructureMemoryDesc = ::GetAccelerationStructureMemoryDesc;
-    table.GetMicromapMemoryDesc = ::GetMicromapMemoryDesc;
-    table.BindAccelerationStructureMemory = ::BindAccelerationStructureMemory;
-    table.BindMicromapMemory = ::BindMicromapMemory;
     table.GetAccelerationStructureMemoryDesc2 = ::GetAccelerationStructureMemoryDesc2;
     table.GetMicromapMemoryDesc2 = ::GetMicromapMemoryDesc2;
     table.CreateCommittedAccelerationStructure = ::CreateCommittedAccelerationStructure;

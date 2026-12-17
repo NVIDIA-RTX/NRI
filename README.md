@@ -53,6 +53,7 @@ Available interfaces:
 - `NRIHelper.h` - a collection of various helpers to ease use of the core interface
 - `NRIDescriptorHeap.h` - directly indexed descriptor heaps
 - `NRIImgui.h` - a lightweight *ImGui* renderer (no *ImGui* dependency)
+- `NRILegacy.h` - compatibility workflows, including resource creation and memory binding for Vulkan without `maintenance4`
 - `NRILowLatency.h` - low latency support (aka *NVIDIA REFLEX*)
 - `NRIMeshShader.h` - mesh shaders
 - `NRIRayTracing.h` - ray tracing

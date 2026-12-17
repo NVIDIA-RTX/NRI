@@ -31,6 +31,10 @@ struct DeviceVal final : public DeviceBase {
         return m_iCoreImpl;
     }
 
+    inline const LegacyInterface& GetLegacyInterfaceImpl() const {
+        return m_iLegacyImpl;
+    }
+
     inline const HelperInterface& GetHelperInterfaceImpl() const {
         return m_iHelperImpl;
     }
@@ -112,6 +116,7 @@ struct DeviceVal final : public DeviceBase {
 
     void Destruct() override;
     Result FillFunctionTable(CoreInterface& table) const override;
+    Result FillFunctionTable(LegacyInterface& table) const override;
     Result FillFunctionTable(DescriptorHeapInterface& table) const override;
     Result FillFunctionTable(HelperInterface& table) const override;
     Result FillFunctionTable(LowLatencyInterface& table) const override;
@@ -223,6 +228,7 @@ private:
 
     // Implementation
     CoreInterface m_iCoreImpl = {};
+    LegacyInterface m_iLegacyImpl = {};
     RayTracingInterface m_iRayTracingImpl = {};
     VideoInterface m_iVideoImpl = {};
     WrapperVKInterface m_iWrapperVKImpl = {};

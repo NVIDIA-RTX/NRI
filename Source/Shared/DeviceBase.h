@@ -78,6 +78,10 @@ struct DeviceBase : public DebugNameBaseVal {
         return Result::UNSUPPORTED;
     }
 
+    inline virtual Result FillFunctionTable(LegacyInterface&) const {
+        return Result::UNSUPPORTED;
+    }
+
     inline virtual Result FillFunctionTable(DescriptorHeapInterface&) const {
         return Result::UNSUPPORTED;
     }

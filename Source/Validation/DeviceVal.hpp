@@ -323,6 +323,9 @@ Result DeviceVal::Create() {
     Result result = deviceBaseImpl.FillFunctionTable(m_iCoreImpl);
     NRI_RETURN_ON_FAILURE(this, result == Result::SUCCESS, result, "Failed to get 'CoreInterface' interface");
 
+    result = deviceBaseImpl.FillFunctionTable(m_iLegacyImpl);
+    NRI_RETURN_ON_FAILURE(this, result == Result::SUCCESS, result, "Failed to get 'LegacyInterface' interface");
+
     result = deviceBaseImpl.FillFunctionTable(m_iHelperImpl);
     NRI_RETURN_ON_FAILURE(this, result == Result::SUCCESS, result, "Failed to get 'HelperInterface' interface");
 
@@ -635,7 +638,11 @@ NRI_INLINE Result DeviceVal::CreateBuffer(const BufferDesc& bufferDesc, Buffer*&
     NRI_RETURN_ON_FAILURE(this, !isSparse || !(bufferDesc.usage & (BufferUsageBits::ACCELERATION_STRUCTURE_STORAGE | BufferUsageBits::MICROMAP_STORAGE)), Result::INVALID_ARGUMENT, "'SPARSE' buffers can't be acceleration structure or micromap storage");
 
     Buffer* bufferImpl = nullptr;
-    Result result = m_iCoreImpl.CreateBuffer(m_Impl, bufferDesc, bufferImpl);
+    Result result;
+    if (isSparse)
+        result = m_iSparseImpl.CreateSparseBuffer(m_Impl, bufferDesc, bufferImpl);
+    else
+        result = m_iLegacyImpl.CreateBuffer(m_Impl, bufferDesc, bufferImpl);
 
     // Sparse buffers use tile bindings and are never host visible
     buffer = nullptr;
@@ -765,7 +772,11 @@ NRI_INLINE Result DeviceVal::CreateTexture(const TextureDesc& textureDesc, Textu
     }
 
     Texture* textureImpl = nullptr;
-    Result result = m_iCoreImpl.CreateTexture(m_Impl, textureDesc, textureImpl);
+    Result result;
+    if (isSparse)
+        result = m_iSparseImpl.CreateSparseTexture(m_Impl, textureDesc, textureImpl);
+    else
+        result = m_iLegacyImpl.CreateTexture(m_Impl, textureDesc, textureImpl);
 
     // The packed-mip layout is only known after creation
     if (result == Result::SUCCESS && isSparse && (textureDesc.layerNum > 1) && (GetDesc().tiers.sparseResources < 4)) {
@@ -1139,7 +1150,7 @@ NRI_INLINE Result DeviceVal::CreateMicromap(const MicromapDesc& micromapDesc, Mi
         NRI_RETURN_ON_FAILURE(this, micromapDesc.usages[i].format < MicromapFormat::MAX_NUM, Result::INVALID_ARGUMENT, "'usages[%u].format' is invalid", i);
 
     Micromap* micromapImpl = nullptr;
-    Result result = m_iRayTracingImpl.CreateMicromap(m_Impl, micromapDesc, micromapImpl);
+    Result result = m_iLegacyImpl.CreateMicromap(m_Impl, micromapDesc, micromapImpl);
 
     micromap = nullptr;
     if (result == Result::SUCCESS)
@@ -1687,6 +1698,7 @@ NRI_INLINE Result DeviceVal::CreateCommandAllocator(const CommandAllocatorVKDesc
 #endif
 
 NRI_INLINE Result DeviceVal::CreateAccelerationStructure(const AccelerationStructureDesc& accelerationStructureDesc, AccelerationStructure*& accelerationStructure) {
+    NRI_RETURN_ON_FAILURE(this, GetDesc().tiers.rayTracing >= 1, Result::INVALID_ARGUMENT, "'tiers.rayTracing < 1'");
     NRI_RETURN_ON_FAILURE(this, accelerationStructureDesc.geometryOrInstanceNum != 0, Result::INVALID_ARGUMENT, "'geometryOrInstanceNum' is 0");
     NRI_RETURN_ON_FAILURE(this, accelerationStructureDesc.type < AccelerationStructureType::MAX_NUM, Result::INVALID_ARGUMENT, "'type' is invalid");
     if (accelerationStructureDesc.type == AccelerationStructureType::BOTTOM_LEVEL && accelerationStructureDesc.geometryOrInstanceNum != 0)
@@ -1732,7 +1744,7 @@ NRI_INLINE Result DeviceVal::CreateAccelerationStructure(const AccelerationStruc
 
     // Create
     AccelerationStructure* accelerationStructureImpl = nullptr;
-    Result result = m_iRayTracingImpl.CreateAccelerationStructure(m_Impl, accelerationStructureDescImpl, accelerationStructureImpl);
+    Result result = m_iLegacyImpl.CreateAccelerationStructure(m_Impl, accelerationStructureDescImpl, accelerationStructureImpl);
 
     accelerationStructure = nullptr;
     if (result == Result::SUCCESS)
@@ -1776,7 +1788,7 @@ NRI_INLINE Result DeviceVal::CreateCommittedBuffer(MemoryLocation memoryLocation
     NRI_RETURN_ON_FAILURE(this, !bufferDesc.shared || memoryLocation == MemoryLocation::DEVICE, Result::INVALID_ARGUMENT, "'shared' resources must be in 'DEVICE' memory");
     NRI_RETURN_ON_FAILURE(this, priority >= -1.0f && priority <= 1.0f, Result::INVALID_ARGUMENT, "'priority' outside of [-1; 1] range");
     NRI_RETURN_ON_FAILURE(this, bufferDesc.size != 0, Result::INVALID_ARGUMENT, "'size' is 0");
-    NRI_RETURN_ON_FAILURE(this, !(bufferDesc.usage & BufferUsageBits::SPARSE), Result::INVALID_ARGUMENT, "'SPARSE' buffers must be created with 'CreateBuffer'");
+    NRI_RETURN_ON_FAILURE(this, !(bufferDesc.usage & BufferUsageBits::SPARSE), Result::INVALID_ARGUMENT, "'SPARSE' buffers must be created with 'CreateSparseBuffer'");
 
     Buffer* bufferImpl = nullptr;
     Result result = m_iCoreImpl.CreateCommittedBuffer(m_Impl, memoryLocation, priority, bufferDesc, bufferImpl);
@@ -1792,7 +1804,7 @@ NRI_INLINE Result DeviceVal::CreateCommittedBuffer(MemoryLocation memoryLocation
 
 NRI_INLINE Result DeviceVal::CreateCommittedTexture(MemoryLocation memoryLocation, float priority, const TextureDesc& textureDesc, Texture*& texture) {
     NRI_RETURN_ON_FAILURE(this, !textureDesc.shared || GetDesc().features.sharedResources, Result::UNSUPPORTED, "'shared' resources are not supported by the device");
-    NRI_RETURN_ON_FAILURE(this, !(textureDesc.usage & TextureUsageBits::SPARSE), Result::INVALID_ARGUMENT, "'SPARSE' textures must be created with 'CreateTexture'");
+    NRI_RETURN_ON_FAILURE(this, !(textureDesc.usage & TextureUsageBits::SPARSE), Result::INVALID_ARGUMENT, "'SPARSE' textures must be created with 'CreateSparseTexture'");
     NRI_RETURN_ON_FAILURE(this, !textureDesc.shared || memoryLocation == MemoryLocation::DEVICE, Result::INVALID_ARGUMENT, "'shared' resources must be in 'DEVICE' memory");
     NRI_RETURN_ON_FAILURE(this, priority >= -1.0f && priority <= 1.0f, Result::INVALID_ARGUMENT, "'priority' outside of [-1; 1] range");
     NRI_RETURN_ON_FAILURE(this, textureDesc.type < TextureType::MAX_NUM, Result::INVALID_ARGUMENT, "'type' is invalid");
@@ -1900,7 +1912,7 @@ NRI_INLINE Result DeviceVal::CreateCommittedAccelerationStructure(MemoryLocation
 NRI_INLINE Result DeviceVal::CreatePlacedBuffer(Memory* memory, uint64_t offset, const BufferDesc& bufferDesc, Buffer*& buffer) {
     NRI_RETURN_ON_FAILURE(this, !bufferDesc.shared, Result::INVALID_ARGUMENT, "'shared' buffers must be created with 'CreateCommittedBuffer'");
     NRI_RETURN_ON_FAILURE(this, bufferDesc.size != 0, Result::INVALID_ARGUMENT, "'size' is 0");
-    NRI_RETURN_ON_FAILURE(this, !(bufferDesc.usage & BufferUsageBits::SPARSE), Result::INVALID_ARGUMENT, "'SPARSE' buffers must be created with 'CreateBuffer'");
+    NRI_RETURN_ON_FAILURE(this, !(bufferDesc.usage & BufferUsageBits::SPARSE), Result::INVALID_ARGUMENT, "'SPARSE' buffers must be created with 'CreateSparseBuffer'");
 
     if (memory) {
         MemoryVal& memoryVal = *(MemoryVal*)memory;
@@ -1941,7 +1953,7 @@ NRI_INLINE Result DeviceVal::CreatePlacedBuffer(Memory* memory, uint64_t offset,
 
 NRI_INLINE Result DeviceVal::CreatePlacedTexture(Memory* memory, uint64_t offset, const TextureDesc& textureDesc, Texture*& texture) {
     NRI_RETURN_ON_FAILURE(this, !textureDesc.shared, Result::INVALID_ARGUMENT, "'shared' textures must be created with 'CreateCommittedTexture'");
-    NRI_RETURN_ON_FAILURE(this, !(textureDesc.usage & TextureUsageBits::SPARSE), Result::INVALID_ARGUMENT, "'SPARSE' textures must be created with 'CreateTexture'");
+    NRI_RETURN_ON_FAILURE(this, !(textureDesc.usage & TextureUsageBits::SPARSE), Result::INVALID_ARGUMENT, "'SPARSE' textures must be created with 'CreateSparseTexture'");
     NRI_RETURN_ON_FAILURE(this, textureDesc.type < TextureType::MAX_NUM, Result::INVALID_ARGUMENT, "'type' is invalid");
     NRI_RETURN_ON_FAILURE(this, textureDesc.format > Format::UNKNOWN && textureDesc.format < Format::MAX_NUM, Result::INVALID_ARGUMENT, "'format' is invalid");
     NRI_RETURN_ON_FAILURE(this, textureDesc.sharingMode < SharingMode::MAX_NUM, Result::INVALID_ARGUMENT, "'sharingMode' is invalid");
@@ -2178,7 +2190,7 @@ NRI_INLINE Result DeviceVal::BindBufferMemory(const BindBufferMemoryDesc* bindBu
 
         if (!memoryVal.IsWrapped()) {
             MemoryDesc memoryDesc = {};
-            m_iCoreImpl.GetBufferMemoryDesc(*bufferVal.GetImpl(), memoryVal.GetMemoryLocation(), memoryDesc);
+            m_iLegacyImpl.GetBufferMemoryDesc(*bufferVal.GetImpl(), memoryVal.GetMemoryLocation(), memoryDesc);
 
             uint64_t rangeMax = bindBufferMemoryDesc.memoryOffset + memoryDesc.size;
             bool memorySizeIsUnknown = memoryVal.GetSize() == 0;
@@ -2190,7 +2202,7 @@ NRI_INLINE Result DeviceVal::BindBufferMemory(const BindBufferMemoryDesc* bindBu
         }
     }
 
-    Result result = m_iCoreImpl.BindBufferMemory(bindBufferMemoryDescsImpl, bindBufferMemoryDescNum);
+    Result result = m_iLegacyImpl.BindBufferMemory(bindBufferMemoryDescsImpl, bindBufferMemoryDescNum);
 
     if (result == Result::SUCCESS) {
         for (uint32_t i = 0; i < bindBufferMemoryDescNum; i++) {
@@ -2223,7 +2235,7 @@ NRI_INLINE Result DeviceVal::BindTextureMemory(const BindTextureMemoryDesc* bind
 
         if (!memoryVal.IsWrapped()) {
             MemoryDesc memoryDesc = {};
-            m_iCoreImpl.GetTextureMemoryDesc(*textureVal.GetImpl(), memoryVal.GetMemoryLocation(), memoryDesc);
+            m_iLegacyImpl.GetTextureMemoryDesc(*textureVal.GetImpl(), memoryVal.GetMemoryLocation(), memoryDesc);
 
             uint64_t rangeMax = bindTextureMemoryDesc.memoryOffset + memoryDesc.size;
             bool memorySizeIsUnknown = memoryVal.GetSize() == 0;
@@ -2235,7 +2247,7 @@ NRI_INLINE Result DeviceVal::BindTextureMemory(const BindTextureMemoryDesc* bind
         }
     }
 
-    Result result = m_iCoreImpl.BindTextureMemory(bindTextureMemoryDescsImpl, bindTextureMemoryDescNum);
+    Result result = m_iLegacyImpl.BindTextureMemory(bindTextureMemoryDescsImpl, bindTextureMemoryDescNum);
 
     if (result == Result::SUCCESS) {
         for (uint32_t i = 0; i < bindTextureMemoryDescNum; i++) {
@@ -2267,7 +2279,7 @@ NRI_INLINE Result DeviceVal::BindMicromapMemory(const BindMicromapMemoryDesc* bi
 
         if (!memoryVal.IsWrapped()) {
             MemoryDesc memoryDesc = {};
-            m_iRayTracingImpl.GetMicromapMemoryDesc(*micromapVal.GetImpl(), memoryVal.GetMemoryLocation(), memoryDesc);
+            m_iLegacyImpl.GetMicromapMemoryDesc(*micromapVal.GetImpl(), memoryVal.GetMemoryLocation(), memoryDesc);
 
             uint64_t rangeMax = bindMicromapMemoryDesc.memoryOffset + memoryDesc.size;
             bool memorySizeIsUnknown = memoryVal.GetSize() == 0;
@@ -2279,7 +2291,7 @@ NRI_INLINE Result DeviceVal::BindMicromapMemory(const BindMicromapMemoryDesc* bi
         }
     }
 
-    Result result = m_iRayTracingImpl.BindMicromapMemory(bindMicromapMemoryDescsImpl, bindMicromapMemoryDescNum);
+    Result result = m_iLegacyImpl.BindMicromapMemory(bindMicromapMemoryDescsImpl, bindMicromapMemoryDescNum);
 
     if (result == Result::SUCCESS) {
         for (uint32_t i = 0; i < bindMicromapMemoryDescNum; i++) {
@@ -2311,7 +2323,7 @@ NRI_INLINE Result DeviceVal::BindAccelerationStructureMemory(const BindAccelerat
 
         if (!memoryVal.IsWrapped()) {
             MemoryDesc memoryDesc = {};
-            m_iRayTracingImpl.GetAccelerationStructureMemoryDesc(*accelerationStructureVal.GetImpl(), memoryVal.GetMemoryLocation(), memoryDesc);
+            m_iLegacyImpl.GetAccelerationStructureMemoryDesc(*accelerationStructureVal.GetImpl(), memoryVal.GetMemoryLocation(), memoryDesc);
 
             uint64_t rangeMax = srcDesc.memoryOffset + memoryDesc.size;
             bool memorySizeIsUnknown = memoryVal.GetSize() == 0;
@@ -2323,7 +2335,7 @@ NRI_INLINE Result DeviceVal::BindAccelerationStructureMemory(const BindAccelerat
         }
     }
 
-    Result result = m_iRayTracingImpl.BindAccelerationStructureMemory(memoryBindingDescsImpl, bindAccelerationStructureMemoryDescNum);
+    Result result = m_iLegacyImpl.BindAccelerationStructureMemory(memoryBindingDescsImpl, bindAccelerationStructureMemoryDescNum);
 
     if (result == Result::SUCCESS) {
         for (uint32_t i = 0; i < bindAccelerationStructureMemoryDescNum; i++) {
