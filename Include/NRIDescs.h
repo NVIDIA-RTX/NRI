@@ -1456,14 +1456,17 @@ NriStruct(ShadingRateDesc) {
 //============================================================================================================================================================================================
 
 NriEnum(Multiview, uint8_t,
-    // Destination "viewport" and/or "layer" must be set in shaders explicitly, "viewMask" for rendering can be < than the one used for pipeline creation (D3D12 style)
-    FLEXIBLE,       // requires "features.flexibleMultiview" (METAL: native shaders only, DXIL lacks "SV_ViewID")
-
-    // View instances go to statically assigned corresponding attachment layers, "viewMask" for rendering must match the one used for pipeline creation (VK style)
+    // View instances go to statically assigned corresponding attachment layers, "viewMask" for rendering must match the one used for pipeline creation (VK style).
+    // Prefer for multiview into attachment arrays
     LAYER_BASED,    // requires "features.layerBasedMultiview"
 
-    // View instances go to statically assigned corresponding viewports, "viewMask" for pipeline creation is unused (D3D11 style)
-    VIEWPORT_BASED  // requires "features.viewportBasedMultiview"
+    // View instances go to statically assigned corresponding viewports (D3D11 style).
+    // Prefer for fixed viewport routing. D3D11/METAL: "viewMask" for pipeline creation is unused
+    VIEWPORT_BASED, // requires "features.viewportBasedMultiview"
+
+    // Destination "viewport" and/or "layer" must be set in shaders explicitly, "viewMask" for rendering can be < than the one used for pipeline creation (D3D12 style).
+    // Prefer for shader-controlled routing
+    FLEXIBLE        // requires "features.flexibleMultiview" (METAL: native shaders only, DXIL lacks "SV_ViewID")
 );
 
 // https://docs.vulkan.org/refpages/latest/refpages/source/VkLogicOp.html
