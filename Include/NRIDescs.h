@@ -1102,6 +1102,7 @@ NriEnum(DescriptorType, uint8_t,
     // - a mutable descriptor can't be created, it can only be allocated from a pool (i.e. used in a "DescriptorRangeDesc")
     // - a mutable descriptor must "mutate" to any resource descriptor via "UpdateDescriptorRanges" or "CopyDescriptorRanges"
     // - a mutable descriptor range may include any non-sampler descriptors, which may be directly indexed in shaders
+    // - for direct indexing, prefer "NRIDescriptorHeap" when "features.descriptorHeap" is supported: no descriptor sets are needed
     MUTABLE,                    // -        -           any non-sampler
 
     // Optimized resources
