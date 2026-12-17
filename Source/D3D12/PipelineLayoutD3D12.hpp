@@ -10,12 +10,11 @@ static inline D3D12_DESCRIPTOR_RANGE_FLAGS GetDescriptorRangeFlags(const Descrip
     if (descriptorsVolatile)
         descriptorRangeFlags |= D3D12_DESCRIPTOR_RANGE_FLAG_DESCRIPTORS_VOLATILE;
 
-    // "ALLOW_UPDATE_AFTER_SET" additionally allows to change data, pointed to by descriptors. Samplers are always "DATA_STATIC"
     if (descriptorRangeDesc.descriptorType != DescriptorType::SAMPLER) {
-        if (descriptorRangeDesc.flags & DescriptorRangeBits::ALLOW_UPDATE_AFTER_SET)
-            descriptorRangeFlags |= D3D12_DESCRIPTOR_RANGE_FLAG_DATA_VOLATILE;
-        else
+        if (descriptorRangeDesc.flags & DescriptorRangeBits::DATA_STATIC_WHILE_SET)
             descriptorRangeFlags |= D3D12_DESCRIPTOR_RANGE_FLAG_DATA_STATIC_WHILE_SET_AT_EXECUTE;
+        else
+            descriptorRangeFlags |= D3D12_DESCRIPTOR_RANGE_FLAG_DATA_VOLATILE;
     }
 
     return descriptorRangeFlags;
@@ -261,7 +260,7 @@ Result PipelineLayoutD3D12::Create(const PipelineLayoutDesc& pipelineLayoutDescI
             rootDescriptor.ShaderVisibility = GetShaderVisibility(GetEffectiveShaderStages(rootDescriptorDesc.shaderStages, pipelineLayoutDesc.shaderStages));
             rootDescriptor.Descriptor.ShaderRegister = rootDescriptorDesc.registerIndex;
             rootDescriptor.Descriptor.RegisterSpace = pipelineLayoutDesc.rootRegisterSpace;
-            rootDescriptor.Descriptor.Flags = D3D12_ROOT_DESCRIPTOR_FLAG_NONE; // TODO: better flags?
+            rootDescriptor.Descriptor.Flags = D3D12_ROOT_DESCRIPTOR_FLAG_DATA_VOLATILE;
 
             if (rootDescriptorDesc.descriptorType == DescriptorType::CONSTANT_BUFFER)
                 rootDescriptor.ParameterType = D3D12_ROOT_PARAMETER_TYPE_CBV;

@@ -116,7 +116,8 @@ NriStruct(CoreInterface) {
     Nri(Result)         (NRI_CALL *CreatePlacedTexture)             (NriRef(Device) device, NriPtr(Memory) memory, uint64_t offset, const NriRef(TextureDesc) textureDesc, NriOut NriRef(Texture*) texture);
 
     // Descriptor sets
-    // - Update descriptors and the data they reference before binding the set, unless the range uses "ALLOW_UPDATE_AFTER_SET"
+    // - Update descriptors before binding the set, unless the range uses "ALLOW_UPDATE_AFTER_SET"
+    // - Resource data can change with proper synchronization, without rebinding the set, unless the range uses "DATA_STATIC_WHILE_SET"
     // - Sets have no individual destroy call. "ResetDescriptorPool" invalidates every set from the pool
     // - D3D12: for directly indexed arrays, use the offsets from "GetDescriptorSetOffsets" in shaders for sets allocated after the first
     // - VK: "GetDescriptorSetOffsets" returns zero. Use DXC's "-fvk-bind-resource-heap" and "-fvk-bind-sampler-heap" to select the matching bindings

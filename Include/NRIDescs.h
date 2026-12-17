@@ -1075,6 +1075,7 @@ NriBits(DescriptorRangeBits, uint8_t,
 
     // Requires "tiers.resourceBinding >= 1"; descriptor validity is additionally restricted by the tier
     PARTIALLY_BOUND                         = NriBit(0),    // descriptors in range may not contain valid descriptors at the time the descriptors are consumed (but referenced descriptors must be valid)
+
     // WGPU: buffer descriptors in the same array must have matching offsets and sizes
     ARRAY                                   = NriBit(1),    // descriptors in range are organized into an array
 
@@ -1084,7 +1085,10 @@ NriBits(DescriptorRangeBits, uint8_t,
 
     // https://docs.vulkan.org/samples/latest/samples/extensions/descriptor_indexing/README.html#_update_after_bind_streaming_descriptors_concurrently
     // WGPU: true "update after set" is unsupported because bind groups are immutable; "update + rebind" can work, but previously recorded commands can't be patched
-    ALLOW_UPDATE_AFTER_SET                  = NriBit(3)     // descriptors in range can be updated after "CmdSetDescriptorSet" but before "QueueSubmit", also works as "DATA_VOLATILE"
+    ALLOW_UPDATE_AFTER_SET                  = NriBit(3),    // descriptors in range can be updated after "CmdSetDescriptorSet" but before "QueueSubmit"
+
+    // Optimization hint, ignored if unsupported and for "SAMPLER"/"MUTABLE" ranges
+    DATA_STATIC_WHILE_SET                   = NriBit(4)     // referenced data stays unchanged while bound on the GPU timeline; rebind after synchronized data changes
 );
 
 // https://docs.vulkan.org/refpages/latest/refpages/source/VkDescriptorType.html
