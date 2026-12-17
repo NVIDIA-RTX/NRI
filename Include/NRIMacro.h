@@ -8,7 +8,6 @@
 #define NriBgra(r, g, b) (0xFF000000u | (((r) & 0xFFu) << 16) | (((g) & 0xFFu) << 8) | ((b) & 0xFFu))
 
 #define NRI_NAME_C(name) Nri##name
-#define NRI_FUNC_NAME_C(name) nri##name
 #define NRI_CONST_NAME_C(name) NRI_##name
 
 #define _NRI_EXPAND(args) args
@@ -286,14 +285,13 @@
     #define _NRI_ENUM_EXPAND(...) NRI_SEQN(_NRI_ENUM_ENTRY, NRI_NARGS(__VA_ARGS__), __VA_ARGS__)
 
     #define Nri(name) name
-    #define NriFunc(name) name
     #define NriConstant(name) name
     #define NriNamespaceBegin namespace nri {
     #define NriNamespaceEnd }
     #define NriForwardStruct(name) struct name
     #define NriStruct(name) struct name
     #define NriUnion(name) union name
-    #define NriMember(name, member) member
+    #define NriMember(name, member) name::member
     #define NonNriForwardStruct(name) struct name
 
     #define NriEnum(name, type, ...) \
@@ -313,10 +311,7 @@
             _NRI_ENUM_EXPAND(__VA_ARGS__), \
         }
 
-    #define NriDeref(arg) (&arg)
     #define NriDefault(arg) = arg
-    #define NriZero {}
-    #define NriScopedMember(name, member) name::member
 
     #define NRI_REF &
 #else
@@ -325,7 +320,6 @@
     #define _NRI_ENUM_EXPAND(prefix, ...) NRI_SEQN(_NRI_ENUM_ENTRY, NRI_NARGS(__VA_ARGS__), prefix, __VA_ARGS__)
 
     #define Nri(name) NRI_NAME_C(name)
-    #define NriFunc(name) NRI_FUNC_NAME_C(name)
     #define NriConstant(name) NRI_CONST_NAME_C(name)
     #define NriNamespaceBegin
     #define NriNamespaceEnd
@@ -348,10 +342,7 @@
             _NRI_ENUM_EXPAND(NRI_NAME_(name), __VA_ARGS__), \
         } NRI_NAME_(name)
 
-    #define NriDeref(arg) (arg)
     #define NriDefault(arg)
-    #define NriZero {0}
-    #define NriScopedMember(name, member) NriMember(name, member)
 
     #define NRI_REF *
 #endif

@@ -1193,6 +1193,7 @@ NriStruct(PipelineLayoutDesc) {
 // https://learn.microsoft.com/en-us/windows/win32/direct3d12/descriptor-heaps
 // https://learn.microsoft.com/en-us/windows/win32/api/d3d12/ns-d3d12-d3d12_descriptor_heap_desc
 // https://docs.vulkan.org/refpages/latest/refpages/source/VkDescriptorPoolCreateInfo.html
+// Use "nriAccumulateDescriptorPoolDesc" from "NRIHelper" to calculate capacities from descriptor set descriptions
 NriStruct(DescriptorPoolDesc) {
     // Maximum number of descriptor sets that can be allocated from this pool
     uint32_t descriptorSetMaxNum;
@@ -1988,7 +1989,7 @@ NriStruct(AdapterDesc) {
     uint64_t sharedSystemMemorySize;
     uint32_t deviceId;
     uint32_t driverVersion; // GAPI and OS dependent
-    uint32_t queueNum[(uint32_t)NriScopedMember(QueueType, MAX_NUM)]; // per type; queues of different types may alias the same native queue
+    uint32_t queueNum[(uint32_t)NriMember(QueueType, MAX_NUM)]; // per type; queues of different types may alias the same native queue
     Nri(Vendor) vendor;
     Nri(Architecture) architecture;
     Nri(GraphicsAPI) supportedGraphicsAPIs;

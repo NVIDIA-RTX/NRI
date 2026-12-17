@@ -78,28 +78,11 @@ NRI_API const NriPtr(FormatProps) NRI_CALL nriGetFormatProps(Nri(Format) format)
 NRI_API const char* NRI_CALL nriGetGraphicsAPIString(Nri(GraphicsAPI) graphicsAPI);
 
 // Choose a supported depth format for the requested precision and stencil usage
-static inline Nri(Format) NriFunc(GetSupportedDepthFormat)(const NriRef(CoreInterface) coreInterface, const NriRef(Device) device, uint32_t minBits, bool stencil) {
-    if (minBits <= 16 && !stencil) {
-        if (NriDeref(coreInterface)->GetFormatSupport(device, NriScopedMember(Format, D16_UNORM)) & NriScopedMember(FormatSupportBits, DEPTH_STENCIL_ATTACHMENT))
-            return NriScopedMember(Format, D16_UNORM);
-    }
+NRI_API Nri(Format) NRI_CALL nriGetSupportedDepthFormat(const NriRef(CoreInterface) coreInterface, const NriRef(Device) device, uint32_t minBits, bool stencil);
 
-    if (minBits <= 24) {
-        if (NriDeref(coreInterface)->GetFormatSupport(device, NriScopedMember(Format, D24_UNORM_S8_UINT)) & NriScopedMember(FormatSupportBits, DEPTH_STENCIL_ATTACHMENT))
-            return NriScopedMember(Format, D24_UNORM_S8_UINT);
-    }
-
-    if (minBits <= 32 && !stencil) {
-        if (NriDeref(coreInterface)->GetFormatSupport(device, NriScopedMember(Format, D32_SFLOAT)) & NriScopedMember(FormatSupportBits, DEPTH_STENCIL_ATTACHMENT))
-            return NriScopedMember(Format, D32_SFLOAT);
-    }
-
-    if (NriDeref(coreInterface)->GetFormatSupport(device, NriScopedMember(Format, D32_SFLOAT_S8_UINT)) & NriScopedMember(FormatSupportBits, DEPTH_STENCIL_ATTACHMENT))
-        return NriScopedMember(Format, D32_SFLOAT_S8_UINT);
-
-    // Should be unreachable
-    return NriScopedMember(Format, UNKNOWN);
-}
+// Add the budget for one "AllocateDescriptorSets" call, preserving existing counts and flags.
+// Returns "INVALID_ARGUMENT" on invalid counts or overflow, leaving "descriptorPoolDesc" unchanged
+NRI_API Nri(Result) NRI_CALL nriAccumulateDescriptorPoolDesc(NriRef(DescriptorPoolDesc) descriptorPoolDesc, const NriRef(DescriptorSetDesc) descriptorSetDesc, uint32_t instanceNum, uint32_t variableDescriptorNum);
 
 // Fit a pipeline layout to the device limits
 NriStruct(PipelineLayoutSettingsDesc) {

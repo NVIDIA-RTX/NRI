@@ -1325,6 +1325,108 @@ NRI_API const char* NRI_CALL nriGetGraphicsAPIString(GraphicsAPI graphicsAPI) {
     }
 }
 
+NRI_API Format NRI_CALL nriGetSupportedDepthFormat(const CoreInterface& coreInterface, const Device& device, uint32_t minBits, bool stencil) {
+    if (minBits <= 16 && !stencil) {
+        if (coreInterface.GetFormatSupport(device, Format::D16_UNORM) & FormatSupportBits::DEPTH_STENCIL_ATTACHMENT)
+            return Format::D16_UNORM;
+    }
+
+    if (minBits <= 24) {
+        if (coreInterface.GetFormatSupport(device, Format::D24_UNORM_S8_UINT) & FormatSupportBits::DEPTH_STENCIL_ATTACHMENT)
+            return Format::D24_UNORM_S8_UINT;
+    }
+
+    if (minBits <= 32 && !stencil) {
+        if (coreInterface.GetFormatSupport(device, Format::D32_SFLOAT) & FormatSupportBits::DEPTH_STENCIL_ATTACHMENT)
+            return Format::D32_SFLOAT;
+    }
+
+    if (coreInterface.GetFormatSupport(device, Format::D32_SFLOAT_S8_UINT) & FormatSupportBits::DEPTH_STENCIL_ATTACHMENT)
+        return Format::D32_SFLOAT_S8_UINT;
+
+    return Format::UNKNOWN;
+}
+
+NRI_API Result NRI_CALL nriAccumulateDescriptorPoolDesc(DescriptorPoolDesc& descriptorPoolDesc, const DescriptorSetDesc& descriptorSetDesc, uint32_t instanceNum, uint32_t variableDescriptorNum) {
+    if (instanceNum == 0 || (descriptorSetDesc.rangeNum != 0 && descriptorSetDesc.ranges == nullptr))
+        return Result::INVALID_ARGUMENT;
+
+    DescriptorPoolDesc desc = descriptorPoolDesc;
+    if (instanceNum > UINT32_MAX - desc.descriptorSetMaxNum)
+        return Result::INVALID_ARGUMENT;
+
+    desc.descriptorSetMaxNum += instanceNum;
+    bool hasVariableRange = false;
+
+    for (uint32_t i = 0; i < descriptorSetDesc.rangeNum; i++) {
+        const DescriptorRangeDesc& range = descriptorSetDesc.ranges[i];
+        if (range.descriptorNum == 0)
+            return Result::INVALID_ARGUMENT;
+
+        bool isVariable = range.flags & DescriptorRangeBits::VARIABLE_SIZED_ARRAY;
+        if (isVariable) {
+            if (hasVariableRange || variableDescriptorNum == 0 || variableDescriptorNum > range.descriptorNum)
+                return Result::INVALID_ARGUMENT;
+
+            hasVariableRange = true;
+        }
+
+        uint32_t* capacity = nullptr;
+        switch (range.descriptorType) {
+            case DescriptorType::SAMPLER:
+                capacity = &desc.samplerMaxNum;
+                break;
+            case DescriptorType::MUTABLE:
+                capacity = &desc.mutableMaxNum;
+                break;
+            case DescriptorType::TEXTURE:
+                capacity = &desc.textureMaxNum;
+                break;
+            case DescriptorType::STORAGE_TEXTURE:
+                capacity = &desc.storageTextureMaxNum;
+                break;
+            case DescriptorType::INPUT_ATTACHMENT:
+                capacity = &desc.inputAttachmentMaxNum;
+                break;
+            case DescriptorType::BUFFER:
+                capacity = &desc.bufferMaxNum;
+                break;
+            case DescriptorType::STORAGE_BUFFER:
+                capacity = &desc.storageBufferMaxNum;
+                break;
+            case DescriptorType::CONSTANT_BUFFER:
+                capacity = &desc.constantBufferMaxNum;
+                break;
+            case DescriptorType::STRUCTURED_BUFFER:
+                capacity = &desc.structuredBufferMaxNum;
+                break;
+            case DescriptorType::STORAGE_STRUCTURED_BUFFER:
+                capacity = &desc.storageStructuredBufferMaxNum;
+                break;
+            case DescriptorType::ACCELERATION_STRUCTURE:
+                capacity = &desc.accelerationStructureMaxNum;
+                break;
+            default:
+                NRI_CHECK(false, "Missing type?");
+                return Result::INVALID_ARGUMENT;
+        }
+
+        uint32_t descriptorNum = isVariable ? variableDescriptorNum : range.descriptorNum;
+        uint64_t requiredNum = uint64_t(descriptorNum) * instanceNum;
+        if (requiredNum > UINT32_MAX - *capacity)
+            return Result::INVALID_ARGUMENT;
+
+        *capacity += (uint32_t)requiredNum;
+
+        if (range.flags & DescriptorRangeBits::ALLOW_UPDATE_AFTER_SET)
+            desc.flags |= DescriptorPoolBits::ALLOW_UPDATE_AFTER_SET;
+    }
+
+    descriptorPoolDesc = desc;
+
+    return Result::SUCCESS;
+}
+
 NRI_API Result NRI_CALL nriEnumerateAdapters(AdapterDesc* outAdapterDescs, uint32_t& outAdapterDescNum, GraphicsAPI desiredGraphicsAPIs) {
     std::array<AdapterDesc, ADAPTER_MAX_NUM> adapterDescs = {};
     uint32_t adapterDescNum = 0;
