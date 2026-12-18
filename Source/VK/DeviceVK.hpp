@@ -964,7 +964,7 @@ Result DeviceVK::Create(const DeviceCreationDesc& desc, const DeviceCreationVKDe
         if (!isWrapper) {
             ProcessInstanceExtensions(desiredInstanceExts);
 
-            res = CreateInstance(desc.enableGraphicsAPIValidation, desiredInstanceExts, desc.vkInstanceCreateInfoNext);
+            res = CreateInstance(desc.enableGraphicsAPIValidation, desc.enableVKSynchronizationValidation, desiredInstanceExts, desc.vkInstanceCreateInfoNext);
             if (res != Result::SUCCESS)
                 return res;
         }
@@ -3789,7 +3789,7 @@ Result DeviceVK::AcquireTransferContext(QueueVK& queue, TransferContextVK*& cont
     return Result::SUCCESS;
 }
 
-Result DeviceVK::CreateInstance(bool enableGraphicsAPIValidation, const Vector<const char*>& desiredInstanceExts, const void* instanceCreateInfoNext) {
+Result DeviceVK::CreateInstance(bool enableGraphicsAPIValidation, bool enableVKSynchronizationValidation, const Vector<const char*>& desiredInstanceExts, const void* instanceCreateInfoNext) {
     Vector<const char*> layers(GetStdAllocator());
     if (enableGraphicsAPIValidation)
         layers.push_back("VK_LAYER_KHRONOS_validation");
@@ -3808,7 +3808,8 @@ Result DeviceVK::CreateInstance(bool enableGraphicsAPIValidation, const Vector<c
     m_InstanceVersion = appInfo.apiVersion;
 
     const VkValidationFeatureEnableEXT enabledValidationFeatures[] = {
-        VK_VALIDATION_FEATURE_ENABLE_DEBUG_PRINTF_EXT, // TODO: add "VK_VALIDATION_FEATURE_ENABLE_SYNCHRONIZATION_VALIDATION_EXT"?
+        VK_VALIDATION_FEATURE_ENABLE_DEBUG_PRINTF_EXT,
+        VK_VALIDATION_FEATURE_ENABLE_SYNCHRONIZATION_VALIDATION_EXT,
     };
 
     VkInstanceCreateInfo instanceCreateInfo = {VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO};
@@ -3836,7 +3837,7 @@ Result DeviceVK::CreateInstance(bool enableGraphicsAPIValidation, const Vector<c
     PNEXTCHAIN_APPEND_STRUCT(messengerCreateInfo);
 
     VkValidationFeaturesEXT validationFeatures = {VK_STRUCTURE_TYPE_VALIDATION_FEATURES_EXT};
-    validationFeatures.enabledValidationFeatureCount = GetCountOf(enabledValidationFeatures);
+    validationFeatures.enabledValidationFeatureCount = enableVKSynchronizationValidation ? GetCountOf(enabledValidationFeatures) : 1;
     validationFeatures.pEnabledValidationFeatures = enabledValidationFeatures;
 
     if (enableGraphicsAPIValidation)

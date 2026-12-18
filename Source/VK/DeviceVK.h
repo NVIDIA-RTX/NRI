@@ -304,7 +304,7 @@ private:
     void ProcessDeviceExtensions(Vector<const char*>& desiredDeviceExts, bool disableRayTracing, DeviceLostInfoLevel deviceLostInfoLevel);
     void ReportMemoryTypes();
     Result AcquireTransferContext(QueueVK& queue, TransferContextVK*& context);
-    Result CreateInstance(bool enableGraphicsAPIValidation, const Vector<const char*>& desiredInstanceExts, const void* instanceCreateInfoNext);
+    Result CreateInstance(bool enableGraphicsAPIValidation, bool enableVKSynchronizationValidation, const Vector<const char*>& desiredInstanceExts, const void* instanceCreateInfoNext);
     Result ResolvePreInstanceDispatchTable();
     Result ResolveInstanceDispatchTable(const Vector<const char*>& desiredInstanceExts);
     Result ResolveDispatchTable(const Vector<const char*>& desiredDeviceExts);

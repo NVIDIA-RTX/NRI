@@ -96,7 +96,8 @@ NriStruct(DeviceCreationDesc) {
     bool enableGraphicsAPIValidation;           // GAPI-provided validation layer (D3D12: process-global; METAL: ignored, set "MTL_DEBUG_LAYER=1" instead)
     bool enableD3D11CommandBufferEmulation;     // enable? but why? (auto-enabled if deferred contexts are not supported)
     bool enableD3D12RayTracingValidation;       // slow but useful, can only be enabled if envvar "NV_ALLOW_RAYTRACING_VALIDATION" is set to "1"
-    bool enableD3D12GpuBasedValidation;         // D3D12: "ID3D12Debug1::SetEnableGPUBasedValidation" (slow, process-global, requires "enableGraphicsAPIValidation")
+    bool enableD3D12GpuBasedValidation;         // D3D12: enable very slow GPU-based validation (process-global, expects "enableGraphicsAPIValidation")
+    bool enableVKSynchronizationValidation;     // VK: check GPU synchronization hazards (expects "enableGraphicsAPIValidation")
     bool enableMemoryZeroInitialization;        // VK: memory is not cleared by default; page clears are fast
 
     // Switches (enabled by default)
