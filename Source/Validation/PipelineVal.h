@@ -24,6 +24,7 @@ struct PipelineVal final : public ObjectVal {
 
     // NRI
 
+    Result WriteShaderBindingTable(const ShaderBindingTableDesc& desc, uint64_t dstSize, void* dst) const;
     Result WriteShaderGroupIdentifiers(uint32_t baseShaderGroupIndex, uint32_t shaderGroupNum, uint32_t dstStride, void* dst);
 
 private:

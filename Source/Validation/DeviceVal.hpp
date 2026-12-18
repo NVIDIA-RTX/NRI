@@ -2374,6 +2374,13 @@ NRI_INLINE Result DeviceVal::GetQueue(QueueType queueType, uint32_t queueIndex, 
     return result;
 }
 
+NRI_INLINE Result DeviceVal::GetShaderBindingTableLayout(const ShaderBindingTableDesc& desc, ShaderBindingTableLayout& layout) const {
+    NRI_RETURN_ON_FAILURE(this, desc.recordDataSize % 4 == 0, Result::INVALID_ARGUMENT, "'recordDataSize' must be a multiple of 4");
+    NRI_RETURN_ON_FAILURE(this, desc.recordDataSize <= GetDesc().shaderStage.rayTracing.shaderRecordMaxSize, Result::INVALID_ARGUMENT, "'recordDataSize' exceeds the supported limit");
+
+    return m_iRayTracingImpl.GetShaderBindingTableLayout(m_Impl, desc, layout);
+}
+
 NRI_INLINE Result DeviceVal::WaitIdle() {
     return GetCoreInterfaceImpl().DeviceWaitIdle(&m_Impl);
 }

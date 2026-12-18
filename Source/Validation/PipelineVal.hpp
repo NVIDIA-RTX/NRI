@@ -21,6 +21,26 @@ PipelineVal::PipelineVal(DeviceVal& device, Pipeline* pipeline, const RayTracing
     , m_ShaderRecordSize(rayTracingPipelineDesc.shaderRecord.size) {
 }
 
+NRI_INLINE Result PipelineVal::WriteShaderBindingTable(const ShaderBindingTableDesc& desc, uint64_t dstSize, void* dst) const {
+    ShaderBindingTableLayout layout = {};
+    Result result = m_Device.GetShaderBindingTableLayout(desc, layout);
+    if (result != Result::SUCCESS)
+        return result;
+
+    NRI_RETURN_ON_FAILURE(&m_Device, !m_ShaderGroupNum || desc.recordDataSize == m_ShaderRecordSize, Result::INVALID_ARGUMENT, "'recordDataSize' differs from the pipeline's 'shaderRecord.size'");
+    NRI_RETURN_ON_FAILURE(&m_Device, dst && dstSize >= layout.size && layout.size <= SIZE_MAX, Result::INVALID_ARGUMENT, "'dst' is NULL or too small");
+
+    const ShaderTableDesc tables[] = {{&desc.raygen, 1}, desc.miss, desc.hit, desc.callable};
+    for (const ShaderTableDesc& table : tables) {
+        NRI_RETURN_ON_FAILURE(&m_Device, !table.recordNum || table.records, Result::INVALID_ARGUMENT, "'records' is NULL");
+
+        for (uint32_t i = 0; i < table.recordNum; i++)
+            NRI_RETURN_ON_FAILURE(&m_Device, !m_ShaderGroupNum || table.records[i].shaderGroupIndex < m_ShaderGroupNum, Result::INVALID_ARGUMENT, "'shaderGroupIndex' exceeds the pipeline's shader group count");
+    }
+
+    return GetRayTracingInterfaceImpl().WriteShaderBindingTable(*GetImpl(), desc, dstSize, dst);
+}
+
 NRI_INLINE Result PipelineVal::WriteShaderGroupIdentifiers(uint32_t baseShaderGroupIndex, uint32_t shaderGroupNum, uint32_t dstStride, void* dst) {
     uint32_t identifierSize = m_Device.GetDesc().shaderStage.rayTracing.shaderGroupIdentifierSize;
 

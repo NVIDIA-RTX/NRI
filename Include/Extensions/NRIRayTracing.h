@@ -313,6 +313,38 @@ NriEnum(CopyMode, uint8_t,
 // - table start: buffer GPU address + offset (aligned to "memoryAlignment.shaderBindingTableOffset")
 // - raygen selects one record; unused miss/hit/callable tables can be empty
 
+NriStruct(ShaderRecord) {
+    uint32_t shaderGroupIndex;
+    NriOptional const void* data; // "ShaderBindingTableDesc::recordDataSize" bytes
+};
+
+NriStruct(ShaderTableDesc) {
+    NriOptional const NriPtr(ShaderRecord) records;
+    uint32_t recordNum;
+};
+
+NriStruct(ShaderBindingTableDesc) {
+    uint32_t recordDataSize; // = "RayTracingPipelineDesc::shaderRecord.size"
+    Nri(ShaderRecord) raygen;
+    Nri(ShaderTableDesc) miss;
+    Nri(ShaderTableDesc) hit;
+    Nri(ShaderTableDesc) callable;
+};
+
+NriStruct(ShaderTableLayout) {
+    uint64_t offset;
+    uint64_t size;
+    uint64_t stride;
+};
+
+NriStruct(ShaderBindingTableLayout) {
+    uint64_t size;
+    Nri(ShaderTableLayout) raygen;
+    Nri(ShaderTableLayout) miss;
+    Nri(ShaderTableLayout) hit;
+    Nri(ShaderTableLayout) callable;
+};
+
 NriStruct(StridedBufferRegion) {
     const NriPtr(Buffer) buffer;
     uint64_t offset;
@@ -380,10 +412,15 @@ NriStruct(RayTracingInterface) {
     Nri(Result)     (NRI_CALL *CreatePlacedMicromap)                            (NriRef(Device) device, NriOptional NriPtr(Memory) memory, uint64_t offset, const NriRef(MicromapDesc) micromapDesc, NriOut NriRef(Micromap*) micromap);
 
     // (HOST) Writes shader group identifiers to "dst", spaced by "dstStride"; all other bytes are preserved.
-    // The application fills record data immediately after each identifier, using the shader constant-buffer layout.
     // "dstStride" must be >= "shaderStage.rayTracing.shaderGroupIdentifierSize".
     // "dst" size must be >= "shaderGroupNum * dstStride" bytes
     Nri(Result)     (NRI_CALL *WriteShaderGroupIdentifiers)                     (const NriRef(Pipeline) pipeline, uint32_t baseShaderGroupIndex, uint32_t shaderGroupNum, uint32_t dstStride, NriOut void* dst);
+
+    // (HOST) Uses only record counts and "recordDataSize"; offsets are relative to an aligned buffer offset
+    Nri(Result)     (NRI_CALL *GetShaderBindingTableLayout)                     (const NriRef(Device) device, const NriRef(ShaderBindingTableDesc) desc, NriOut NriRef(ShaderBindingTableLayout) layout);
+
+    // (HOST) Writes identifiers and provided data; all other bytes are preserved. Inputs must not overlap "dst"
+    Nri(Result)     (NRI_CALL *WriteShaderBindingTable)                         (const NriRef(Pipeline) pipeline, const NriRef(ShaderBindingTableDesc) desc, uint64_t dstSize, NriOut void* dst);
 
     // Command buffer
     // {

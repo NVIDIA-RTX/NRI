@@ -1145,6 +1145,14 @@ static Result NRI_CALL CreatePlacedMicromap(Device&, Memory*, uint64_t, const Mi
     return Result::SUCCESS;
 }
 
+static Result NRI_CALL GetShaderBindingTableLayout(const Device&, const ShaderBindingTableDesc&, ShaderBindingTableLayout&) {
+    return Result::SUCCESS;
+}
+
+static Result NRI_CALL WriteShaderBindingTable(const Pipeline&, const ShaderBindingTableDesc&, uint64_t, void*) {
+    return Result::SUCCESS;
+}
+
 static Result NRI_CALL WriteShaderGroupIdentifiers(const Pipeline&, uint32_t, uint32_t, uint32_t, void*) {
     return Result::SUCCESS;
 }
@@ -1201,6 +1209,8 @@ Result DeviceNONE::FillFunctionTable(RayTracingInterface& table) const {
     table.CreateCommittedMicromap = ::CreateCommittedMicromap;
     table.CreatePlacedAccelerationStructure = ::CreatePlacedAccelerationStructure;
     table.CreatePlacedMicromap = ::CreatePlacedMicromap;
+    table.GetShaderBindingTableLayout = ::GetShaderBindingTableLayout;
+    table.WriteShaderBindingTable = ::WriteShaderBindingTable;
     table.WriteShaderGroupIdentifiers = ::WriteShaderGroupIdentifiers;
     table.CmdBuildTopLevelAccelerationStructures = ::CmdBuildTopLevelAccelerationStructures;
     table.CmdBuildBottomLevelAccelerationStructures = ::CmdBuildBottomLevelAccelerationStructures;

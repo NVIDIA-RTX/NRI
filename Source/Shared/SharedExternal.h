@@ -990,6 +990,97 @@ static inline Uid_t ConstructUid(uint8_t luid[8], uint8_t uuid[16], bool isLuidV
 
 #endif
 
+static inline Result CalculateShaderBindingTableLayout(const DeviceDesc& deviceDesc, const ShaderBindingTableDesc& desc, ShaderBindingTableLayout& layout) {
+    if (!deviceDesc.tiers.rayTracing)
+        return Result::UNSUPPORTED;
+
+    if (desc.recordDataSize % 4 || desc.recordDataSize > deviceDesc.shaderStage.rayTracing.shaderRecordMaxSize)
+        return Result::INVALID_ARGUMENT;
+
+    auto align = [](uint64_t size, uint64_t alignment) {
+        return (size + alignment - 1) & ~(alignment - 1);
+    };
+
+    uint64_t stride = align(uint64_t(deviceDesc.shaderStage.rayTracing.shaderGroupIdentifierSize) + desc.recordDataSize, deviceDesc.memoryAlignment.shaderRecord);
+    uint64_t alignment = deviceDesc.memoryAlignment.shaderBindingTableOffset;
+    if (stride > deviceDesc.shaderStage.rayTracing.shaderBindingTableMaxStride)
+        return Result::INVALID_ARGUMENT;
+
+    ShaderBindingTableLayout result = {};
+    ShaderTableLayout* tables[] = {&result.raygen, &result.miss, &result.hit, &result.callable};
+    uint32_t counts[] = {1, desc.miss.recordNum, desc.hit.recordNum, desc.callable.recordNum};
+
+    for (uint32_t i = 0; i < GetCountOf(tables); i++) {
+        if (!counts[i])
+            continue;
+
+        if (result.size > UINT64_MAX - (alignment - 1))
+            return Result::INVALID_ARGUMENT;
+
+        uint64_t offset = align(result.size, alignment);
+        uint64_t size = counts[i] * stride;
+        if (size > UINT64_MAX - offset)
+            return Result::INVALID_ARGUMENT;
+
+        *tables[i] = {offset, size, stride};
+        result.size = offset + size;
+    }
+
+    if (result.size > UINT64_MAX - (alignment - 1))
+        return Result::INVALID_ARGUMENT;
+
+    result.size = align(result.size, alignment);
+    layout = result;
+
+    return Result::SUCCESS;
+}
+
+template <typename T>
+static inline Result WriteShaderBindingTableData(const T& pipeline, const ShaderBindingTableDesc& desc, uint64_t dstSize, void* dst) {
+    const DeviceDesc& deviceDesc = pipeline.GetDevice().GetDesc();
+    ShaderBindingTableLayout layout = {};
+    Result result = CalculateShaderBindingTableLayout(deviceDesc, desc, layout);
+    if (result != Result::SUCCESS)
+        return result;
+
+    if (!dst || dstSize < layout.size || layout.size > SIZE_MAX)
+        return Result::INVALID_ARGUMENT;
+
+    const ShaderTableDesc tables[] = {{&desc.raygen, 1}, desc.miss, desc.hit, desc.callable};
+    const ShaderTableLayout regions[] = {layout.raygen, layout.miss, layout.hit, layout.callable};
+
+    for (const ShaderTableDesc& table : tables) {
+        if (table.recordNum && !table.records)
+            return Result::INVALID_ARGUMENT;
+    }
+
+    uint32_t identifierSize = deviceDesc.shaderStage.rayTracing.shaderGroupIdentifierSize;
+    uint32_t previousShaderGroupIndex = 0;
+    const uint8_t* previousIdentifier = nullptr;
+
+    for (uint32_t i = 0; i < GetCountOf(tables); i++) {
+        for (uint32_t j = 0; j < tables[i].recordNum; j++) {
+            const ShaderRecord& record = tables[i].records[j];
+            uint8_t* data = (uint8_t*)dst + regions[i].offset + j * regions[i].stride;
+            if (previousIdentifier && record.shaderGroupIndex == previousShaderGroupIndex)
+                memcpy(data, previousIdentifier, identifierSize);
+            else {
+                result = pipeline.WriteShaderGroupIdentifiers(record.shaderGroupIndex, 1, identifierSize, data);
+                if (result != Result::SUCCESS)
+                    return result;
+
+                previousShaderGroupIndex = record.shaderGroupIndex;
+                previousIdentifier = data;
+            }
+
+            if (desc.recordDataSize && record.data)
+                memcpy(data + identifierSize, record.data, desc.recordDataSize);
+        }
+    }
+
+    return Result::SUCCESS;
+}
+
 } // namespace nri
 
 #include "DeviceBase.h" // requires "StdAllocator"

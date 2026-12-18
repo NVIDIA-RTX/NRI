@@ -812,6 +812,14 @@ static Result NRI_CALL CreatePlacedAccelerationStructure(Device& device, Memory*
     return ((DeviceMetal&)device).CreatePlacedAccelerationStructure(memory, offset, desc, structure);
 }
 
+static Result NRI_CALL GetShaderBindingTableLayout(const Device& device, const ShaderBindingTableDesc& desc, ShaderBindingTableLayout& layout) {
+    return CalculateShaderBindingTableLayout(((const DeviceMetal&)device).GetDesc(), desc, layout);
+}
+
+static Result NRI_CALL WriteShaderBindingTable(const Pipeline& pipeline, const ShaderBindingTableDesc& desc, uint64_t dstSize, void* dst) {
+    return WriteShaderBindingTableData((const PipelineMetal&)pipeline, desc, dstSize, dst);
+}
+
 static Result NRI_CALL WriteShaderGroupIdentifiers(const Pipeline& pipeline, uint32_t base, uint32_t num, uint32_t stride, void* dst) {
     return ((const PipelineMetal&)pipeline).WriteShaderGroupIdentifiers(base, num, stride, dst);
 }
@@ -900,6 +908,8 @@ Result DeviceMetal::FillFunctionTable(RayTracingInterface& table) const {
     table.GetAccelerationStructureMemoryDesc2 = ::GetAccelerationStructureMemoryDesc2;
     table.CreateCommittedAccelerationStructure = ::CreateCommittedAccelerationStructure;
     table.CreatePlacedAccelerationStructure = ::CreatePlacedAccelerationStructure;
+    table.GetShaderBindingTableLayout = ::GetShaderBindingTableLayout;
+    table.WriteShaderBindingTable = ::WriteShaderBindingTable;
     table.WriteShaderGroupIdentifiers = ::WriteShaderGroupIdentifiers;
     table.CmdBuildTopLevelAccelerationStructures = ::CmdBuildTopLevelAccelerationStructures;
     table.CmdBuildBottomLevelAccelerationStructures = ::CmdBuildBottomLevelAccelerationStructures;

@@ -213,6 +213,7 @@ struct DeviceVal final : public DeviceBase {
     Result BindMicromapMemory(const BindMicromapMemoryDesc* bindMicromapMemoryDescs, uint32_t bindMicromapMemoryDescNum);
     Result BindAccelerationStructureMemory(const BindAccelerationStructureMemoryDesc* bindAccelerationStructureMemoryDescs, uint32_t bindAccelerationStructureMemoryDescNum);
     Result GetQueue(QueueType queueType, uint32_t queueIndex, Queue*& queue);
+    Result GetShaderBindingTableLayout(const ShaderBindingTableDesc& desc, ShaderBindingTableLayout& layout) const;
     Result WaitIdle();
     FormatSupportBits GetFormatSupport(Format format) const;
 
