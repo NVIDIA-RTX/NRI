@@ -365,7 +365,7 @@ VkMappedMemoryRange BufferVK::GetNonCoherentMappedMemoryRange(uint64_t offset, u
 
     VkMappedMemoryRange memoryRange = {VK_STRUCTURE_TYPE_MAPPED_MEMORY_RANGE};
     memoryRange.memory = m_NonCoherentDeviceMemory;
-    memoryRange.offset = rangeBegin & ~(atomSize - 1);
+    memoryRange.offset = AlignDown(rangeBegin, atomSize);
     memoryRange.size = (bufferEnd - rangeEnd < atomSize) ? VK_WHOLE_SIZE : (Align(rangeEnd, atomSize) - memoryRange.offset);
 
     return memoryRange;

@@ -443,6 +443,11 @@ static inline T Align(T x, size_t alignment) {
     return (T)((size_t(x) + alignment - 1) & ~(alignment - 1));
 }
 
+template <typename T>
+static inline T AlignDown(T x, uint64_t alignment) {
+    return (T)(uint64_t(x) & ~(alignment - 1));
+}
+
 // FNV-1a
 constexpr uint64_t FNV_INIT = 0xCBF29CE484222325ull;
 constexpr uint64_t FNV_PRIME = 0x100000001B3ull;

@@ -47,7 +47,7 @@ void BufferWGPU::Unmap() {
     }
 
     if (m_MapSize) {
-        uint64_t writeOffset = m_MapOffset & ~3ull;
+        uint64_t writeOffset = AlignDown(m_MapOffset, 4);
         uint64_t writeEnd = Align(m_MapOffset + m_MapSize, 4);
 
         m_Device.WriteBuffer(m_Buffer, writeOffset, m_CpuMemory.data() + writeOffset, (size_t)(writeEnd - writeOffset));
@@ -82,7 +82,7 @@ void* BufferWGPU::Map(uint64_t offset, uint64_t size) {
             context.completed.store(true, std::memory_order_release);
         };
 
-        size_t mapOffset = (size_t)(m_MapOffset & ~7ull);
+        size_t mapOffset = (size_t)AlignDown(m_MapOffset, 8);
         size_t mapSize = (size_t)Align(m_MapOffset + m_MapSize - mapOffset, 4);
         wgpuBufferMapAsync(m_Buffer, WGPUMapMode_Read, mapOffset, mapSize, callbackInfo);
 
@@ -118,10 +118,10 @@ void* BufferWGPU::Map(uint64_t offset, uint64_t size) {
         uint32_t wordNum = 0;
 
         if (offset & 3)
-            offsets[wordNum++] = offset & ~3ull;
+            offsets[wordNum++] = AlignDown(offset, 4);
 
         if ((end & 3) && end < m_Desc.size) {
-            uint64_t last = end & ~3ull;
+            uint64_t last = AlignDown(end, 4);
             if (!wordNum || last != offsets[0])
                 offsets[wordNum++] = last;
         }

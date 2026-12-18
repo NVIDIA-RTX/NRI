@@ -107,7 +107,7 @@ Result DescriptorMetal::Create(const BufferViewDesc& desc) {
     MTL::Buffer* buffer = m_Buffer->GetNativeObject();
     MTL::PixelFormat format = GetPixelFormatMetal(desc.format);
     uint64_t stride = GetFormatProps(desc.format).stride;
-    uint64_t alignedOffset = desc.offset & ~(device->minimumTextureBufferAlignmentForPixelFormat(format) - 1);
+    uint64_t alignedOffset = AlignDown(desc.offset, device->minimumTextureBufferAlignmentForPixelFormat(format));
     uint64_t padding = desc.offset - alignedOffset;
     uint64_t elementNum = (padding + m_BufferSize) / stride;
     uint64_t bytesPerRow = Align(elementNum * stride, device->minimumLinearTextureAlignmentForPixelFormat(format));

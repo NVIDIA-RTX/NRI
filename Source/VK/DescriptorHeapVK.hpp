@@ -36,7 +36,7 @@ static inline Result FlushDescriptorWrites(BufferVK& heap, VkHostAddressRangeEXT
     for (uint32_t i = 1; i < writeNum; i++) {
         uint64_t writeBegin = (uintptr_t)writes[i].address - heapAddress;
         uint64_t writeEnd = writeBegin + writes[i].size;
-        uint64_t alignedWriteBegin = writeBegin & ~(atomSize - 1);
+        uint64_t alignedWriteBegin = AlignDown(writeBegin, atomSize);
         if (alignedWriteBegin <= alignedFlushEnd) {
             flushEnd = std::max(flushEnd, writeEnd);
             alignedFlushEnd = Align(flushEnd, atomSize);

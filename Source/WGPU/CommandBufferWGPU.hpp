@@ -2,7 +2,7 @@
 
 static inline uint64_t GetRootDescriptorBaseOffset(const RootDescriptorMappingWGPU& mapping, uint64_t offset) {
     // Dynamic offsets are 32-bit, so keep the upper bits in the bind group's 64-bit base offset
-    return mapping.dynamicOffsetIndex == uint32_t(-1) ? offset : offset & ~uint64_t(UINT32_MAX);
+    return mapping.dynamicOffsetIndex == uint32_t(-1) ? offset : AlignDown(offset, uint64_t(1) << 32);
 }
 
 static uint32_t GetFormatComponentNum(Format format) {
@@ -1162,7 +1162,7 @@ void CommandBufferWGPU::ClearStorage(const ClearStorageDesc& clearStorageDesc) {
         uint64_t size = descriptor.GetSize();
         uint64_t offset = descriptor.GetOffset();
         WGPUBuffer buffer = descriptor.GetBuffer();
-        uint64_t clearSize = size & ~3ull;
+        uint64_t clearSize = AlignDown(size, 4);
         if (!clearSize)
             return;
 
