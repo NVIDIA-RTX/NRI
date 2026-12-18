@@ -47,6 +47,11 @@ Push constants:
 
     NRI_ROOT_CONSTANTS(RootConstants, gRootConstants, 7, 0); // a constant buffer in DXBC
 
+Shader record constants (ray tracing pipelines):
+    NRI_SHADER_RECORD(RecordConstants, gRecord, 0, 7); // matches "RayTracingPipelineDesc::shaderRecord"
+    // One block per entry point, with identical layout across the pipeline; data starts after the shader identifier.
+    // Use "-fvk-use-dx-layout" for SPIRV to match the DXIL constant-buffer layout
+
 Input attachments (reading on-chip memory):
     NRI_INPUT_ATTACHMENT(gGbuffer, 1, 1, 0); // use "NRI_INPUT_ATTACHMENT_LOAD" for loading data
     // METAL: for DXIL, define "NRI_METAL_DXIL", register space "NRI_METAL_FRAMEBUFFER_FETCH_SPACE" is reserved
@@ -199,6 +204,9 @@ Draw parameters:
     #define NRI_ROOT_CONSTANTS(structName, name, bindingIndex, setIndex) \
         [[vk::push_constant]] structName name
 
+    #define NRI_SHADER_RECORD(structName, name, bindingIndex, setIndex) \
+        [[vk::shader_record_ext]] ConstantBuffer<structName> name
+
     #define NRI_BLEND_SOURCE(source) \
         [[vk::location(0)]] [[vk::index(source)]]
 
@@ -248,6 +256,9 @@ Draw parameters:
         resourceType name : register(NRI_MERGE_TOKENS(regName, bindingIndex), NRI_MERGE_TOKENS(space, setIndex))
 
     #define NRI_ROOT_CONSTANTS(structName, name, bindingIndex, setIndex) \
+        ConstantBuffer<structName> name : register(NRI_MERGE_TOKENS(b, bindingIndex), NRI_MERGE_TOKENS(space, setIndex))
+
+    #define NRI_SHADER_RECORD(structName, name, bindingIndex, setIndex) \
         ConstantBuffer<structName> name : register(NRI_MERGE_TOKENS(b, bindingIndex), NRI_MERGE_TOKENS(space, setIndex))
 
     #define NRI_BLEND_SOURCE(source)

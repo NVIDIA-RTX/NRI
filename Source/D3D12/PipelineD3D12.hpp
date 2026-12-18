@@ -396,7 +396,8 @@ Result PipelineD3D12::Create(const RayTracingPipelineDesc& rayTracingPipelineDes
         + 1                     // node mask
         + shaderNum             // DXIL libraries
         + rayTracingPipelineDesc.shaderGroupNum
-        + (rootSignature ? 1 : 0);
+        + (rootSignature ? 1 : 0)
+        + (rayTracingPipelineDesc.shaderRecord.size ? 1 : 0);
     Scratch<D3D12_STATE_SUBOBJECT> stateSubobjects = NRI_ALLOCATE_SCRATCH(m_Device, D3D12_STATE_SUBOBJECT, stateObjectNum);
 
     D3D12_RAYTRACING_PIPELINE_CONFIG1 rayTracingPipelineConfig = {};
@@ -443,6 +444,47 @@ Result PipelineD3D12::Create(const RayTracingPipelineDesc& rayTracingPipelineDes
 
         stateSubobjects[stateSubobjectNum].Type = D3D12_STATE_SUBOBJECT_TYPE_GLOBAL_ROOT_SIGNATURE;
         stateSubobjects[stateSubobjectNum].pDesc = &globalRootSignature;
+        stateSubobjectNum++;
+    }
+
+    ComPtr<ID3D12RootSignature> localRootSignature;
+    D3D12_LOCAL_ROOT_SIGNATURE localRootSignatureDesc = {};
+    if (rayTracingPipelineDesc.shaderRecord.size) {
+        const ShaderRecordDesc& record = rayTracingPipelineDesc.shaderRecord;
+
+        D3D12_ROOT_PARAMETER1 parameter = {};
+        parameter.ParameterType = D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS;
+        parameter.Constants = {record.registerIndex, record.registerSpace, record.size / 4};
+        parameter.ShaderVisibility = D3D12_SHADER_VISIBILITY_ALL;
+
+        D3D12_VERSIONED_ROOT_SIGNATURE_DESC rootDesc = {};
+        rootDesc.Version = D3D_ROOT_SIGNATURE_VERSION_1_1;
+        rootDesc.Desc_1_1.NumParameters = 1;
+        rootDesc.Desc_1_1.pParameters = &parameter;
+        rootDesc.Desc_1_1.Flags = D3D12_ROOT_SIGNATURE_FLAG_LOCAL_ROOT_SIGNATURE;
+
+        ComPtr<ID3DBlob> blob;
+        ComPtr<ID3DBlob> error;
+        HRESULT hr;
+#if NRI_ENABLE_AGILITY_SDK_SUPPORT
+        ComPtr<ID3D12DeviceConfiguration> deviceConfig;
+        m_Device->QueryInterface(IID_PPV_ARGS(&deviceConfig));
+        if (deviceConfig)
+            hr = deviceConfig->SerializeVersionedRootSignature(&rootDesc, &blob, &error);
+        else
+#endif
+            hr = D3D12SerializeVersionedRootSignature(&rootDesc, &blob, &error);
+        if (error)
+            NRI_REPORT_ERROR(&m_Device, "Local root signature serialization failed: %s", (const char*)error->GetBufferPointer());
+        NRI_RETURN_ON_BAD_HRESULT(&m_Device, hr, "D3D12SerializeVersionedRootSignature");
+
+        hr = m_Device->CreateRootSignature(NODE_MASK, blob->GetBufferPointer(), blob->GetBufferSize(), IID_PPV_ARGS(&localRootSignature));
+        NRI_RETURN_ON_BAD_HRESULT(&m_Device, hr, "ID3D12Device::CreateRootSignature");
+
+        // An unassociated local root signature is the default for every shader export and hit group
+        localRootSignatureDesc.pLocalRootSignature = localRootSignature;
+        stateSubobjects[stateSubobjectNum].Type = D3D12_STATE_SUBOBJECT_TYPE_LOCAL_ROOT_SIGNATURE;
+        stateSubobjects[stateSubobjectNum].pDesc = &localRootSignatureDesc;
         stateSubobjectNum++;
     }
 

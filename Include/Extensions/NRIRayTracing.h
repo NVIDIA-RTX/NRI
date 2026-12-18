@@ -40,6 +40,13 @@ NriStruct(ShaderGroupDesc) {
     uint32_t shaderIndices[3]; // in ShaderLibrary, starting from 1 (0 - unused)
 };
 
+// One inline constant block shared by all shader groups in the pipeline; values come from each shader binding table record
+NriStruct(ShaderRecordDesc) {
+    uint32_t registerIndex; // "b" register for DXIL; ignored for SPIRV and native Metal
+    uint32_t registerSpace; // DXIL register space; the binding must not overlap the global pipeline layout
+    uint32_t size;          // 0 disables record data; otherwise a multiple of 4, <= "shaderStage.rayTracing.shaderRecordMaxSize"
+};
+
 NriStruct(RayTracingPipelineDesc) {
     const NriPtr(PipelineLayout) pipelineLayout;
     const NriPtr(ShaderLibraryDesc) shaderLibrary;
@@ -48,9 +55,10 @@ NriStruct(RayTracingPipelineDesc) {
     uint32_t recursionMaxDepth;
     uint32_t rayPayloadMaxSize;
     uint32_t rayHitAttributeMaxSize;
+    NriOptional Nri(ShaderRecordDesc) shaderRecord; // use "NRI_SHADER_RECORD" in HLSL or "NriGetShaderRecordData<T>" in native Metal
     Nri(RayTracingPipelineBits) flags;
     Nri(Robustness) robustness;
-    NriOptional const NriPtr(PipelineCache) cache; // uses a cached blob on a hit and stores the result on a miss
+    NriOptional const NriPtr(PipelineCache) cache;  // uses a cached blob on a hit and stores the result on a miss
 };
 
 #pragma endregion
@@ -278,6 +286,33 @@ NriEnum(CopyMode, uint8_t,
     COMPACT
 );
 
+// Shader group:
+// - group indices are 0-based
+// - "ShaderGroupDesc::shaderIndices" are 1-based (0 means unused)
+// - each "shaderGroups[i]" is one raygen, miss or callable shader, or a hit group
+// - "WriteShaderGroupIdentifiers" writes only the "identifier" into a record
+
+// Record:
+//          +------------+-------------+---------+
+//          | identifier | record data | padding |
+//          +------------+-------------+---------+
+//          |<------------- stride ------------->|
+// - identifier size = "shaderStage.rayTracing.shaderGroupIdentifierSize"
+// - record data size = "RayTracingPipelineDesc::shaderRecord.size" (application-written)
+// - non-zero stride: aligned to "memoryAlignment.shaderRecord", from identifier size + record data size to "shaderStage.rayTracing.shaderBindingTableMaxStride"
+// - zero stride reuses one record
+// - records may share a group but have different data
+
+// Shader binding table (in a buffer):
+//     ... +----------+----------+----------+ ...
+//         | record 0 | record 1 | record 2 |
+//         +----------+----------+----------+
+//         ^          ^
+//         offset     offset + stride
+//         |<--------- table size --------->|
+// - table start: buffer GPU address + offset (aligned to "memoryAlignment.shaderBindingTableOffset")
+// - raygen selects one record; unused miss/hit/callable tables can be empty
+
 NriStruct(StridedBufferRegion) {
     const NriPtr(Buffer) buffer;
     uint64_t offset;
@@ -344,8 +379,9 @@ NriStruct(RayTracingInterface) {
     Nri(Result)     (NRI_CALL *CreatePlacedAccelerationStructure)               (NriRef(Device) device, NriOptional NriPtr(Memory) memory, uint64_t offset, const NriRef(AccelerationStructureDesc) accelerationStructureDesc, NriOut NriRef(AccelerationStructure*) accelerationStructure);
     Nri(Result)     (NRI_CALL *CreatePlacedMicromap)                            (NriRef(Device) device, NriOptional NriPtr(Memory) memory, uint64_t offset, const NriRef(MicromapDesc) micromapDesc, NriOut NriRef(Micromap*) micromap);
 
-    // (HOST) Shader binding table: writes shader group identifiers to "dst" with "dstStride"
-    // "dstStride" must be >= "shaderStage.rayTracing.shaderGroupIdentifierSize"; bytes after each identifier are preserved
+    // (HOST) Writes shader group identifiers to "dst", spaced by "dstStride"; all other bytes are preserved.
+    // The application fills record data immediately after each identifier, using the shader constant-buffer layout.
+    // "dstStride" must be >= "shaderStage.rayTracing.shaderGroupIdentifierSize".
     // "dst" size must be >= "shaderGroupNum * dstStride" bytes
     Nri(Result)     (NRI_CALL *WriteShaderGroupIdentifiers)                     (const NriRef(Pipeline) pipeline, uint32_t baseShaderGroupIndex, uint32_t shaderGroupNum, uint32_t dstStride, NriOut void* dst);
 

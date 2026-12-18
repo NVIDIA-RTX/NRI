@@ -472,7 +472,7 @@ void DeviceWGPU::FillDesc(const AdapterDesc& adapterDesc) {
     m_Desc.memoryAlignment.bufferShaderResourceOffset = (uint32_t)limits.minStorageBufferOffsetAlignment;
     m_Desc.memoryAlignment.constantBufferOffset = (uint32_t)limits.minUniformBufferOffsetAlignment;
     m_Desc.memoryAlignment.scratchBufferOffset = 1;
-    m_Desc.memoryAlignment.shaderBindingTable = 1;
+    m_Desc.memoryAlignment.shaderBindingTableOffset = 1;
     m_Desc.memoryAlignment.accelerationStructureOffset = 1;
     m_Desc.memoryAlignment.micromapOffset = 1;
 

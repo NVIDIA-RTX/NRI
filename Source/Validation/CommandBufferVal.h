@@ -103,6 +103,7 @@ private:
     Vector<DescriptorSetVal*> m_DescriptorSets;
     DescriptorVal* m_DepthStencil = nullptr;
     PipelineLayoutVal* m_PipelineLayout = nullptr;
+    const PipelineVal* m_Pipeline = nullptr;
     uint32_t m_RenderTargetNum = 0;
     int32_t m_AnnotationStack = 0;
     QueueType m_QueueType = QueueType::MAX_NUM;

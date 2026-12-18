@@ -860,6 +860,8 @@ NRI_INLINE void CommandBufferVal::SetPipeline(const Pipeline& pipeline) {
 
     Pipeline* pipelineImpl = NRI_GET_IMPL(Pipeline, &pipeline);
 
+    m_Pipeline = (const PipelineVal*)&pipeline;
+
     GetCoreInterfaceImpl().CmdSetPipeline(*GetImpl(), *pipelineImpl);
 }
 
@@ -1520,7 +1522,7 @@ NRI_INLINE void CommandBufferVal::WriteMicromapSizes(const Micromap* const* micr
 
 NRI_INLINE void CommandBufferVal::DispatchRays(const DispatchRaysDesc& dispatchRaysDesc) {
     const DeviceDesc& deviceDesc = m_Device.GetDesc();
-    uint64_t align = deviceDesc.memoryAlignment.shaderBindingTable;
+    uint64_t align = deviceDesc.memoryAlignment.shaderBindingTableOffset;
 
     NRI_RETURN_ON_FAILURE(&m_Device, m_IsRecordingStarted, ReturnVoid(), "the command buffer must be in the recording state");
     NRI_RETURN_ON_FAILURE(&m_Device, !m_IsRenderPass, ReturnVoid(), "must be called outside of 'CmdBeginRendering/CmdEndRendering'");
@@ -1530,6 +1532,19 @@ NRI_INLINE void CommandBufferVal::DispatchRays(const DispatchRaysDesc& dispatchR
     NRI_RETURN_ON_FAILURE(&m_Device, dispatchRaysDesc.missShaderBindingTable.offset % align == 0, ReturnVoid(), "'missShaderBindingTable.offset' is misaligned");
     NRI_RETURN_ON_FAILURE(&m_Device, dispatchRaysDesc.hitShaderBindingTable.offset % align == 0, ReturnVoid(), "'hitShaderBindingTable.offset' is misaligned");
     NRI_RETURN_ON_FAILURE(&m_Device, dispatchRaysDesc.callableShaderBindingTable.offset % align == 0, ReturnVoid(), "'callableShaderBindingTable.offset' is misaligned");
+
+    uint64_t recordSize = deviceDesc.shaderStage.rayTracing.shaderGroupIdentifierSize + (uint64_t)(m_Pipeline ? m_Pipeline->GetShaderRecordSize() : 0);
+    NRI_RETURN_ON_FAILURE(&m_Device, dispatchRaysDesc.raygenShaderRecord.size >= recordSize, ReturnVoid(), "'raygenShaderRecord.size' does not include the shader identifier and record data");
+    const StridedBufferRegion tables[] = {dispatchRaysDesc.missShaderBindingTable, dispatchRaysDesc.hitShaderBindingTable, dispatchRaysDesc.callableShaderBindingTable};
+    for (uint32_t i = 0; i < GetCountOf(tables); i++) {
+        const StridedBufferRegion& table = tables[i];
+        if (!table.size)
+            continue;
+        NRI_RETURN_ON_FAILURE(&m_Device, table.buffer, ReturnVoid(), "'shaderBindingTable[%u].buffer' is NULL", i);
+        NRI_RETURN_ON_FAILURE(&m_Device, table.size >= recordSize, ReturnVoid(), "'shaderBindingTable[%u].size' does not include the shader identifier and record data", i);
+        NRI_RETURN_ON_FAILURE(&m_Device, !table.stride || (table.stride >= recordSize && table.stride <= deviceDesc.shaderStage.rayTracing.shaderBindingTableMaxStride), ReturnVoid(), "'shaderBindingTable[%u].stride' is invalid", i);
+        NRI_RETURN_ON_FAILURE(&m_Device, table.stride % deviceDesc.memoryAlignment.shaderRecord == 0, ReturnVoid(), "'shaderBindingTable[%u].stride' is misaligned", i);
+    }
 
     auto dispatchRaysDescImpl = dispatchRaysDesc;
     dispatchRaysDescImpl.raygenShaderRecord.buffer = NRI_GET_IMPL(Buffer, dispatchRaysDesc.raygenShaderRecord.buffer);
@@ -1980,6 +1995,7 @@ NRI_INLINE Result CommandBufferVal::Begin(const DescriptorPool* descriptorPool) 
         m_IsRecordingStarted = true;
 
     m_PipelineLayout = nullptr;
+    m_Pipeline = nullptr;
 
     ResetDescriptorSets();
     ResetAttachments();

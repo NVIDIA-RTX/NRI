@@ -2055,7 +2055,8 @@ NriStruct(DeviceDesc) {
         uint32_t bufferShaderResourceOffset;
         uint32_t constantBufferOffset;
         uint32_t scratchBufferOffset;
-        uint32_t shaderBindingTable;
+        uint32_t shaderBindingTableOffset;
+        uint32_t shaderRecord; // record stride alignment in shader binding tables
         uint32_t accelerationStructureOffset;
         uint32_t micromapOffset;
     } memoryAlignment;
@@ -2191,6 +2192,7 @@ NriStruct(DeviceDesc) {
         // Ray tracing
         struct {
             uint32_t shaderGroupIdentifierSize;
+            uint32_t shaderRecordMaxSize;
             uint32_t shaderBindingTableMaxStride;
             uint32_t shaderBindingTableMaxHitGroupRecordIndex; // SER hit-object table index limit (requires "tiers.shaderExecutionReordering >= 1")
             uint32_t shaderBindingTableMaxMissRecordIndex;     // SER hit-object table index limit (requires "tiers.shaderExecutionReordering >= 1")

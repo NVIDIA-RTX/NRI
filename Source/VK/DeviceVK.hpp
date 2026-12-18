@@ -1563,7 +1563,8 @@ Result DeviceVK::Create(const DeviceCreationDesc& desc, const DeviceCreationVKDe
         m_Desc.memoryAlignment.bufferShaderResourceOffset = std::lcm((uint32_t)limits.minTexelBufferOffsetAlignment, (uint32_t)limits.minStorageBufferOffsetAlignment); // see "GetBufferUsageFlags"
         m_Desc.memoryAlignment.constantBufferOffset = (uint32_t)limits.minUniformBufferOffsetAlignment;
         m_Desc.memoryAlignment.scratchBufferOffset = AccelerationStructureProps.minAccelerationStructureScratchOffsetAlignment;
-        m_Desc.memoryAlignment.shaderBindingTable = RayTracingPipelineProps.shaderGroupBaseAlignment;
+        m_Desc.memoryAlignment.shaderBindingTableOffset = RayTracingPipelineProps.shaderGroupBaseAlignment;
+        m_Desc.memoryAlignment.shaderRecord = RayTracingPipelineProps.shaderGroupHandleAlignment;
         m_Desc.memoryAlignment.accelerationStructureOffset = 256; // see the spec
         m_Desc.memoryAlignment.micromapOffset = 256;              // see the spec
 
@@ -1572,7 +1573,7 @@ Result DeviceVK::Create(const DeviceCreationDesc& desc, const DeviceCreationVKDe
             uint32_t alignment = m_Desc.memoryAlignment.bufferShaderResourceOffset;
             alignment = std::max(alignment, m_Desc.memoryAlignment.constantBufferOffset);
             alignment = std::max(alignment, m_Desc.memoryAlignment.scratchBufferOffset);
-            alignment = std::max(alignment, m_Desc.memoryAlignment.shaderBindingTable);
+            alignment = std::max(alignment, m_Desc.memoryAlignment.shaderBindingTableOffset);
             alignment = std::max(alignment, m_Desc.memoryAlignment.accelerationStructureOffset);
             alignment = std::max(alignment, m_Desc.memoryAlignment.micromapOffset);
 
@@ -1717,6 +1718,7 @@ Result DeviceVK::Create(const DeviceCreationDesc& desc, const DeviceCreationVKDe
 
         bool isShaderExecutionReorderingSupported = RayTracingPipelineFeatures.rayTracingPipeline && RayTracingInvocationReorderFeatures.rayTracingInvocationReorder;
         m_Desc.shaderStage.rayTracing.shaderGroupIdentifierSize = RayTracingPipelineProps.shaderGroupHandleSize;
+        m_Desc.shaderStage.rayTracing.shaderRecordMaxSize = AlignDown(RayTracingPipelineProps.maxShaderGroupStride, RayTracingPipelineProps.shaderGroupHandleAlignment) - RayTracingPipelineProps.shaderGroupHandleSize;
         m_Desc.shaderStage.rayTracing.shaderBindingTableMaxStride = RayTracingPipelineProps.maxShaderGroupStride;
         m_Desc.shaderStage.rayTracing.shaderBindingTableMaxHitGroupRecordIndex = isShaderExecutionReorderingSupported ? RayTracingInvocationReorderProps.maxShaderBindingTableRecordIndex : 0;
         m_Desc.shaderStage.rayTracing.shaderBindingTableMaxMissRecordIndex = isShaderExecutionReorderingSupported ? RayTracingInvocationReorderProps.maxShaderBindingTableRecordIndex : 0;

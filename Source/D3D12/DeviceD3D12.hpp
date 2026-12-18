@@ -1858,7 +1858,8 @@ void DeviceD3D12::FillDesc(bool disableD3D12EnhancedBarrier) {
     m_Desc.memory.alignmentDefault = D3D12_DEFAULT_RESOURCE_PLACEMENT_ALIGNMENT;
     m_Desc.memory.alignmentMultisample = D3D12_DEFAULT_MSAA_RESOURCE_PLACEMENT_ALIGNMENT;
 
-    m_Desc.memoryAlignment.shaderBindingTable = D3D12_RAYTRACING_SHADER_TABLE_BYTE_ALIGNMENT;
+    m_Desc.memoryAlignment.shaderBindingTableOffset = D3D12_RAYTRACING_SHADER_TABLE_BYTE_ALIGNMENT;
+    m_Desc.memoryAlignment.shaderRecord = D3D12_RAYTRACING_SHADER_RECORD_BYTE_ALIGNMENT;
     m_Desc.memoryAlignment.bufferShaderResourceOffset = D3D12_RAW_UAV_SRV_BYTE_ALIGNMENT;
     m_Desc.memoryAlignment.constantBufferOffset = D3D12_CONSTANT_BUFFER_DATA_PLACEMENT_ALIGNMENT;
     m_Desc.memoryAlignment.scratchBufferOffset = D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BYTE_ALIGNMENT;
@@ -1979,6 +1980,12 @@ void DeviceD3D12::FillDesc(bool disableD3D12EnhancedBarrier) {
     m_Desc.shaderStage.mesh.outputComponentMaxNum = 128;
 
     m_Desc.shaderStage.rayTracing.shaderGroupIdentifierSize = D3D12_SHADER_IDENTIFIER_SIZE_IN_BYTES;
+    m_Desc.shaderStage.rayTracing.shaderRecordMaxSize = D3D12_RAYTRACING_MAX_SHADER_RECORD_STRIDE - D3D12_SHADER_IDENTIFIER_SIZE_IN_BYTES;
+
+    // NVIDIA driver workaround: 512 bytes succeeds, but 516 bytes removes the device on RTX 4080 with driver 621.47
+    if (m_Desc.adapterDesc.vendor == Vendor::NVIDIA)
+        m_Desc.shaderStage.rayTracing.shaderRecordMaxSize = 512;
+
     m_Desc.shaderStage.rayTracing.shaderBindingTableMaxStride = D3D12_RAYTRACING_MAX_SHADER_RECORD_STRIDE;
     m_Desc.shaderStage.rayTracing.recursionMaxDepth = D3D12_RAYTRACING_MAX_DECLARABLE_TRACE_RECURSION_DEPTH;
 

@@ -17,7 +17,8 @@ PipelineVal::PipelineVal(DeviceVal& device, Pipeline* pipeline, const ComputePip
 PipelineVal::PipelineVal(DeviceVal& device, Pipeline* pipeline, const RayTracingPipelineDesc& rayTracingPipelineDesc)
     : ObjectVal(device, pipeline)
     , m_PipelineLayout(rayTracingPipelineDesc.pipelineLayout)
-    , m_ShaderGroupNum(rayTracingPipelineDesc.shaderGroupNum) {
+    , m_ShaderGroupNum(rayTracingPipelineDesc.shaderGroupNum)
+    , m_ShaderRecordSize(rayTracingPipelineDesc.shaderRecord.size) {
 }
 
 NRI_INLINE Result PipelineVal::WriteShaderGroupIdentifiers(uint32_t baseShaderGroupIndex, uint32_t shaderGroupNum, uint32_t dstStride, void* dst) {

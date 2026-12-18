@@ -585,8 +585,10 @@ void DeviceMetal::FillDesc(const AdapterDesc& adapterDesc) {
     if (m_Device->supportsFamily(MTL::GPUFamilyApple9)) {
         m_Desc.tiers.rayTracing = 2;
         m_Desc.memoryAlignment.scratchBufferOffset = 256;
-        m_Desc.memoryAlignment.shaderBindingTable = 64;
+        m_Desc.memoryAlignment.shaderBindingTableOffset = 64;
+        m_Desc.memoryAlignment.shaderRecord = 32;
         m_Desc.shaderStage.rayTracing.shaderGroupIdentifierSize = sizeof(ShaderIdentifierMetal);
+        m_Desc.shaderStage.rayTracing.shaderRecordMaxSize = 4096 - sizeof(ShaderIdentifierMetal);
         m_Desc.shaderStage.rayTracing.shaderBindingTableMaxStride = 4096;
         m_Desc.shaderStage.rayTracing.recursionMaxDepth = 31;
         m_Desc.accelerationStructure.primitiveMaxNum = 1u << 24;

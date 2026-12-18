@@ -1060,6 +1060,10 @@ NRI_INLINE Result DeviceVal::CreatePipeline(const RayTracingPipelineDesc& rayTra
     NRI_RETURN_ON_FAILURE(this, rayTracingPipelineDesc.recursionMaxDepth <= GetDesc().shaderStage.rayTracing.recursionMaxDepth, Result::INVALID_ARGUMENT, "'recursionMaxDepth' exceeds the supported limit");
     NRI_RETURN_ON_FAILURE(this, rayTracingPipelineDesc.robustness < Robustness::MAX_NUM, Result::INVALID_ARGUMENT, "'robustness' is invalid");
 
+    const ShaderRecordDesc& record = rayTracingPipelineDesc.shaderRecord;
+    NRI_RETURN_ON_FAILURE(this, record.size % 4 == 0, Result::INVALID_ARGUMENT, "'shaderRecord.size' must be a multiple of 4");
+    NRI_RETURN_ON_FAILURE(this, record.size <= GetDesc().shaderStage.rayTracing.shaderRecordMaxSize, Result::INVALID_ARGUMENT, "'shaderRecord.size' exceeds the supported limit");
+
     const ShaderLibraryDesc& shaderLibrary = *rayTracingPipelineDesc.shaderLibrary;
     NRI_RETURN_ON_FAILURE(this, shaderLibrary.shaders != nullptr, Result::INVALID_ARGUMENT, "'shaderLibrary->shaders' is NULL");
     NRI_RETURN_ON_FAILURE(this, shaderLibrary.shaderNum != 0, Result::INVALID_ARGUMENT, "'shaderLibrary->shaderNum' is 0");

@@ -366,6 +366,7 @@ kernel void nri_ray_dispatch(constant NriDescriptorEntry* resourceHeap [[buffer(
     context.resourceHeap = resourceHeap;
     context.samplerHeap = samplerHeap;
     context.rootData = rootData;
+    context.shaderRecordData = (constant uchar*)(raygen + 1);
     context.arguments = &arguments;
     context.dispatchIndex = index;
     context.dispatchDimensions = uint3(arguments.width, arguments.height, arguments.depth);

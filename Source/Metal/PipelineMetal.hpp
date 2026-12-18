@@ -1937,6 +1937,31 @@ Result PipelineMetal::CreateConvertedRayTracing(const RayTracingPipelineDesc& de
     IRCompiler* compiler = CreateIRCompiler(*m_Device.GetNativeObject(), *m_Layout);
     IRCompilerSetRayTracingPipelineConfiguration(compiler, configuration);
 
+    IRRootSignature* localRootSignature = nullptr;
+    if (desc.shaderRecord.size) {
+        IRRootParameter1 parameter = {};
+        parameter.ParameterType = IRRootParameterType32BitConstants;
+        parameter.Constants = {desc.shaderRecord.registerIndex, desc.shaderRecord.registerSpace, desc.shaderRecord.size / 4};
+        parameter.ShaderVisibility = IRShaderVisibilityAll;
+
+        IRVersionedRootSignatureDescriptor root = {};
+        root.version = IRRootSignatureVersion_1_1;
+        root.desc_1_1.NumParameters = 1;
+        root.desc_1_1.pParameters = &parameter;
+        root.desc_1_1.Flags = IRRootSignatureFlagLocalRootSignature;
+
+        IRError* error = nullptr;
+        localRootSignature = IRRootSignatureCreateFromDescriptor(&root, &error);
+        if (error)
+            IRErrorDestroy(error);
+        if (!localRootSignature) {
+            IRCompilerDestroy(compiler);
+            IRRayTracingPipelineConfigurationDestroy(configuration);
+            return Result::FAILURE;
+        }
+        IRCompilerSetLocalRootSignature(compiler, localRootSignature);
+    }
+
     auto reportConversionError = [&](const char* name, IRError* error) {
         m_Device.ReportMessage(Message::ERROR, Result::FAILURE, __FILE__, __LINE__, "DXIL ray-tracing conversion failed for '%s' (converter error %u)", name, error ? IRErrorGetCode(error) : 0);
     };
@@ -2254,6 +2279,8 @@ Result PipelineMetal::CreateConvertedRayTracing(const RayTracingPipelineDesc& de
 
     IRCompilerDestroy(compiler);
     IRRayTracingPipelineConfigurationDestroy(configuration);
+    if (localRootSignature)
+        IRRootSignatureDestroy(localRootSignature);
 
     return result;
 }
