@@ -217,9 +217,12 @@ NRI_INLINE Result QueueVK::BindSparseMemory(const BindSparseMemoryDesc& bindSpar
         }
     }
 
+    // Consecutive bindings of the same buffer share one bind info
     Scratch<VkSparseMemoryBind> bufferBinds = NRI_ALLOCATE_SCRATCH(m_Device, VkSparseMemoryBind, bufferBindNum);
     Scratch<VkSparseBufferMemoryBindInfo> bufferBindInfos = NRI_ALLOCATE_SCRATCH(m_Device, VkSparseBufferMemoryBindInfo, bindSparseMemoryDesc.bufferNum);
     uint32_t bufferBindIndex = 0;
+    uint32_t bufferBindInfoNum = 0;
+
     for (uint32_t i = 0; i < bindSparseMemoryDesc.bufferNum; i++) {
         const BindSparseBufferMemoryDesc& bindingDesc = bindSparseMemoryDesc.buffers[i];
         const BufferVK& buffer = *(BufferVK*)bindingDesc.buffer;
@@ -231,7 +234,10 @@ NRI_INLINE Result QueueVK::BindSparseMemory(const BindSparseMemoryDesc& bindSpar
         uint64_t size = Align(bindingSize, (uint64_t)buffer.GetSparseAlignment());
         uint32_t tileNum = bindingDesc.singleMemoryTile ? (uint32_t)((bindingSize + SPARSE_TILE_SIZE - 1) / SPARSE_TILE_SIZE) : 1;
 
-        bufferBindInfos[i] = {buffer.GetHandle(), tileNum, &bufferBinds[bufferBindIndex]};
+        if (bufferBindInfoNum && bufferBindInfos[bufferBindInfoNum - 1].buffer == buffer.GetHandle())
+            bufferBindInfos[bufferBindInfoNum - 1].bindCount += tileNum;
+        else
+            bufferBindInfos[bufferBindInfoNum++] = {buffer.GetHandle(), tileNum, &bufferBinds[bufferBindIndex]};
 
         for (uint32_t j = 0; j < tileNum; j++) {
             VkSparseMemoryBind& bind = bufferBinds[bufferBindIndex++];
@@ -243,7 +249,7 @@ NRI_INLINE Result QueueVK::BindSparseMemory(const BindSparseMemoryDesc& bindSpar
         }
     }
 
-    // Standard mips use image binds; packed mips use an opaque range per layer
+    // Standard mips use image binds; packed mips use an opaque range per layer. Consecutive bindings of the same texture share one bind info
     Scratch<VkSparseImageMemoryBind> imageBinds = NRI_ALLOCATE_SCRATCH(m_Device, VkSparseImageMemoryBind, imageBindNum);
     Scratch<VkSparseImageMemoryBindInfo> imageBindInfos = NRI_ALLOCATE_SCRATCH(m_Device, VkSparseImageMemoryBindInfo, bindSparseMemoryDesc.textureNum);
     Scratch<VkSparseMemoryBind> opaqueBinds = NRI_ALLOCATE_SCRATCH(m_Device, VkSparseMemoryBind, opaqueBindNum);
@@ -271,7 +277,10 @@ NRI_INLINE Result QueueVK::BindSparseMemory(const BindSparseMemoryDesc& bindSpar
             bind.memory = memoryHandle;
             bind.memoryOffset = memoryOffset;
 
-            opaqueBindInfos[opaqueBindInfoNum++] = {texture.GetHandle(), 1, &bind};
+            if (opaqueBindInfoNum && opaqueBindInfos[opaqueBindInfoNum - 1].image == texture.GetHandle())
+                opaqueBindInfos[opaqueBindInfoNum - 1].bindCount++;
+            else
+                opaqueBindInfos[opaqueBindInfoNum++] = {texture.GetHandle(), 1, &bind};
         } else {
             const VkExtent3D& granularity = sparseMemoryRequirements.formatProperties.imageGranularity;
             Dim_t mipWidth = texture.GetSize(0, region.mipOffset);
@@ -299,7 +308,10 @@ NRI_INLINE Result QueueVK::BindSparseMemory(const BindSparseMemoryDesc& bindSpar
                 }
             }
 
-            imageBindInfos[imageBindInfoNum++] = {texture.GetHandle(), imageBindIndex - firstBind, &imageBinds[firstBind]};
+            if (imageBindInfoNum && imageBindInfos[imageBindInfoNum - 1].image == texture.GetHandle())
+                imageBindInfos[imageBindInfoNum - 1].bindCount += imageBindIndex - firstBind;
+            else
+                imageBindInfos[imageBindInfoNum++] = {texture.GetHandle(), imageBindIndex - firstBind, &imageBinds[firstBind]};
         }
     }
 
@@ -321,7 +333,7 @@ NRI_INLINE Result QueueVK::BindSparseMemory(const BindSparseMemoryDesc& bindSpar
     bindSparseInfo.pNext = &timelineInfo;
     bindSparseInfo.waitSemaphoreCount = bindSparseMemoryDesc.waitFenceNum;
     bindSparseInfo.pWaitSemaphores = waitSemaphores;
-    bindSparseInfo.bufferBindCount = bindSparseMemoryDesc.bufferNum;
+    bindSparseInfo.bufferBindCount = bufferBindInfoNum;
     bindSparseInfo.pBufferBinds = bufferBindInfos;
     bindSparseInfo.imageOpaqueBindCount = opaqueBindInfoNum;
     bindSparseInfo.pImageOpaqueBinds = opaqueBindInfos;
