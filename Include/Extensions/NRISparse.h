@@ -90,7 +90,7 @@ NriStruct(SparseInterface) {
     // Bind tiles on a "GRAPHICS" queue; "COMPUTE" / "COPY" support is reported by "features.sparseBindingOnCompute" / "features.sparseBindingOnCopy". Bind each tile at most once per call.
     // Use "waitFences" to finish work using the old mappings, and make work using the new mappings wait for "signalFences".
     // VK: "QueueSubmit" on the same queue does not order these bindings; fences are still required.
-    // D3D12: group consecutive bindings of the same resource to the same memory to reduce costly "UpdateTileMappings" calls
+    // Group consecutive bindings of the same resource to reduce costly native work (D3D12: and the same memory)
     Nri(Result)     (NRI_CALL *QueueBindSparseMemory)       (NriRef(Queue) queue, const NriRef(BindSparseMemoryDesc) bindSparseMemoryDesc);
 };
 
