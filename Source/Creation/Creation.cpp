@@ -44,13 +44,19 @@ using namespace nri;
 Result CreateDeviceNONE(const DeviceCreationDesc& deviceCreationDesc, DeviceBase*& device);
 Result CreateDeviceD3D11(const DeviceCreationDesc& deviceCreationDesc, const DeviceCreationD3D11Desc& deviceCreationDescD3D11, DeviceBase*& device);
 Result CreateDeviceD3D12(const DeviceCreationDesc& deviceCreationDesc, const DeviceCreationD3D12Desc& deviceCreationDescD3D12, DeviceBase*& device);
-Result ApplyAgilitySdkPathD3D12(const char* agilitySdkPath, const CallbackInterface* callbackInterface);
+Result ApplyAgilitySdkPathD3D12(const char* agilitySdkPath);
 Result CreateDeviceVK(const DeviceCreationDesc& deviceCreationDesc, const DeviceCreationVKDesc& deviceCreationDescVK, DeviceBase*& device);
 Result CreateDeviceWGPU(const DeviceCreationDesc& deviceCreationDesc, DeviceBase*& device);
 Result CreateDeviceMetal(const DeviceCreationDesc& deviceCreationDesc, const DeviceCreationMetalDesc& deviceCreationMetalDesc, DeviceBase*& device);
 void UpdateAdaptersMetal(AdapterDesc* adapterDescs, uint32_t& adapterDescNum, uint32_t adapterDescMaxNum);
 bool GetAdapterDescMetal(AdapterDesc& adapterDesc, void* device);
 Result CreateDeviceValidation(const DeviceCreationDesc& deviceCreationDesc, DeviceBase& impl, DeviceBase*& device);
+
+#if NRI_ENABLE_D3D12_SUPPORT
+HRESULT CreateAdapterProbeD3D12(const char* agilitySdkPath, IUnknown* adapter, REFIID riid, void** device);
+#endif
+
+static inline Result EnumerateAdapters(AdapterDesc* outAdapterDescs, uint32_t& outAdapterDescNum, GraphicsAPI desiredGraphicsAPIs, const char* d3d12AgilitySdkPath);
 
 static constexpr uint64_t Hash(const char* name) {
     return *name != 0 ? *name ^ (33 * Hash(name + 1)) : 5381;
@@ -214,7 +220,9 @@ static inline bool IsDisplayOnlyAdapter(const LUID& luid) {
     return isDisplayOnly;
 }
 
-static inline void UpdateAdaptersD3D(AdapterDesc* adapterDescs, uint32_t& adapterDescNum, LUID* precreatedLuid, bool countOnly = false, GraphicsAPI desiredGraphicsAPIs = GraphicsAPI::D3D11 | GraphicsAPI::D3D12) {
+static inline void UpdateAdaptersD3D(AdapterDesc* adapterDescs, uint32_t& adapterDescNum, LUID* precreatedLuid, bool countOnly = false, GraphicsAPI desiredGraphicsAPIs = GraphicsAPI::D3D11 | GraphicsAPI::D3D12, const char* d3d12AgilitySdkPath = nullptr) {
+    MaybeUnused(d3d12AgilitySdkPath);
+
     ComPtr<IDXGIFactory4> dxgifactory;
     if (FAILED(CreateDXGIFactory2(0, IID_PPV_ARGS(&dxgifactory))))
         return;
@@ -280,9 +288,9 @@ static inline void UpdateAdaptersD3D(AdapterDesc* adapterDescs, uint32_t& adapte
         if (desiredGraphicsAPIs & GraphicsAPI::D3D12) {
             // Without D3D11, new adapters reuse a D3D12 device for support, architecture and video queries. Existing adapters keep support-only probes
             if (!(desiredGraphicsAPIs & GraphicsAPI::D3D11) && n == adapterDescNum)
-                hr = D3D12CreateDevice(adapter, D3D_FEATURE_LEVEL_11_0, IID_PPV_ARGS(&probeDeviceD3D12));
+                hr = CreateAdapterProbeD3D12(d3d12AgilitySdkPath, adapter, IID_PPV_ARGS(&probeDeviceD3D12));
             if (!probeDeviceD3D12)
-                hr = D3D12CreateDevice(adapter, D3D_FEATURE_LEVEL_11_0, __uuidof(ID3D12Device), nullptr);
+                hr = CreateAdapterProbeD3D12(d3d12AgilitySdkPath, adapter, __uuidof(ID3D12Device), nullptr);
             if (SUCCEEDED(hr))
                 adapterDesc.supportedGraphicsAPIs |= GraphicsAPI::D3D12;
         }
@@ -320,7 +328,7 @@ static inline void UpdateAdaptersD3D(AdapterDesc* adapterDescs, uint32_t& adapte
             if (useD3D12Architecture && (desiredGraphicsAPIs & GraphicsAPI::D3D12)) {
                 ComPtr<ID3D12Device> deviceD3D12 = probeDeviceD3D12;
                 if (!deviceD3D12)
-                    D3D12CreateDevice(adapter, D3D_FEATURE_LEVEL_11_0, IID_PPV_ARGS(&deviceD3D12));
+                    CreateAdapterProbeD3D12(d3d12AgilitySdkPath, adapter, IID_PPV_ARGS(&deviceD3D12));
                 if (deviceD3D12) {
                     D3D12_FEATURE_DATA_ARCHITECTURE architecture = {};
                     hr = deviceD3D12->CheckFeatureSupport(D3D12_FEATURE_ARCHITECTURE, &architecture, sizeof(architecture));
@@ -343,7 +351,7 @@ static inline void UpdateAdaptersD3D(AdapterDesc* adapterDescs, uint32_t& adapte
         if (desiredGraphicsAPIs & GraphicsAPI::D3D12) {
             ComPtr<ID3D12Device> deviceD3D12 = probeDeviceD3D12;
             if (!deviceD3D12)
-                D3D12CreateDevice(adapter, D3D_FEATURE_LEVEL_11_0, IID_PPV_ARGS(&deviceD3D12));
+                CreateAdapterProbeD3D12(d3d12AgilitySdkPath, adapter, IID_PPV_ARGS(&deviceD3D12));
             if (deviceD3D12) {
                 ComPtr<ID3D12VideoDevice> videoDevice;
                 if (SUCCEEDED(deviceD3D12->QueryInterface(IID_PPV_ARGS(&videoDevice)))) {
@@ -945,16 +953,26 @@ NRI_API Result NRI_CALL nriCreateDevice(const DeviceCreationDesc& deviceCreation
     uint32_t adapterDescNum = ADAPTER_MAX_NUM;
     std::array<AdapterDesc, ADAPTER_MAX_NUM> adapterDescs = {};
     AdapterDesc adapterDesc = {};
-    if (!modifiedDeviceCreationDesc.adapterDesc) {
+
 #if NRI_ENABLE_AGILITY_SDK_SUPPORT
-        // Select the requested Agility SDK before the probes can load the system runtime
-        if (modifiedDeviceCreationDesc.graphicsAPI == GraphicsAPI::D3D12)
-            ApplyAgilitySdkPathD3D12(modifiedDeviceCreationDesc.d3d12AgilitySdkPath, &modifiedDeviceCreationDesc.callbackInterface);
+    // The selected adapter's support mask may describe a different runtime
+    if (modifiedDeviceCreationDesc.adapterDesc && modifiedDeviceCreationDesc.graphicsAPI == GraphicsAPI::D3D12
+        && modifiedDeviceCreationDesc.d3d12AgilitySdkPath && !(modifiedDeviceCreationDesc.adapterDesc->supportedGraphicsAPIs & GraphicsAPI::D3D12)) {
+        LUID luid = {};
+        uint32_t matchedAdapterNum = 0;
+
+        adapterDesc = *modifiedDeviceCreationDesc.adapterDesc;
+        memcpy(&luid, &adapterDesc.uid.low, sizeof(luid));
+        UpdateAdaptersD3D(&adapterDesc, matchedAdapterNum, &luid, false, GraphicsAPI::D3D12, modifiedDeviceCreationDesc.d3d12AgilitySdkPath);
+        modifiedDeviceCreationDesc.adapterDesc = &adapterDesc;
+    }
 #endif
 
+    if (!modifiedDeviceCreationDesc.adapterDesc) {
         // Skip the D3D probe for Vulkan so it cannot keep "D3D12Core.dll" loaded. D3D12 still uses Vulkan queue counts
         GraphicsAPI desiredGraphicsAPIs = modifiedDeviceCreationDesc.graphicsAPI == GraphicsAPI::VK ? GraphicsAPI::VK : GraphicsAPI::ALL;
-        nriEnumerateAdapters(adapterDescs.data(), adapterDescNum, desiredGraphicsAPIs);
+        const char* d3d12AgilitySdkPath = (modifiedDeviceCreationDesc.graphicsAPI == GraphicsAPI::D3D12) ? modifiedDeviceCreationDesc.d3d12AgilitySdkPath : nullptr;
+        EnumerateAdapters(adapterDescs.data(), adapterDescNum, desiredGraphicsAPIs, d3d12AgilitySdkPath);
 
         for (uint32_t i = 0; i < adapterDescNum; i++) {
             if (adapterDescs[i].supportedGraphicsAPIs & modifiedDeviceCreationDesc.graphicsAPI) {
@@ -1005,13 +1023,8 @@ NRI_API Result NRI_CALL nriCreateDevice(const DeviceCreationDesc& deviceCreation
 #endif
 
 #if NRI_ENABLE_D3D12_SUPPORT
-    if (modifiedDeviceCreationDesc.graphicsAPI == GraphicsAPI::D3D12) {
-#    if NRI_ENABLE_AGILITY_SDK_SUPPORT
-        if (deviceCreationDesc.adapterDesc)
-            ApplyAgilitySdkPathD3D12(modifiedDeviceCreationDesc.d3d12AgilitySdkPath, &modifiedDeviceCreationDesc.callbackInterface);
-#    endif
+    if (modifiedDeviceCreationDesc.graphicsAPI == GraphicsAPI::D3D12)
         result = CreateDeviceD3D12(modifiedDeviceCreationDesc, {}, deviceImpl);
-    }
 #endif
 
 #if NRI_ENABLE_VK_SUPPORT
@@ -1427,7 +1440,9 @@ NRI_API Result NRI_CALL nriAccumulateDescriptorPoolDesc(DescriptorPoolDesc& desc
     return Result::SUCCESS;
 }
 
-NRI_API Result NRI_CALL nriEnumerateAdapters(AdapterDesc* outAdapterDescs, uint32_t& outAdapterDescNum, GraphicsAPI desiredGraphicsAPIs) {
+static inline Result EnumerateAdapters(AdapterDesc* outAdapterDescs, uint32_t& outAdapterDescNum, GraphicsAPI desiredGraphicsAPIs, const char* d3d12AgilitySdkPath) {
+    MaybeUnused(d3d12AgilitySdkPath);
+
     std::array<AdapterDesc, ADAPTER_MAX_NUM> adapterDescs = {};
     uint32_t adapterDescNum = 0;
 
@@ -1462,7 +1477,7 @@ NRI_API Result NRI_CALL nriEnumerateAdapters(AdapterDesc* outAdapterDescs, uint3
 
 #if (NRI_ENABLE_D3D11_SUPPORT || NRI_ENABLE_D3D12_SUPPORT)
     if (desiredGraphicsAPIs & (GraphicsAPI::D3D11 | GraphicsAPI::D3D12))
-        UpdateAdaptersD3D(adapterDescs.data(), adapterDescNum, nullptr, !outAdapterDescs, desiredGraphicsAPIs);
+        UpdateAdaptersD3D(adapterDescs.data(), adapterDescNum, nullptr, !outAdapterDescs, desiredGraphicsAPIs, d3d12AgilitySdkPath);
 #endif
 
 #if NRI_ENABLE_WGPU_SUPPORT
@@ -1506,11 +1521,17 @@ NRI_API Result NRI_CALL nriEnumerateAdapters(AdapterDesc* outAdapterDescs, uint3
     return outAdapterDescNum == 0 ? Result::UNSUPPORTED : Result::SUCCESS;
 }
 
+NRI_API Result NRI_CALL nriEnumerateAdapters(AdapterDesc* outAdapterDescs, uint32_t& outAdapterDescNum, GraphicsAPI desiredGraphicsAPIs) {
+    return EnumerateAdapters(outAdapterDescs, outAdapterDescNum, desiredGraphicsAPIs, nullptr);
+}
+
 NRI_API Result NRI_CALL nriSetD3D12AgilitySdkPath(const char* d3d12AgilitySdkPath) {
 #if NRI_ENABLE_AGILITY_SDK_SUPPORT
-    return ApplyAgilitySdkPathD3D12(d3d12AgilitySdkPath, nullptr);
+    return ApplyAgilitySdkPathD3D12(d3d12AgilitySdkPath);
 #else
-    return d3d12AgilitySdkPath ? Result::UNSUPPORTED : Result::SUCCESS;
+    MaybeUnused(d3d12AgilitySdkPath);
+
+    return Result::UNSUPPORTED;
 #endif
 }
 

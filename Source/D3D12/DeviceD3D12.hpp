@@ -528,7 +528,7 @@ DeviceD3D12::~DeviceD3D12() {
     }
 
 #if NRI_ENABLE_AMDAGS
-    if (HasAmdExt() && !m_IsWrapped)
+    if (m_IsAgsDevice)
         m_AmdExt.DestroyDeviceD3D12(m_AmdExt.context, m_Device, nullptr);
 #endif
 
@@ -714,24 +714,14 @@ Result DeviceD3D12::Create(const DeviceCreationDesc& desc, const DeviceCreationD
     // Get adapter description as early as possible for meaningful error reporting
     m_Desc.adapterDesc = *desc.adapterDesc;
 
-    // IMPORTANT: Must be called before the D3D12 device is created, or the D3D12 runtime removes the device
-    if (desc.enableGraphicsAPIValidation) {
-        ComPtr<ID3D12Debug> debugController;
-        if (SUCCEEDED(D3D12GetDebugInterface(IID_PPV_ARGS(&debugController)))) {
-            debugController->EnableDebugLayer();
-
-            if (desc.enableD3D12GpuBasedValidation) {
-                ComPtr<ID3D12Debug1> debugController1;
-
-                if (SUCCEEDED(debugController->QueryInterface(IID_PPV_ARGS(&debugController1))))
-                    debugController1->SetEnableGPUBasedValidation(true);
-            }
-        }
-    }
-
     { // Get adapter
         ComPtr<IDXGIFactory4> dxgiFactory;
         HRESULT hr = CreateDXGIFactory2(desc.enableGraphicsAPIValidation ? DXGI_CREATE_FACTORY_DEBUG : 0, IID_PPV_ARGS(&dxgiFactory));
+        if (FAILED(hr) && desc.enableGraphicsAPIValidation) {
+            NRI_REPORT_WARNING(this, "DXGI debug factory is unavailable, retrying without DXGI validation");
+            hr = CreateDXGIFactory2(0, IID_PPV_ARGS(&dxgiFactory));
+        }
+
         NRI_RETURN_ON_BAD_HRESULT(this, hr, "CreateDXGIFactory2");
 
         LUID luid = *(LUID*)&desc.adapterDesc->uid.low;
@@ -747,27 +737,6 @@ Result DeviceD3D12::Create(const DeviceCreationDesc& desc, const DeviceCreationD
     else if (m_Desc.adapterDesc.vendor == Vendor::AMD)
         InitializeAmdExt(descD3D12.agsContext, descD3D12.d3d12Device != nullptr);
 
-    if (desc.deviceLostInfoLevel != DeviceLostInfoLevel::NONE) {
-        ComPtr<ID3D12DeviceRemovedExtendedDataSettings> dredSettings;
-        HRESULT hr = D3D12GetDebugInterface(IID_PPV_ARGS(&dredSettings));
-        if (FAILED(hr) || !dredSettings)
-            NRI_REPORT_WARNING(this, "DRED is not supported, device lost diagnostics disabled");
-        else {
-            dredSettings->SetAutoBreadcrumbsEnablement(D3D12_DRED_ENABLEMENT_FORCED_ON);
-            dredSettings->SetPageFaultEnablement(D3D12_DRED_ENABLEMENT_FORCED_ON);
-
-            ComPtr<ID3D12DeviceRemovedExtendedDataSettings1> dredSettings1;
-            hr = dredSettings->QueryInterface(IID_PPV_ARGS(&dredSettings1));
-            if (SUCCEEDED(hr) && dredSettings1) {
-                D3D12_DRED_ENABLEMENT contextEnablement = D3D12_DRED_ENABLEMENT_SYSTEM_CONTROLLED;
-                if (desc.deviceLostInfoLevel == DeviceLostInfoLevel::VERBOSE)
-                    contextEnablement = D3D12_DRED_ENABLEMENT_FORCED_ON;
-                dredSettings1->SetBreadcrumbContextEnablement(contextEnablement);
-            } else if (desc.deviceLostInfoLevel == DeviceLostInfoLevel::VERBOSE)
-                NRI_REPORT_WARNING(this, "DRED breadcrumb contexts are not supported, using BASIC device lost diagnostics");
-        }
-    }
-
     // Device
     ComPtr<ID3D12Device> deviceTemp = (ID3D12Device*)descD3D12.d3d12Device;
     if (!m_IsWrapped) {
@@ -776,35 +745,117 @@ Result DeviceD3D12::Create(const DeviceCreationDesc& desc, const DeviceCreationD
         uint32_t d3dShaderExtRegister = desc.d3dShaderExtRegister ? desc.d3dShaderExtRegister : NRI_SHADER_EXT_REGISTER;
         MaybeUnused(d3dShaderExtRegister);
 
-        if (HasAmdExt()) {
-#if NRI_ENABLE_AMDAGS
-            AGSDX12DeviceCreationParams deviceCreationParams = {};
-            deviceCreationParams.pAdapter = m_Adapter;
-            deviceCreationParams.iid = __uuidof(ID3D12DeviceBest);
-            deviceCreationParams.FeatureLevel = D3D_FEATURE_LEVEL_11_0;
-
-            AGSDX12ExtensionParams extensionsParams = {};
-            extensionsParams.uavSlot = d3dShaderExtRegister;
-
-            AGSDX12ReturnedParams agsParams = {};
-            AGSReturnCode result = m_AmdExt.CreateDeviceD3D12(m_AmdExt.context, &deviceCreationParams, &extensionsParams, &agsParams);
-            NRI_RETURN_ON_FAILURE(this, result == AGS_SUCCESS, Result::FAILURE, "agsDriverExtensionsDX12_CreateDevice() failed, result = %d", (int32_t)result);
-
-            deviceTemp = agsParams.pDevice;
-            isShaderAtomicsI64Supported = agsParams.extensionsSupported.intrinsics19;
-            isShaderClockSupported = agsParams.extensionsSupported.shaderClock;
+        // Prefer private configuration, including on AMD where AGS cannot create independent devices
+        const char* agilitySdkPath = nullptr;
+#if NRI_ENABLE_AGILITY_SDK_SUPPORT
+        agilitySdkPath = desc.d3d12AgilitySdkPath;
 #endif
-        } else {
-            HRESULT hr = D3D12CreateDevice(m_Adapter, D3D_FEATURE_LEVEL_11_0, IID_PPV_ARGS(&deviceTemp));
-            NRI_RETURN_ON_BAD_HRESULT(this, hr, "D3D12CreateDevice");
 
-            if (HasNvExt()) {
-#if NRI_ENABLE_NVAPI
-                NRI_REPORT_ERROR_ON_BAD_NVAPI_STATUS(this, NvAPI_D3D12_SetNvShaderExtnSlotSpace(deviceTemp, d3dShaderExtRegister, 0));
-                NRI_REPORT_ERROR_ON_BAD_NVAPI_STATUS(this, NvAPI_D3D12_IsNvShaderExtnOpCodeSupported(deviceTemp, NV_EXTN_OP_UINT64_ATOMIC, &isShaderAtomicsI64Supported));
-                NRI_REPORT_ERROR_ON_BAD_NVAPI_STATUS(this, NvAPI_D3D12_IsNvShaderExtnOpCodeSupported(deviceTemp, NV_EXTN_OP_GET_SPECIAL, &isShaderClockSupported));
-#endif
+        // Try both runtimes independently before allowing singleton reuse
+        HRESULT factoryResult = E_FAIL;
+        for (uint32_t attempt = 0; attempt < 4 && !deviceTemp; attempt++) {
+            const char* path = (attempt & 1) ? nullptr : agilitySdkPath;
+            if (!(attempt & 1) && !path)
+                continue;
+
+            ComPtr<ID3D12DeviceFactory> factory;
+            factoryResult = CreateDeviceFactory(path, &factory);
+
+            if (SUCCEEDED(factoryResult) && attempt >= 2)
+                factoryResult = factory->SetFlags(D3D12_DEVICE_FACTORY_FLAG_ALLOW_RETURNING_EXISTING_DEVICE | D3D12_DEVICE_FACTORY_FLAG_ALLOW_RETURNING_INCOMPATIBLE_EXISTING_DEVICE);
+
+            if (SUCCEEDED(factoryResult)) {
+                auto warnings = ConfigureDiagnostics(desc, factory);
+                for (const char* warning : warnings) {
+                    if (warning)
+                        NRI_REPORT_WARNING(this, "%s", warning);
+                }
+
+                factoryResult = CreateDeviceFromFactory(factory, m_Adapter, IID_PPV_ARGS(&deviceTemp));
             }
+
+            if (FAILED(factoryResult)) {
+                deviceTemp = nullptr;
+
+                if (path)
+                    NRI_REPORT_WARNING(this, "D3D12 factory device creation with Agility SDK from '%s' failed (0x%08X), retrying the current runtime", path, (uint32_t)factoryResult);
+            } else if (attempt >= 2)
+                NRI_REPORT_WARNING(this, "Strict D3D12 independence is unavailable, allowing singleton fallback; requested device settings may not be honored");
+        }
+
+        if (FAILED(factoryResult))
+            NRI_REPORT_WARNING(this, "D3D12 factory device creation failed (0x%08X), falling back to process-global configuration", (uint32_t)factoryResult);
+
+        if (!deviceTemp) {
+            std::array<const char*, 2> warnings = {};
+            HRESULT hr = S_OK;
+#if NRI_ENABLE_AGILITY_SDK_SUPPORT
+            HRESULT agilityResult = S_OK;
+#endif
+#if NRI_ENABLE_AMDAGS
+            AGSReturnCode agsResult = AGS_SUCCESS;
+#endif
+
+            { // Global configuration and native creation must stay serialized
+                std::lock_guard<std::mutex> lock(GetDeviceCreationMutex());
+
+#if NRI_ENABLE_AGILITY_SDK_SUPPORT
+                if (desc.d3d12AgilitySdkPath)
+                    agilityResult = ApplyAgilitySdkPath(desc.d3d12AgilitySdkPath);
+#endif
+
+                warnings = ConfigureDiagnostics(desc, nullptr);
+
+                if (HasAmdExt()) {
+#if NRI_ENABLE_AMDAGS
+                    AGSDX12DeviceCreationParams deviceCreationParams = {};
+                    AGSDX12ExtensionParams extensionsParams = {};
+                    AGSDX12ReturnedParams agsParams = {};
+
+                    deviceCreationParams.pAdapter = m_Adapter;
+                    deviceCreationParams.iid = __uuidof(ID3D12DeviceBest);
+                    deviceCreationParams.FeatureLevel = D3D_FEATURE_LEVEL_11_0;
+                    extensionsParams.uavSlot = d3dShaderExtRegister;
+
+                    agsResult = m_AmdExt.CreateDeviceD3D12(m_AmdExt.context, &deviceCreationParams, &extensionsParams, &agsParams);
+
+                    if (agsResult == AGS_SUCCESS && agsParams.pDevice) {
+                        deviceTemp = agsParams.pDevice;
+                        m_IsAgsDevice = true;
+                        isShaderAtomicsI64Supported = agsParams.extensionsSupported.intrinsics19;
+                        isShaderClockSupported = agsParams.extensionsSupported.shaderClock;
+                    }
+#endif
+                }
+
+                if (!deviceTemp)
+                    hr = D3D12CreateDevice(m_Adapter, D3D_FEATURE_LEVEL_11_0, IID_PPV_ARGS(&deviceTemp));
+            }
+
+            // User callbacks may reenter NRI, so report only after releasing the creation mutex
+#if NRI_ENABLE_AGILITY_SDK_SUPPORT
+            if (FAILED(agilityResult))
+                NRI_REPORT_WARNING(this, "Failed to apply global Agility SDK from '%s' (0x%08X), using the current runtime", desc.d3d12AgilitySdkPath, (uint32_t)agilityResult);
+#endif
+#if NRI_ENABLE_AMDAGS
+            if (HasAmdExt() && !m_IsAgsDevice)
+                NRI_REPORT_WARNING(this, "AGS device creation failed (%d), retried without AMD extensions", (int32_t)agsResult);
+#endif
+
+            for (const char* warning : warnings) {
+                if (warning)
+                    NRI_REPORT_WARNING(this, "%s", warning);
+            }
+
+            NRI_RETURN_ON_BAD_HRESULT(this, hr, "D3D12CreateDevice");
+        }
+
+        if (HasNvExt()) {
+#if NRI_ENABLE_NVAPI
+            NRI_REPORT_ERROR_ON_BAD_NVAPI_STATUS(this, NvAPI_D3D12_SetNvShaderExtnSlotSpace(deviceTemp, d3dShaderExtRegister, 0));
+            NRI_REPORT_ERROR_ON_BAD_NVAPI_STATUS(this, NvAPI_D3D12_IsNvShaderExtnOpCodeSupported(deviceTemp, NV_EXTN_OP_UINT64_ATOMIC, &isShaderAtomicsI64Supported));
+            NRI_REPORT_ERROR_ON_BAD_NVAPI_STATUS(this, NvAPI_D3D12_IsNvShaderExtnOpCodeSupported(deviceTemp, NV_EXTN_OP_GET_SPECIAL, &isShaderClockSupported));
+#endif
         }
 
         // Start filling here to avoid passing additional arguments into "FillDesc"
@@ -1048,6 +1099,32 @@ Result DeviceD3D12::GetDescriptorHandle(D3D12_DESCRIPTOR_HEAP_TYPE type, Descrip
 
     return Result::SUCCESS;
 }
+
+#if NRI_ENABLE_AGILITY_SDK_SUPPORT
+HRESULT DeviceD3D12::ApplyAgilitySdkPath(const char* agilitySdkPath) {
+    auto getInterface = GetInterfaceFunction();
+    if (!getInterface)
+        return DXGI_ERROR_UNSUPPORTED;
+
+    bool hasGlobalState = GetModuleHandleW(L"D3D12Core.dll") != nullptr;
+    ComPtr<ID3D12SDKConfiguration1> sdkConfiguration;
+    ComPtr<ID3D12DeviceFactory> deviceFactory;
+    HRESULT hr = getInterface(CLSID_D3D12SDKConfiguration, IID_PPV_ARGS(&sdkConfiguration));
+    if (FAILED(hr))
+        return hr;
+
+    hr = sdkConfiguration->CreateDeviceFactory(NRI_AGILITY_SDK_VERSION_MAJOR, agilitySdkPath, IID_PPV_ARGS(&deviceFactory));
+    if (FAILED(hr))
+        return hr;
+
+    // Without a loaded runtime, "InitializeFromGlobalState" can return "D3D12_ERROR_INVALID_REDIST"
+    hr = deviceFactory->InitializeFromGlobalState();
+    if (FAILED(hr) && (hasGlobalState || hr != D3D12_ERROR_INVALID_REDIST))
+        return hr;
+
+    return deviceFactory->ApplyToGlobalState();
+}
+#endif
 
 D3D12_HEAP_TYPE DeviceD3D12::GetHeapType(MemoryLocation memoryLocation) const {
     if (memoryLocation == MemoryLocation::DEVICE_UPLOAD && m_Desc.memory.deviceUploadHeapSize == 0)
@@ -2239,6 +2316,7 @@ void DeviceD3D12::InitializeAmdExt(AGSContext* agsContext, bool isImported) {
 
     m_AmdExt.library = agsLibrary;
     m_AmdExt.context = agsContext;
+    m_AmdExt.isWrapped = isImported;
 #endif
 }
 
@@ -2355,6 +2433,54 @@ HostCopyLayoutD3D12 DeviceD3D12::GetHostCopyLayout(const TextureD3D12& texture, 
     offset += layout.slicePitch * depth;
 
     return layout;
+}
+
+std::array<const char*, 2> DeviceD3D12::ConfigureDiagnostics(const DeviceCreationDesc& desc, ID3D12DeviceFactory* factory) {
+    std::array<const char*, 2> warnings = {};
+    auto getConfigurationInterface = [factory](REFCLSID clsid, REFIID iid, void** object) {
+        if (factory)
+            return factory->GetConfigurationInterface(clsid, iid, object);
+
+        return D3D12GetDebugInterface(iid, object);
+    };
+
+    if (desc.enableGraphicsAPIValidation) {
+        ComPtr<ID3D12Debug> debugController;
+        if (SUCCEEDED(getConfigurationInterface(CLSID_D3D12Debug, IID_PPV_ARGS(&debugController)))) {
+            debugController->EnableDebugLayer();
+
+            if (desc.enableD3D12GpuBasedValidation) {
+                ComPtr<ID3D12Debug1> debugController1;
+                if (SUCCEEDED(debugController->QueryInterface(IID_PPV_ARGS(&debugController1))))
+                    debugController1->SetEnableGPUBasedValidation(true);
+            }
+        } else
+            warnings[0] = "D3D12 debug layer is not available";
+    }
+
+    if (desc.deviceLostInfoLevel != DeviceLostInfoLevel::NONE) {
+        ComPtr<ID3D12DeviceRemovedExtendedDataSettings> dredSettings;
+        HRESULT hr = getConfigurationInterface(CLSID_D3D12DeviceRemovedExtendedData, IID_PPV_ARGS(&dredSettings));
+        if (FAILED(hr) || !dredSettings)
+            warnings[1] = "DRED is not supported, device lost diagnostics disabled";
+        else {
+            dredSettings->SetAutoBreadcrumbsEnablement(D3D12_DRED_ENABLEMENT_FORCED_ON);
+            dredSettings->SetPageFaultEnablement(D3D12_DRED_ENABLEMENT_FORCED_ON);
+
+            ComPtr<ID3D12DeviceRemovedExtendedDataSettings1> dredSettings1;
+            hr = dredSettings->QueryInterface(IID_PPV_ARGS(&dredSettings1));
+
+            if (SUCCEEDED(hr) && dredSettings1) {
+                D3D12_DRED_ENABLEMENT contextEnablement = D3D12_DRED_ENABLEMENT_SYSTEM_CONTROLLED;
+                if (desc.deviceLostInfoLevel == DeviceLostInfoLevel::VERBOSE)
+                    contextEnablement = D3D12_DRED_ENABLEMENT_FORCED_ON;
+                dredSettings1->SetBreadcrumbContextEnablement(contextEnablement);
+            } else if (desc.deviceLostInfoLevel == DeviceLostInfoLevel::VERBOSE)
+                warnings[1] = "DRED breadcrumb contexts are not supported, using BASIC device lost diagnostics";
+        }
+    }
+
+    return warnings;
 }
 
 ComPtr<ID3D12CommandSignature> DeviceD3D12::CreateCommandSignature(D3D12_INDIRECT_ARGUMENT_TYPE type, uint32_t stride, ID3D12RootSignature* rootSignature, uint32_t drawParametersRootConstantIndex, uint32_t drawIndexRootConstantIndex) {

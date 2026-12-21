@@ -1,5 +1,71 @@
 // © 2021 NVIDIA Corporation
 
+// Older Windows SDKs expose a pre-release factory ABI without the feature-level argument.
+// Its IID is not supported by released runtimes; retain the legacy path when using those headers
+template <typename T>
+static inline HRESULT CreateDeviceFromFactoryImpl(T* factory, IUnknown* adapter, REFIID riid, void** device) {
+    if constexpr (std::is_invocable_r_v<HRESULT, decltype(&T::CreateDevice), T*, IUnknown*, D3D_FEATURE_LEVEL, REFIID, void**>)
+        return factory->CreateDevice(adapter, D3D_FEATURE_LEVEL_11_0, riid, device);
+    else
+        return DXGI_ERROR_UNSUPPORTED;
+}
+
+// Shared by adapter probes, legacy device creation and explicit SDK selection
+std::mutex& nri::GetDeviceCreationMutex() {
+    static std::mutex mutex;
+
+    return mutex;
+}
+
+decltype(&D3D12GetInterface) nri::GetInterfaceFunction() {
+    // Resolve on demand for compatibility with older Windows versions
+    HMODULE d3d12 = GetModuleHandleW(L"d3d12.dll");
+    if (!d3d12)
+        d3d12 = LoadLibraryExW(L"d3d12.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
+
+    return d3d12 ? (decltype(&D3D12GetInterface))GetProcAddress(d3d12, "D3D12GetInterface") : nullptr;
+}
+
+HRESULT nri::CreateDeviceFactory(const char* agilitySdkPath, ID3D12DeviceFactory** factory) {
+    *factory = nullptr;
+
+    auto getInterface = GetInterfaceFunction();
+    if (!getInterface)
+        return DXGI_ERROR_UNSUPPORTED;
+
+    HRESULT hr;
+#if NRI_ENABLE_AGILITY_SDK_SUPPORT
+    if (agilitySdkPath) {
+        ComPtr<ID3D12SDKConfiguration1> sdkConfiguration;
+        hr = getInterface(CLSID_D3D12SDKConfiguration, IID_PPV_ARGS(&sdkConfiguration));
+
+        if (FAILED(hr))
+            return hr;
+
+        hr = sdkConfiguration->CreateDeviceFactory(NRI_AGILITY_SDK_VERSION_MAJOR, agilitySdkPath, IID_PPV_ARGS(factory));
+    } else
+#else
+    MaybeUnused(agilitySdkPath);
+#endif
+        hr = getInterface(CLSID_D3D12DeviceFactory, IID_PPV_ARGS(factory));
+
+    if (FAILED(hr))
+        return hr;
+
+    hr = (*factory)->SetFlags(D3D12_DEVICE_FACTORY_FLAG_DISALLOW_STORING_NEW_DEVICE_AS_SINGLETON);
+
+    if (FAILED(hr)) {
+        (*factory)->Release();
+        *factory = nullptr;
+    }
+
+    return hr;
+}
+
+HRESULT nri::CreateDeviceFromFactory(ID3D12DeviceFactory* factory, IUnknown* adapter, REFIID riid, void** device) {
+    return CreateDeviceFromFactoryImpl(factory, adapter, riid, device);
+}
+
 constexpr std::array<D3D12_COMMAND_LIST_TYPE, (size_t)QueueType::MAX_NUM> g_CommandListTypes = {
     D3D12_COMMAND_LIST_TYPE_DIRECT,       // GRAPHICS,
     D3D12_COMMAND_LIST_TYPE_COMPUTE,      // COMPUTE,
@@ -527,40 +593,3 @@ void nri::ConvertBottomLevelGeometries(const BottomLevelGeometryDesc* geometries
         }
     }
 }
-
-#if NRI_ENABLE_AGILITY_SDK_SUPPORT
-static HRESULT ApplyAgilitySdkPath(const char* agilitySdkPath) {
-    // Resolve on demand for compatibility with older Windows versions
-    HMODULE d3d12 = GetModuleHandleW(L"d3d12.dll");
-
-    if (!d3d12)
-        d3d12 = LoadLibraryExW(L"d3d12.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
-
-    auto getInterface = d3d12 ? (decltype(&D3D12GetInterface))GetProcAddress(d3d12, "D3D12GetInterface") : nullptr;
-
-    if (!getInterface)
-        return DXGI_ERROR_UNSUPPORTED;
-
-    bool hasGlobalState = GetModuleHandleW(L"D3D12Core.dll") != nullptr;
-
-    ComPtr<ID3D12SDKConfiguration1> sdkConfiguration;
-    HRESULT hr = getInterface(CLSID_D3D12SDKConfiguration, IID_PPV_ARGS(&sdkConfiguration));
-
-    if (FAILED(hr))
-        return hr;
-
-    ComPtr<ID3D12DeviceFactory> deviceFactory;
-    hr = sdkConfiguration->CreateDeviceFactory(NRI_AGILITY_SDK_VERSION_MAJOR, agilitySdkPath, IID_PPV_ARGS(&deviceFactory));
-
-    if (FAILED(hr))
-        return hr;
-
-    // Without a loaded runtime, "InitializeFromGlobalState" can return "D3D12_ERROR_INVALID_REDIST"
-    hr = deviceFactory->InitializeFromGlobalState();
-
-    if (FAILED(hr) && (hasGlobalState || hr != D3D12_ERROR_INVALID_REDIST))
-        return hr;
-
-    return deviceFactory->ApplyToGlobalState();
-}
-#endif

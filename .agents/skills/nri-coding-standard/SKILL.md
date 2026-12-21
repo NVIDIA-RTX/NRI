@@ -21,6 +21,7 @@ Apply these rules to changes under `Include`, `Source`, CMake, and build scripts
 - Parenthesize compound conditions used by the conditional (`?:`) operator, for example: `(isEnabled && value != 0) ? enabled : disabled`.
 - Parenthesize arithmetic subexpressions used as comparison operands in compound conditions, for example: `offsetA < (offsetB + numB) && offsetB < (offsetA + numA)`.
 - Use existing NRI macros and patterns.
+- Avoid unnecessary compile-time availability guards. NRI always uses the latest Agility SDK when Agility support is enabled.
 - Preserve the public C/C++ facade: `NriStruct`, `NriEnum`, `NriBits`, `NriRef`, `NriPtr`, `NriNamespaceBegin/End`, `NriOptional`, `NriOut`, and `NRI_CALL`.
 
 ## Comments

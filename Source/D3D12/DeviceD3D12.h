@@ -100,6 +100,11 @@ struct DeviceD3D12 final : public DeviceBase {
     Result Create(const DeviceCreationDesc& deviceCreationDesc, const DeviceCreationD3D12Desc& deviceCreationD3D12Desc);
     Result CreateDefaultDrawSignatures(const PipelineLayoutD3D12& pipelineLayout);
     Result GetDescriptorHandle(D3D12_DESCRIPTOR_HEAP_TYPE type, DescriptorHandle& descriptorHandle);
+
+#if NRI_ENABLE_AGILITY_SDK_SUPPORT
+    static HRESULT ApplyAgilitySdkPath(const char* agilitySdkPath);
+#endif
+
     D3D12_HEAP_TYPE GetHeapType(MemoryLocation memoryLocation) const;
     DescriptorHandleCPU GetDescriptorHandleCPU(const DescriptorHandle& descriptorHandle);
     ID3D12CommandSignature* GetDrawCommandSignature(const PipelineLayoutD3D12* pipelineLayout, uint32_t stride);
@@ -168,6 +173,7 @@ private:
     HRESULT CheckFeatureSupport(D3D12_FEATURE feature, void* data, uint32_t size) const;
     HRESULT CreateVma();
     HostCopyLayoutD3D12 GetHostCopyLayout(const TextureD3D12& texture, const TextureRegionDesc& region, uint64_t& offset) const;
+    static std::array<const char*, 2> ConfigureDiagnostics(const DeviceCreationDesc& desc, ID3D12DeviceFactory* factory);
     ComPtr<ID3D12CommandSignature> CreateCommandSignature(D3D12_INDIRECT_ARGUMENT_TYPE type, uint32_t stride, ID3D12RootSignature* rootSignature, uint32_t drawParametersRootConstantIndex, uint32_t drawIndexRootConstantIndex);
 
 private:
@@ -206,6 +212,7 @@ private:
     uint8_t m_TightAlignmentTier = 0;
     uint8_t m_Version = 0;
     bool m_IsWrapped = false;
+    bool m_IsAgsDevice = false;
     bool m_IsMemoryZeroInitializationEnabled = false;
     bool m_HasNativeAsyncCommands = false;
 };
