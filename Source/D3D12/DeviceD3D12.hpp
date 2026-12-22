@@ -745,16 +745,12 @@ Result DeviceD3D12::Create(const DeviceCreationDesc& desc, const DeviceCreationD
         uint32_t d3dShaderExtRegister = desc.d3dShaderExtRegister ? desc.d3dShaderExtRegister : NRI_SHADER_EXT_REGISTER;
         MaybeUnused(d3dShaderExtRegister);
 
-        // Prefer private configuration, including on AMD where AGS cannot create independent devices
-        const char* agilitySdkPath = nullptr;
 #if NRI_ENABLE_AGILITY_SDK_SUPPORT
-        agilitySdkPath = desc.d3d12AgilitySdkPath;
-#endif
-
-        // Try both runtimes independently before allowing singleton reuse
+        // Try both runtimes independently before allowing singleton reuse.
+        // On AMD, AGS is reserved for the legacy fallback because it cannot create independent devices
         HRESULT factoryResult = E_FAIL;
         for (uint32_t attempt = 0; attempt < 4 && !deviceTemp; attempt++) {
-            const char* path = (attempt & 1) ? nullptr : agilitySdkPath;
+            const char* path = (attempt & 1) ? nullptr : desc.d3d12AgilitySdkPath;
             if (!(attempt & 1) && !path)
                 continue;
 
@@ -771,7 +767,7 @@ Result DeviceD3D12::Create(const DeviceCreationDesc& desc, const DeviceCreationD
                         NRI_REPORT_WARNING(this, "%s", warning);
                 }
 
-                factoryResult = CreateDeviceFromFactory(factory, m_Adapter, IID_PPV_ARGS(&deviceTemp));
+                factoryResult = factory->CreateDevice(m_Adapter, D3D_FEATURE_LEVEL_11_0, IID_PPV_ARGS(&deviceTemp));
             }
 
             if (FAILED(factoryResult)) {
@@ -785,6 +781,7 @@ Result DeviceD3D12::Create(const DeviceCreationDesc& desc, const DeviceCreationD
 
         if (FAILED(factoryResult))
             NRI_REPORT_WARNING(this, "D3D12 factory device creation failed (0x%08X), falling back to process-global configuration", (uint32_t)factoryResult);
+#endif
 
         if (!deviceTemp) {
             std::array<const char*, 2> warnings = {};
@@ -2438,8 +2435,12 @@ HostCopyLayoutD3D12 DeviceD3D12::GetHostCopyLayout(const TextureD3D12& texture, 
 std::array<const char*, 2> DeviceD3D12::ConfigureDiagnostics(const DeviceCreationDesc& desc, ID3D12DeviceFactory* factory) {
     std::array<const char*, 2> warnings = {};
     auto getConfigurationInterface = [factory](REFCLSID clsid, REFIID iid, void** object) {
+        MaybeUnused(factory, clsid);
+
+#if NRI_ENABLE_AGILITY_SDK_SUPPORT
         if (factory)
             return factory->GetConfigurationInterface(clsid, iid, object);
+#endif
 
         return D3D12GetDebugInterface(iid, object);
     };

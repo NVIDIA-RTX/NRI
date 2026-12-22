@@ -60,10 +60,9 @@ using namespace nri;
 #include "VideoSessionParametersD3D12.hpp"
 
 HRESULT CreateAdapterProbeD3D12(const char* agilitySdkPath, IUnknown* adapter, REFIID riid, void** device) {
-#if !NRI_ENABLE_AGILITY_SDK_SUPPORT
-    agilitySdkPath = nullptr;
-#endif
+    MaybeUnused(agilitySdkPath);
 
+#if NRI_ENABLE_AGILITY_SDK_SUPPORT
     uint32_t attemptNum = agilitySdkPath ? 4 : 2;
     for (uint32_t attempt = 0; attempt < attemptNum; attempt++) {
         const char* path = (attempt & 1) ? nullptr : agilitySdkPath;
@@ -77,12 +76,13 @@ HRESULT CreateAdapterProbeD3D12(const char* agilitySdkPath, IUnknown* adapter, R
             hr = factory->SetFlags(D3D12_DEVICE_FACTORY_FLAG_ALLOW_RETURNING_EXISTING_DEVICE | D3D12_DEVICE_FACTORY_FLAG_ALLOW_RETURNING_INCOMPATIBLE_EXISTING_DEVICE);
 
         if (SUCCEEDED(hr)) {
-            hr = CreateDeviceFromFactory(factory, adapter, riid, device);
+            hr = factory->CreateDevice(adapter, D3D_FEATURE_LEVEL_11_0, riid, device);
 
             if (SUCCEEDED(hr))
                 return hr;
         }
     }
+#endif
 
     std::lock_guard<std::mutex> lock(GetDeviceCreationMutex());
 

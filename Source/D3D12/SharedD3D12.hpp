@@ -1,15 +1,5 @@
 // © 2021 NVIDIA Corporation
 
-// Older Windows SDKs expose a pre-release factory ABI without the feature-level argument.
-// Its IID is not supported by released runtimes; retain the legacy path when using those headers
-template <typename T>
-static inline HRESULT CreateDeviceFromFactoryImpl(T* factory, IUnknown* adapter, REFIID riid, void** device) {
-    if constexpr (std::is_invocable_r_v<HRESULT, decltype(&T::CreateDevice), T*, IUnknown*, D3D_FEATURE_LEVEL, REFIID, void**>)
-        return factory->CreateDevice(adapter, D3D_FEATURE_LEVEL_11_0, riid, device);
-    else
-        return DXGI_ERROR_UNSUPPORTED;
-}
-
 // Shared by adapter probes, legacy device creation and explicit SDK selection
 std::mutex& nri::GetDeviceCreationMutex() {
     static std::mutex mutex;
@@ -17,6 +7,7 @@ std::mutex& nri::GetDeviceCreationMutex() {
     return mutex;
 }
 
+#if NRI_ENABLE_AGILITY_SDK_SUPPORT
 decltype(&D3D12GetInterface) nri::GetInterfaceFunction() {
     // Resolve on demand for compatibility with older Windows versions
     HMODULE d3d12 = GetModuleHandleW(L"d3d12.dll");
@@ -34,7 +25,6 @@ HRESULT nri::CreateDeviceFactory(const char* agilitySdkPath, ID3D12DeviceFactory
         return DXGI_ERROR_UNSUPPORTED;
 
     HRESULT hr;
-#if NRI_ENABLE_AGILITY_SDK_SUPPORT
     if (agilitySdkPath) {
         ComPtr<ID3D12SDKConfiguration1> sdkConfiguration;
         hr = getInterface(CLSID_D3D12SDKConfiguration, IID_PPV_ARGS(&sdkConfiguration));
@@ -44,9 +34,6 @@ HRESULT nri::CreateDeviceFactory(const char* agilitySdkPath, ID3D12DeviceFactory
 
         hr = sdkConfiguration->CreateDeviceFactory(NRI_AGILITY_SDK_VERSION_MAJOR, agilitySdkPath, IID_PPV_ARGS(factory));
     } else
-#else
-    MaybeUnused(agilitySdkPath);
-#endif
         hr = getInterface(CLSID_D3D12DeviceFactory, IID_PPV_ARGS(factory));
 
     if (FAILED(hr))
@@ -61,10 +48,7 @@ HRESULT nri::CreateDeviceFactory(const char* agilitySdkPath, ID3D12DeviceFactory
 
     return hr;
 }
-
-HRESULT nri::CreateDeviceFromFactory(ID3D12DeviceFactory* factory, IUnknown* adapter, REFIID riid, void** device) {
-    return CreateDeviceFromFactoryImpl(factory, adapter, riid, device);
-}
+#endif
 
 constexpr std::array<D3D12_COMMAND_LIST_TYPE, (size_t)QueueType::MAX_NUM> g_CommandListTypes = {
     D3D12_COMMAND_LIST_TYPE_DIRECT,       // GRAPHICS,

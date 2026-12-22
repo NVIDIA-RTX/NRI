@@ -62,7 +62,7 @@ NriStruct(QueueFamilyDesc) {
     Nri(QueueType) queueType;
 };
 
-// D3D12: creation prefers "independent devices", which affects validation, GBV, DRED and Agility SDK selection.
+// D3D12: with Agility SDK support, creation prefers "independent devices", which affects validation, GBV, DRED and Agility SDK selection.
 // On failure, NRI allows singleton reuse, then falls back to global configuration; requested settings may not be honored.
 // Global settings are startup choices and are not disabled by later device creation
 NriStruct(DeviceCreationDesc) {
