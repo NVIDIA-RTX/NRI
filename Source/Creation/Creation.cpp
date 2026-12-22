@@ -949,6 +949,14 @@ NRI_API Result NRI_CALL nriCreateDevice(const DeviceCreationDesc& deviceCreation
     DeviceCreationDesc modifiedDeviceCreationDesc = deviceCreationDesc;
     CheckAndSetDefaultCallbacks(modifiedDeviceCreationDesc);
 
+#if NRI_ENABLE_AGILITY_SDK_SUPPORT
+    const D3D12ExperimentalFeaturesDesc& featureDesc = modifiedDeviceCreationDesc.d3d12ExperimentalFeatures;
+    if (modifiedDeviceCreationDesc.graphicsAPI == GraphicsAPI::D3D12 && featureDesc.featureNum) {
+        if (!featureDesc.features || ((featureDesc.configurationData == nullptr) != (featureDesc.configurationSizes == nullptr)))
+            return Result::INVALID_ARGUMENT;
+    }
+#endif
+
     // Valid adapter expected (take 1st compatible)
     uint32_t adapterDescNum = ADAPTER_MAX_NUM;
     std::array<AdapterDesc, ADAPTER_MAX_NUM> adapterDescs = {};

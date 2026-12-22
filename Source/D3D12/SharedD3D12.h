@@ -14,7 +14,7 @@
 struct ID3D12DeviceFactory;
 
 // Validate Windows SDK version
-static_assert(D3D12_SDK_VERSION >= 3, "Outdated Windows SDK. D3D12 Ultimate needed (Windows SDK 10.0.20348). Always prefer using latest Agility SDK!");
+static_assert(D3D12_SDK_VERSION >= 3, "Outdated Windows SDK. D3D12 Ultimate needed (Windows SDK 10.0.20348). Always prefer using latest AgilitySDK!");
 
 // "Must-have" constants and structs
 #ifndef D3D12_RAYTRACING_OPACITY_MICROMAP_ARRAY_BYTE_ALIGNMENT

@@ -62,9 +62,16 @@ NriStruct(QueueFamilyDesc) {
     Nri(QueueType) queueType;
 };
 
-// D3D12: with Agility SDK support, creation prefers "independent devices", which affects validation, GBV, DRED and Agility SDK selection.
-// On failure, NRI allows singleton reuse, then falls back to global configuration; requested settings may not be honored.
-// Global settings are startup choices and are not disabled by later device creation
+// For a nonzero count, "configurationData" and "configurationSizes" must either both be NULL or both be provided
+NriStruct(D3D12ExperimentalFeaturesDesc) {
+    const void* features;                               // experimental feature native GUIDs
+    uint32_t featureNum;
+    NriOptional const void* configurationData;          // native configuration data passed unchanged, not an array of pointers
+    NriOptional const uint32_t* configurationSizes;     // "featureNum" native configuration sizes in bytes
+};
+
+// D3D12: with AgilitySDK support, creation prefers "independent devices", which affects validation, GBV, DRED, experimental features and AgilitySDK selection.
+// On failure, NRI allows singleton reuse, then falls back to global configuration; requested settings may not be honored
 NriStruct(DeviceCreationDesc) {
     Nri(GraphicsAPI) graphicsAPI;
     NriOptional Nri(Robustness) robustness;
@@ -75,21 +82,18 @@ NriStruct(DeviceCreationDesc) {
 
     // One "GRAPHICS" queue is created by default
     NriOptional const NriPtr(QueueFamilyDesc) queueFamilies;
-    NriOptional uint32_t queueFamilyNum;        // put "GRAPHICS" queue at the beginning of the list
+    NriOptional uint32_t queueFamilyNum;                // put "GRAPHICS" queue at the beginning of the list
 
     // D3D specific (independent D3D12 devices do not enable AMD shader extensions)
-    NriOptional uint32_t d3dShaderExtRegister;  // vendor specific shader extensions (default is "NRI_SHADER_EXT_REGISTER", space is always "0")
-    NriOptional uint32_t d3dZeroBufferSize;     // no "memset" functionality in D3D, "CmdZeroBuffer" implemented via a bunch of copies (4 Mb by default)
-
-    // Directory containing "D3D12Core.dll" for the Agility SDK version NRI was built against; NULL uses the current runtime.
-    // An unusable path retries that runtime with a warning; global fallback may apply the path process-wide.
-    // Useful when the host cannot export "D3D12SDKVersion" / "D3D12SDKPath". Ignored if Agility support is disabled
-    NriOptional const char* d3d12AgilitySdkPath;
+    NriOptional Nri(D3D12ExperimentalFeaturesDesc) d3d12ExperimentalFeatures; // AgilitySDK only; requests cannot be silently dropped
+    NriOptional uint32_t d3dShaderExtRegister;          // vendor specific shader extensions (default is "NRI_SHADER_EXT_REGISTER", space is always "0")
+    NriOptional uint32_t d3dZeroBufferSize;             // no "memset" functionality in D3D, "CmdZeroBuffer" implemented via a bunch of copies (4 Mb by default)
+    NriOptional const char* d3d12AgilitySdkPath;        // AgilitySDK directory override; "NULL" keeps the current runtime selection
 
     // Vulkan specific
     Nri(VKBindingOffsets) vkBindingOffsets;
-    NriOptional Nri(VKExtensions) vkExtensions; // to enable
-    NriOptional const void* vkInstanceCreateInfoNext; // appended to "VkInstanceCreateInfo::pNext" after NRI's "VkDebugUtilsMessengerCreateInfoEXT" and "VkValidationFeaturesEXT" (i.e. "VkLayerSettingsCreateInfoEXT")
+    NriOptional Nri(VKExtensions) vkExtensions;         // to enable
+    NriOptional const void* vkInstanceCreateInfoNext;   // appended to "VkInstanceCreateInfo::pNext"
 
     // Switches (disabled by default)
     bool enableNRIValidation;                   // embedded validation layer, checks for NRI specifics

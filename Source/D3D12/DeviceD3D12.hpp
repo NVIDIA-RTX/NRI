@@ -748,6 +748,8 @@ Result DeviceD3D12::Create(const DeviceCreationDesc& desc, const DeviceCreationD
 #if NRI_ENABLE_AGILITY_SDK_SUPPORT
         // Try both runtimes independently before allowing singleton reuse.
         // On AMD, AGS is reserved for the legacy fallback because it cannot create independent devices
+        const D3D12ExperimentalFeaturesDesc& experimentalFeatures = desc.d3d12ExperimentalFeatures;
+        bool hasExperimentalFeatures = experimentalFeatures.featureNum != 0;
         HRESULT factoryResult = E_FAIL;
         for (uint32_t attempt = 0; attempt < 4 && !deviceTemp; attempt++) {
             const char* path = (attempt & 1) ? nullptr : desc.d3d12AgilitySdkPath;
@@ -757,8 +759,18 @@ Result DeviceD3D12::Create(const DeviceCreationDesc& desc, const DeviceCreationD
             ComPtr<ID3D12DeviceFactory> factory;
             factoryResult = CreateDeviceFactory(path, &factory);
 
-            if (SUCCEEDED(factoryResult) && attempt >= 2)
-                factoryResult = factory->SetFlags(D3D12_DEVICE_FACTORY_FLAG_ALLOW_RETURNING_EXISTING_DEVICE | D3D12_DEVICE_FACTORY_FLAG_ALLOW_RETURNING_INCOMPATIBLE_EXISTING_DEVICE);
+            if (SUCCEEDED(factoryResult) && hasExperimentalFeatures)
+                factoryResult = factory->EnableExperimentalFeatures(experimentalFeatures.featureNum, (const IID*)experimentalFeatures.features, const_cast<void*>(experimentalFeatures.configurationData), const_cast<UINT*>(experimentalFeatures.configurationSizes));
+
+            if (SUCCEEDED(factoryResult) && attempt >= 2) {
+                D3D12_DEVICE_FACTORY_FLAGS flags = D3D12_DEVICE_FACTORY_FLAG_ALLOW_RETURNING_EXISTING_DEVICE;
+                if (hasExperimentalFeatures)
+                    flags |= D3D12_DEVICE_FACTORY_FLAG_DISALLOW_STORING_NEW_DEVICE_AS_SINGLETON;
+                else
+                    flags |= D3D12_DEVICE_FACTORY_FLAG_ALLOW_RETURNING_INCOMPATIBLE_EXISTING_DEVICE;
+
+                factoryResult = factory->SetFlags(flags);
+            }
 
             if (SUCCEEDED(factoryResult)) {
                 auto warnings = ConfigureDiagnostics(desc, factory);
@@ -774,9 +786,15 @@ Result DeviceD3D12::Create(const DeviceCreationDesc& desc, const DeviceCreationD
                 deviceTemp = nullptr;
 
                 if (path)
-                    NRI_REPORT_WARNING(this, "D3D12 factory device creation with Agility SDK from '%s' failed (0x%08X), retrying the current runtime", path, (uint32_t)factoryResult);
+                    NRI_REPORT_WARNING(this, "D3D12 factory device creation with AgilitySDK from '%s' failed (0x%08X), retrying the current runtime", path, (uint32_t)factoryResult);
             } else if (attempt >= 2)
                 NRI_REPORT_WARNING(this, "Strict D3D12 independence is unavailable, allowing singleton fallback; requested device settings may not be honored");
+        }
+
+        if (!deviceTemp && hasExperimentalFeatures) {
+            NRI_REPORT_WARNING(this, "Requested D3D12 experimental features could not be enabled (0x%08X); global fallback is disabled", (uint32_t)factoryResult);
+
+            return Result::UNSUPPORTED;
         }
 
         if (FAILED(factoryResult))
@@ -832,7 +850,7 @@ Result DeviceD3D12::Create(const DeviceCreationDesc& desc, const DeviceCreationD
             // User callbacks may reenter NRI, so report only after releasing the creation mutex
 #if NRI_ENABLE_AGILITY_SDK_SUPPORT
             if (FAILED(agilityResult))
-                NRI_REPORT_WARNING(this, "Failed to apply global Agility SDK from '%s' (0x%08X), using the current runtime", desc.d3d12AgilitySdkPath, (uint32_t)agilityResult);
+                NRI_REPORT_WARNING(this, "Failed to apply global AgilitySDK from '%s' (0x%08X), using the current runtime", desc.d3d12AgilitySdkPath, (uint32_t)agilityResult);
 #endif
 #if NRI_ENABLE_AMDAGS
             if (HasAmdExt() && !m_IsAgsDevice)
