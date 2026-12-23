@@ -47,6 +47,7 @@ struct BufferVK final : public DebugNameBase {
     Result Create(const BufferDesc& bufferDesc);
     Result Create(const BufferVKDesc& bufferVKDesc);
     Result CreateDescriptorHeap(uint64_t size, uint64_t alignment);
+    Result CreateDecompressionBuffer(uint64_t size);
     Result FlushMappedRange(uint64_t offset, uint64_t size);
     Result AllocateAndBindMemory(MemoryLocation memoryLocation, float priority, bool committed);
     Result BindMemory(MemoryVK& memory, uint64_t offset, bool bindMemory);

@@ -39,6 +39,19 @@ Result QueueWGPU::Submit(const QueueSubmitDesc& queueSubmitDesc) {
     ExclusiveScope lock(m_Device.m_QueueLock);
 
     WGPUSubmissionIndex submissionIndex = wgpuQueueSubmitForIndex(m_Device.GetQueue(), queueSubmitDesc.commandBufferNum, commandBuffers);
+
+    if (queueSubmitDesc.signalFenceNum) {
+        WGPUQueueWorkDoneCallbackInfo callbackInfo = WGPU_QUEUE_WORK_DONE_CALLBACK_INFO_INIT;
+        callbackInfo.mode = WGPUCallbackMode_AllowProcessEvents;
+        callbackInfo.userdata1 = &m_Device;
+        callbackInfo.userdata2 = (void*)(size_t)submissionIndex;
+        callbackInfo.callback = [](WGPUQueueWorkDoneStatus, WGPUStringView, void* userdata1, void* userdata2) {
+            ((DeviceWGPU*)userdata1)->CompleteSubmission((WGPUSubmissionIndex)(size_t)userdata2);
+        };
+
+        wgpuQueueOnSubmittedWorkDone(m_Device.GetQueue(), callbackInfo);
+    }
+
     for (uint32_t i = 0; i < queueSubmitDesc.signalFenceNum; i++)
         ((FenceWGPU*)queueSubmitDesc.signalFences[i].fence)->Signal(queueSubmitDesc.signalFences[i].value, submissionIndex);
 

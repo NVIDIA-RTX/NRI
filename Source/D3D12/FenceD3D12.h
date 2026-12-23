@@ -9,6 +9,10 @@ struct FenceD3D12 final : public DebugNameBase {
         return m_Device;
     }
 
+    inline operator ID3D12Fence*() const {
+        return m_Fence;
+    }
+
     inline FenceD3D12(DeviceD3D12& device)
         : m_Device(device) {
     }

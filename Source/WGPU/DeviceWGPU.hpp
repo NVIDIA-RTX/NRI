@@ -166,6 +166,13 @@ DeviceWGPU::~DeviceWGPU() {
         wgpuInstanceRelease(m_Instance);
 }
 
+void DeviceWGPU::CompleteSubmission(WGPUSubmissionIndex submissionIndex) {
+    // Threads can poll simultaneously
+    WGPUSubmissionIndex completedSubmissionIndex = m_CompletedSubmissionIndex.load(std::memory_order_relaxed);
+    while (completedSubmissionIndex < submissionIndex && !m_CompletedSubmissionIndex.compare_exchange_weak(completedSubmissionIndex, submissionIndex, std::memory_order_release, std::memory_order_relaxed))
+        ;
+}
+
 void DeviceWGPU::WriteBuffer(WGPUBuffer buffer, uint64_t offset, const void* data, size_t size) {
     ExclusiveScope lock(m_QueueLock);
 
@@ -558,6 +565,9 @@ void DeviceWGPU::FillDesc(const AdapterDesc& adapterDesc) {
     m_Desc.features.timestamp = m_IsTimestampQueryInsidePassesSupported;
     m_Desc.features.rectColorClears = true;
     m_Desc.features.rectDepthStencilClears = true;
+#if NRI_ENABLE_LOADER_EXTENSION
+    m_Desc.features.loader = true;
+#endif
     m_Desc.features.getMemoryDesc2 = true;
     m_Desc.features.componentSwizzle = wgpuDeviceHasFeature(m_Device, WGPUFeatureName_TextureComponentSwizzle) == WGPU_TRUE;
     m_Desc.features.rootConstantsOffset = true;

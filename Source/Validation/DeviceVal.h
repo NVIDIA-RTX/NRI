@@ -16,6 +16,7 @@ struct IsExtSupported {
     uint32_t wrapperMetal   : 1;
     uint32_t wrapperVK      : 1;
     uint32_t descriptorHeap : 1;
+    uint32_t loader         : 1;
 };
 
 struct DeviceVal final : public DeviceBase {
@@ -42,6 +43,12 @@ struct DeviceVal final : public DeviceBase {
     inline const DescriptorHeapInterface& GetDescriptorHeapInterfaceImpl() const {
         return m_iDescriptorHeapImpl;
     }
+
+#if NRI_ENABLE_LOADER_EXTENSION
+    inline const LoaderInterface& GetLoaderInterfaceImpl() const {
+        return m_iLoaderImpl;
+    }
+#endif
 
     inline const LowLatencyInterface& GetLowLatencyInterfaceImpl() const {
         return m_iLowLatencyImpl;
@@ -134,6 +141,9 @@ struct DeviceVal final : public DeviceBase {
 
 #if NRI_ENABLE_IMGUI_EXTENSION
     Result FillFunctionTable(ImguiInterface& table) const override;
+#endif
+#if NRI_ENABLE_LOADER_EXTENSION
+    Result FillFunctionTable(LoaderInterface& table) const override;
 #endif
 
     // NRI
@@ -236,6 +246,9 @@ private:
     SwapChainInterface m_iSwapChainImpl = {};
     WrapperD3D12Interface m_iWrapperD3D12Impl = {};
     DescriptorHeapInterface m_iDescriptorHeapImpl = {};
+#if NRI_ENABLE_LOADER_EXTENSION
+    LoaderInterface m_iLoaderImpl = {};
+#endif
     HelperInterface m_iHelperImpl = {};
     LowLatencyInterface m_iLowLatencyImpl = {};
     WrapperD3D11Interface m_iWrapperD3D11Impl = {};

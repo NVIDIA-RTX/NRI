@@ -49,6 +49,10 @@ struct DeviceWGPU final : public DeviceBase {
         return m_IsTimestampQueryInsidePassesSupported;
     }
 
+    inline WGPUSubmissionIndex GetCompletedSubmissionIndex() const {
+        return m_CompletedSubmissionIndex.load(std::memory_order_acquire);
+    }
+
     template <typename Implementation, typename Interface, typename... Args>
     [[nodiscard]] inline Result CreateImplementation(Interface*& entity, Args&&... args) {
         return nri::CreateImplementation(GetAllocationCallbacks(), entity, Allocate<Implementation>(GetAllocationCallbacks(), *this), std::forward<Args>(args)...);
@@ -57,6 +61,7 @@ struct DeviceWGPU final : public DeviceBase {
     DeviceWGPU(const CallbackInterface& callbacks, const AllocationCallbacks& allocationCallbacks);
     ~DeviceWGPU();
 
+    void CompleteSubmission(WGPUSubmissionIndex submissionIndex);
     void WriteBuffer(WGPUBuffer buffer, uint64_t offset, const void* data, size_t size);
     Result Create(const DeviceCreationDesc& deviceCreationDesc);
     Result ReadBufferWords(WGPUBuffer buffer, const uint64_t* offsets, uint32_t wordNum, uint8_t* data);
@@ -80,6 +85,9 @@ struct DeviceWGPU final : public DeviceBase {
 
 #if NRI_ENABLE_IMGUI_EXTENSION
     Result FillFunctionTable(ImguiInterface& table) const override;
+#endif
+#if NRI_ENABLE_LOADER_EXTENSION
+    Result FillFunctionTable(LoaderInterface& table) const override;
 #endif
 
     // NRI
@@ -106,6 +114,7 @@ private:
     Vector<HostCopyContextWGPU*> m_HostCopyContexts;
     DeviceDesc m_Desc = {};
     CoreInterface m_iCore = {};
+    std::atomic<WGPUSubmissionIndex> m_CompletedSubmissionIndex = 0;
     Lock m_QueueLock;
     Lock m_HostCopyContextLock;
     VKBindingOffsets m_BindingOffsets = {};

@@ -86,9 +86,9 @@ void* BufferWGPU::Map(uint64_t offset, uint64_t size) {
         size_t mapSize = (size_t)Align(m_MapOffset + m_MapSize - mapOffset, 4);
         wgpuBufferMapAsync(m_Buffer, WGPUMapMode_Read, mapOffset, mapSize, callbackInfo);
 
-        // Poll the device so the readback callback can complete before we return
-        while (!context.completed.load(std::memory_order_acquire)) {
-            wgpuDevicePoll(m_Device, WGPU_TRUE, nullptr);
+        // Poll the device so the readback callback can complete before we return. Waiting is for the whole queue, i.e. not wanted if the buffer is already not in use
+        for (WGPUBool wait = WGPU_FALSE; !context.completed.load(std::memory_order_acquire); wait = WGPU_TRUE) {
+            wgpuDevicePoll(m_Device, wait, nullptr);
             wgpuInstanceProcessEvents(m_Device.GetInstance());
         }
 

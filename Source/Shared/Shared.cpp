@@ -4,8 +4,18 @@
 
 #include "HelperInterface.h"
 #include "ImguiInterface.h"
+#include "LoaderInterface.h"
 #include "StreamerInterface.h"
 #include "UpscalerInterface.h"
+
+#if (NRI_ENABLE_LOADER_EXTENSION && !defined(_WIN32))
+#    include <cerrno>
+#    include <ctime>
+#    include <fcntl.h>
+#    include <sched.h>
+#    include <sys/stat.h>
+#    include <sys/syscall.h>
+#endif
 
 #if defined(NRI_HAS_XCB_RANDR)
 #    include <X11/Xlib-xcb.h>
@@ -37,6 +47,7 @@ using namespace nri;
 
 #include "HelperInterface.hpp"
 #include "ImguiInterface.hpp"
+#include "LoaderInterface.hpp"
 #include "StreamerInterface.hpp"
 #include "UpscalerInterface.hpp"
 

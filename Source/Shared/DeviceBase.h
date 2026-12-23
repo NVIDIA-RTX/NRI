@@ -94,6 +94,10 @@ struct DeviceBase : public DebugNameBaseVal {
         return Result::UNSUPPORTED;
     }
 
+    inline virtual Result FillFunctionTable(LoaderInterface&) const {
+        return Result::UNSUPPORTED;
+    }
+
     inline virtual Result FillFunctionTable(LowLatencyInterface&) const {
         return Result::UNSUPPORTED;
     }

@@ -111,8 +111,8 @@ NriBits(GraphicsAPI, uint8_t,
 NriEnum(Result, int8_t,
     // All bad, but optionally require an action ("callbackInterface.AbortExecution" is not triggered)
     EXT_ERROR               = -5,   // a potentially recoverable 3rd party SDK failure; details are reported
-    NOT_READY               = -4,   // VK: zero surface extent during swap chain creation; WGPU: no swap chain texture available yet. Process window events and retry
-    DEVICE_LOST             = -3,   // may be returned by "QueueSubmit*", "*WaitIdle", "AcquireNextTexture", "QueuePresent", "WaitForPresent"
+    NOT_READY               = -4,   // VK: zero surface extent during swap chain creation; WGPU: no swap chain texture available yet. Process window events and retry. "NRILoader": a batch is pending or doesn't fit
+    DEVICE_LOST             = -3,   // may be returned by "QueueSubmit*", "*WaitIdle", "AcquireNextTexture", "QueuePresent", "WaitForPresent", "UpdateLoader", "GetLoaderBatchResult"
     OUT_OF_DATE             = -2,   // D3D12: shader cache is stale, VK/WGPU: swap chain is out of date (can occur without "features.resizableSwapChain")
     INVALID_SDK             = -1,   // D3D12: some interfaces are missing (potential reasons: unable to load "D3D12Core.dll", version or SDK mismatch, developer mode is not enabled)
 
@@ -2364,6 +2364,7 @@ NriStruct(DeviceDesc) {
         bool geometryShader;                                      // Geometry shader stage
         bool meshShader;                                          // NRIMeshShader
         bool lowLatency;                                          // NRILowLatency
+        bool loader;                                              // NRILoader (D3D12: requires DirectStorage DLLs, METAL: unsupported)
         bool descriptorHeap;                                      // NRIDescriptorHeap
         bool video;                                               // NRIVideo
         bool componentSwizzle;                                    // see "ComponentSwizzle" (D3D11: unsupported)

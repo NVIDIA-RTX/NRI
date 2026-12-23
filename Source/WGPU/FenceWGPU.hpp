@@ -54,10 +54,13 @@ uint64_t FenceWGPU::GetValue() {
     // TODO: fences are emulated with WGPUSubmissionIndex polling, not native timeline fence objects
     std::lock_guard<std::mutex> lock(m_Mutex);
 
+    // The result only says if the queue is empty, i.e. can't be used for a particular submission. "OnSubmittedWorkDone" callbacks are called inside
+    if (!m_Submissions.empty())
+        wgpuDevicePoll(m_Device, WGPU_FALSE, nullptr);
+
     uint32_t completedNum = 0;
     for (const FenceSubmissionWGPU& submission : m_Submissions) {
-        WGPUSubmissionIndex index = submission.index;
-        if (wgpuDevicePoll(m_Device, WGPU_FALSE, &index) != WGPU_TRUE)
+        if (submission.index > m_Device.GetCompletedSubmissionIndex())
             break;
 
         m_CompletedValue = std::max(m_CompletedValue, submission.value);
