@@ -66,7 +66,8 @@ NRI_INLINE uint64_t FenceVK::GetFenceValue() const {
     uint64_t value = 0;
 
     const auto& vk = m_Device.GetDispatchTable();
-    vk.GetSemaphoreCounterValue((VkDevice)m_Device, m_Handle, &value);
+    VkResult vkResult = vk.GetSemaphoreCounterValue((VkDevice)m_Device, m_Handle, &value);
 
-    return value;
+    // Same as in D3D
+    return vkResult == VK_ERROR_DEVICE_LOST ? uint64_t(-1) : value;
 }

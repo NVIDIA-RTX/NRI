@@ -226,7 +226,7 @@ NriStruct(CoreInterface) {
     Nri(Result)         (NRI_CALL *QueueWaitIdle)                   (NriPtr(Queue) queue);
     Nri(Result)         (NRI_CALL *DeviceWaitIdle)                  (NriPtr(Device) device);
     void                (NRI_CALL *Wait)                            (NriRef(Fence) fence, uint64_t value); // on host
-    uint64_t            (NRI_CALL *GetFenceValue)                   (NriRef(Fence) fence);
+    uint64_t            (NRI_CALL *GetFenceValue)                   (NriRef(Fence) fence); // D3D11, D3D12, VK: "UINT64_MAX" if the device is lost
 
     // Command allocator
     void                (NRI_CALL *ResetCommandAllocator)           (NriRef(CommandAllocator) commandAllocator);
