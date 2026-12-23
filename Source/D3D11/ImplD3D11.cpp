@@ -23,8 +23,11 @@
 
 #include "HelperInterface.h"
 #include "ImguiInterface.h"
+#include "LoaderInterface.h"
 #include "StreamerInterface.h"
 #include "UpscalerInterface.h"
+
+#include "LoaderD3D11.h"
 
 using namespace nri;
 
@@ -37,6 +40,7 @@ using namespace nri;
 #include "DescriptorSetD3D11.hpp"
 #include "DeviceD3D11.hpp"
 #include "FenceD3D11.hpp"
+#include "LoaderD3D11.hpp"
 #include "MemoryD3D11.hpp"
 #include "PipelineCacheD3D11.hpp"
 #include "PipelineD3D11.hpp"
@@ -1102,6 +1106,84 @@ Result DeviceD3D11::FillFunctionTable(ImguiInterface& table) const {
     table.DestroyImgui = ::DestroyImgui;
     table.CmdCopyImguiData = ::CmdCopyImguiData;
     table.CmdDrawImgui = ::CmdDrawImgui;
+
+    return Result::SUCCESS;
+}
+
+#endif
+
+#pragma endregion
+
+//============================================================================================================================================================================================
+#pragma region[  Loader  ]
+
+#if NRI_ENABLE_LOADER_EXTENSION
+
+static Result NRI_CALL CreateLoader(Device& device, const LoaderDesc& loaderDesc, Loader*& loader) {
+    DeviceD3D11& deviceD3D11 = (DeviceD3D11&)device;
+
+    return CreateImplementation(deviceD3D11.GetAllocationCallbacks(), loader, Allocate<LoaderD3D11>(deviceD3D11.GetAllocationCallbacks(), deviceD3D11), loaderDesc);
+}
+
+static void NRI_CALL DestroyLoader(Loader* loader) {
+    Destroy((LoaderImpl*)loader);
+}
+
+static Result NRI_CALL OpenLoaderFile(Device& device, const char* path, LoaderFile*& loaderFile) {
+    DeviceD3D11& deviceD3D11 = (DeviceD3D11&)device;
+
+    return CreateImplementation(deviceD3D11.GetAllocationCallbacks(), loaderFile, Allocate<LoaderFileImpl>(deviceD3D11.GetAllocationCallbacks(), device), path);
+}
+
+static void NRI_CALL CloseLoaderFile(LoaderFile* loaderFile) {
+    Destroy((LoaderFileImpl*)loaderFile);
+}
+
+static uint64_t NRI_CALL GetLoaderFileSize(const LoaderFile& loaderFile) {
+    return ((LoaderFileImpl&)loaderFile).GetSize();
+}
+
+static void NRI_CALL GetLoaderProps(const Loader& loader, LoaderProps& loaderProps) {
+    ((LoaderImpl&)loader).GetProps(loaderProps);
+}
+
+static LoaderDecompressionPath NRI_CALL GetLoaderDecompressionPath(const Loader& loader, LoaderCompression compression) {
+    return ((LoaderImpl&)loader).GetDecompressionPath(compression);
+}
+
+static Result NRI_CALL SubmitLoaderBatch(Loader& loader, const LoaderBatchDesc& loaderBatchDesc, LoaderBatch& loaderBatch) {
+    return ((LoaderImpl&)loader).SubmitBatch(loaderBatchDesc, loaderBatch);
+}
+
+static Result NRI_CALL UpdateLoader(Loader& loader) {
+    return ((LoaderImpl&)loader).Update();
+}
+
+static bool NRI_CALL DecompressLoaderRequest(Loader& loader) {
+    return ((LoaderImpl&)loader).DecompressRequest();
+}
+
+static Result NRI_CALL GetLoaderBatchResult(Loader& loader, LoaderBatch loaderBatch) {
+    return ((LoaderImpl&)loader).GetBatchResult(loaderBatch);
+}
+
+static void NRI_CALL CancelLoaderRequests(Loader& loader, uint64_t mask, uint64_t value) {
+    ((LoaderImpl&)loader).Cancel(mask, value);
+}
+
+Result DeviceD3D11::FillFunctionTable(LoaderInterface& table) const {
+    table.CreateLoader = ::CreateLoader;
+    table.DestroyLoader = ::DestroyLoader;
+    table.OpenLoaderFile = ::OpenLoaderFile;
+    table.CloseLoaderFile = ::CloseLoaderFile;
+    table.GetLoaderFileSize = ::GetLoaderFileSize;
+    table.GetLoaderProps = ::GetLoaderProps;
+    table.GetLoaderDecompressionPath = ::GetLoaderDecompressionPath;
+    table.SubmitLoaderBatch = ::SubmitLoaderBatch;
+    table.UpdateLoader = ::UpdateLoader;
+    table.DecompressLoaderRequest = ::DecompressLoaderRequest;
+    table.GetLoaderBatchResult = ::GetLoaderBatchResult;
+    table.CancelLoaderRequests = ::CancelLoaderRequests;
 
     return Result::SUCCESS;
 }

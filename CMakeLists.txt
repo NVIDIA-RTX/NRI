@@ -124,6 +124,7 @@ cmake_dependent_option(NRI_ENABLE_D3D12_SUPPORT "Enable D3D12 backend" ON "WIN32
 cmake_dependent_option(NRI_ENABLE_NVTX_SUPPORT "Annotations for NVIDIA Nsight Systems" ON "NOT IOS" OFF)
 cmake_dependent_option(NRI_ENABLE_VK_SUPPORT "Enable Vulkan backend" ON "NOT IOS" OFF)
 cmake_dependent_option(NRI_ENABLE_NIS_SDK "Enable NVIDIA Image Sharpening SDK" OFF "NOT IOS" OFF)
+cmake_dependent_option(NRI_ENABLE_LOADER_EXTENSION "Enable 'NRILoader' extension" OFF "NOT IOS" OFF)
 cmake_dependent_option(NRI_ENABLE_WGPU_SUPPORT "Enable WebGPU backend" ${GITHUB_CI} "WGPU_BIN_ARCHITECTURE; NOT ANDROID; NOT IOS" OFF)
 cmake_dependent_option(NRI_ENABLE_METAL_SUPPORT "Enable Metal 4 backend" ${NRI_METAL_SUPPORT_DEFAULT} "APPLE" OFF)
 cmake_dependent_option(NRI_ENABLE_METAL_SHADER_CONVERTER "Enable DXIL conversion in the Metal backend" ${NRI_METAL_SHADER_CONVERTER_DEFAULT} "NRI_ENABLE_METAL_SUPPORT; NRI_METAL_SHADER_CONVERTER_SUPPORTED" OFF)
@@ -138,7 +139,7 @@ cmake_dependent_option(NRI_ENABLE_FFX_SDK "Enable AMD FidelityFX SDK" OFF "(NRI_
 cmake_dependent_option(NRI_ENABLE_XESS_SDK "Enable INTEL XeSS SDK" OFF "NRI_ENABLE_D3D12_SUPPORT; WIN32; NOT IS_ARM64" OFF)
 
 # ShaderMake required?
-if(NRI_ENABLE_NIS_SDK)
+if(NRI_ENABLE_NIS_SDK OR NRI_ENABLE_LOADER_EXTENSION)
     set(NRI_ENABLE_SHADERMAKE ON)
 else()
     set(NRI_ENABLE_SHADERMAKE OFF)
@@ -174,6 +175,7 @@ foreach(opt IN ITEMS
     NRI_ENABLE_VALIDATION_SUPPORT
     NRI_ENABLE_NIS_SDK
     NRI_ENABLE_IMGUI_EXTENSION
+    NRI_ENABLE_LOADER_EXTENSION
     NRI_ENABLE_D3D11_SUPPORT
     NRI_ENABLE_D3D12_SUPPORT
     NRI_ENABLE_NVAPI
@@ -312,6 +314,30 @@ if(NRI_ENABLE_D3D12_SUPPORT)
     list(APPEND DEPS d3d12ma)
 endif()
 
+if(NRI_ENABLE_D3D12_SUPPORT AND NRI_ENABLE_LOADER_EXTENSION)
+    # DirectStorage
+    fetchcontent_declare(
+        directstorage
+        DOWNLOAD_EXTRACT_TIMESTAMP 1
+        DOWNLOAD_NO_PROGRESS 1
+        SOURCE_SUBDIR "ignore CMakeLists.txt"
+        URL "https://www.nuget.org/api/v2/package/Microsoft.Direct3D.DirectStorage/1.4.0"
+    )
+    list(APPEND DEPS directstorage)
+endif()
+
+if(NRI_ENABLE_LOADER_EXTENSION)
+    # GDeflate
+    fetchcontent_declare(
+        gdeflate
+        DOWNLOAD_EXTRACT_TIMESTAMP 1
+        DOWNLOAD_NO_PROGRESS 1
+        SOURCE_SUBDIR "ignore CMakeLists.txt"
+        URL "https://github.com/NVIDIA/libdeflate/archive/8ba9502fb30d2bf728592d121f0d402e40c8cb05.zip"
+    )
+    list(APPEND DEPS gdeflate)
+endif()
+
 if(NRI_ENABLE_WGPU_SUPPORT)
     if(WIN32)
         set(WGPU_NATIVE_PACKAGE "wgpu-windows-${WGPU_BIN_ARCHITECTURE}-msvc-release.zip")
@@ -438,6 +464,28 @@ if(NRI_ENABLE_AMDAGS)
     )
 endif()
 
+# GDeflate (decompression only)
+if(NRI_ENABLE_LOADER_EXTENSION)
+    enable_language(C)
+
+    add_library(NRI_GDeflate STATIC
+        "${gdeflate_SOURCE_DIR}/lib/arm/cpu_features.c"
+        "${gdeflate_SOURCE_DIR}/lib/gdeflate_decompress.c"
+        "${gdeflate_SOURCE_DIR}/lib/utils.c"
+        "${gdeflate_SOURCE_DIR}/lib/x86/cpu_features.c"
+    )
+    target_include_directories(NRI_GDeflate
+        PUBLIC
+            "${gdeflate_SOURCE_DIR}"
+    )
+    set_target_properties(NRI_GDeflate
+        PROPERTIES
+            C_VISIBILITY_PRESET hidden
+            POSITION_INDEPENDENT_CODE ON
+            FOLDER "NRI"
+    )
+endif()
+
 # Shared
 if(NRI_ENABLE_NGX_SDK)
     if(WIN32)
@@ -462,6 +510,8 @@ set(SHARED_SOURCE
     "Source/Shared/HelperInterface.hpp"
     "Source/Shared/ImguiInterface.h"
     "Source/Shared/ImguiInterface.hpp"
+    "Source/Shared/LoaderInterface.h"
+    "Source/Shared/LoaderInterface.hpp"
     "Source/Shared/Lock.h"
     "Source/Shared/NIS.h"
     "Source/Shared/Shared.cpp"
@@ -550,6 +600,9 @@ target_link_libraries(NRI_Shared
         $<$<BOOL:${NRI_ENABLE_XESS_SDK}>:
             ${xess_SOURCE_DIR}/lib/libxess.lib
         >
+        $<$<BOOL:${NRI_ENABLE_LOADER_EXTENSION}>:
+            NRI_GDeflate
+        >
 )
 if(CMAKE_SYSTEM_NAME STREQUAL "Darwin")
     target_link_libraries(NRI_Shared PRIVATE "-framework CoreFoundation" "-framework CoreGraphics" objc)
@@ -609,6 +662,8 @@ if(NRI_ENABLE_D3D11_SUPPORT)
         "Source/D3D11/FenceD3D11.h"
         "Source/D3D11/FenceD3D11.hpp"
         "Source/D3D11/ImplD3D11.cpp"
+        "Source/D3D11/LoaderD3D11.h"
+        "Source/D3D11/LoaderD3D11.hpp"
         "Source/D3D11/MemoryD3D11.h"
         "Source/D3D11/MemoryD3D11.hpp"
         "Source/D3D11/PipelineCacheD3D11.h"
@@ -697,6 +752,8 @@ if(NRI_ENABLE_D3D12_SUPPORT)
         "Source/D3D12/FenceD3D12.h"
         "Source/D3D12/FenceD3D12.hpp"
         "Source/D3D12/ImplD3D12.cpp"
+        "Source/D3D12/LoaderD3D12.h"
+        "Source/D3D12/LoaderD3D12.hpp"
         "Source/D3D12/MemoryAllocatorD3D12.h"
         "Source/D3D12/MemoryD3D12.h"
         "Source/D3D12/MemoryD3D12.hpp"
@@ -745,6 +802,9 @@ if(NRI_ENABLE_D3D12_SUPPORT)
         PRIVATE
             "${d3d12ma_SOURCE_DIR}/include"
             "${d3d12ma_SOURCE_DIR}/src"
+            $<$<BOOL:${NRI_ENABLE_LOADER_EXTENSION}>:
+                "${directstorage_SOURCE_DIR}/native/include"
+            >
             $<$<BOOL:${NRI_ENABLE_NVAPI}>:
                 "${nvapi_SOURCE_DIR}"
             >
@@ -831,6 +891,8 @@ if(NRI_ENABLE_VK_SUPPORT)
         "Source/VK/FenceVK.h"
         "Source/VK/FenceVK.hpp"
         "Source/VK/ImplVK.cpp"
+        "Source/VK/LoaderVK.h"
+        "Source/VK/LoaderVK.hpp"
         "Source/VK/MemoryAllocatorVK.h"
         "Source/VK/MemoryVK.h"
         "Source/VK/MemoryVK.hpp"
@@ -1171,6 +1233,8 @@ if(NRI_ENABLE_VALIDATION_SUPPORT)
         "Source/Validation/FenceVal.h"
         "Source/Validation/FenceVal.hpp"
         "Source/Validation/ImplVal.cpp"
+        "Source/Validation/LoaderVal.h"
+        "Source/Validation/LoaderVal.hpp"
         "Source/Validation/MemoryVal.h"
         "Source/Validation/MemoryVal.hpp"
         "Source/Validation/MicromapVal.h"
@@ -1241,6 +1305,7 @@ set(NRI_EXTENSIONS
     "Include/Extensions/NRIHelper.h"
     "Include/Extensions/NRIImgui.h"
     "Include/Extensions/NRILegacy.h"
+    "Include/Extensions/NRILoader.h"
     "Include/Extensions/NRILowLatency.h"
     "Include/Extensions/NRIMeshShader.h"
     "Include/Extensions/NRIRayTracing.h"
@@ -1388,6 +1453,15 @@ if(NRI_ENABLE_AGILITY_SDK_SUPPORT)
     )
 endif()
 
+if(NRI_ENABLE_D3D12_SUPPORT AND NRI_ENABLE_LOADER_EXTENSION)
+    set(DIRECT_STORAGE_DIR "${directstorage_SOURCE_DIR}/native/bin/${BIN_ARCHITECTURE}")
+    add_custom_command(TARGET NRI
+        POST_BUILD
+            COMMAND ${CMAKE_COMMAND} -E copy_if_different "${DIRECT_STORAGE_DIR}/dstorage.dll" "${DIRECT_STORAGE_DIR}/dstoragecore.dll" "$<TARGET_FILE_DIR:${PROJECT_NAME}>"
+        VERBATIM
+    )
+endif()
+
 # Metal Shader Converter: "@rpath/libmetalirconverter.dylib" is found next to "libNRI" or in the app "Frameworks" folder
 if(NRI_ENABLE_METAL_SHADER_CONVERTER AND NOT NRI_STATIC_LIBRARY)
     if(IOS)
@@ -1512,6 +1586,8 @@ if(NRI_ENABLE_SHADERMAKE)
         "Shaders/Imgui.metal"
         "Shaders/Imgui.vs.hlsl"
         "Shaders/InternalMetal.metal"
+        "Shaders/Loader.cs.hlsl"
+        "Shaders/LoaderTiles.cs.hlsl"
         "Shaders/NIS.hlsl"
         "Shaders/NIS.cs.hlsl"
     )
@@ -1576,6 +1652,14 @@ if(NRI_ENABLE_SHADERMAKE)
         PRIVATE
             ShaderMakeBlob
     )
+
+    if(NRI_ENABLE_D3D11_SUPPORT)
+        add_dependencies(NRI_D3D11 NRI_Shaders)
+        target_include_directories(NRI_D3D11
+            PRIVATE
+                "${NRI_SHADERS_PATH}"
+        )
+    endif()
 
     message("NRI: shaders path '${NRI_SHADERS_PATH}'")
 endif()

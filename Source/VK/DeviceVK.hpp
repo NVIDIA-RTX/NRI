@@ -1189,6 +1189,9 @@ Result DeviceVK::Create(const DeviceCreationDesc& desc, const DeviceCreationVKDe
     PNEXTCHAIN_APPEND_FEATURES(true, EXT, DescriptorHeap, DESCRIPTOR_HEAP);
     PNEXTCHAIN_APPEND_FEATURES(true, EXT, FragmentShaderInterlock, FRAGMENT_SHADER_INTERLOCK);
     PNEXTCHAIN_APPEND_FEATURES(true, EXT, ImageSlicedViewOf3D, IMAGE_SLICED_VIEW_OF_3D);
+#if NRI_ENABLE_LOADER_EXTENSION
+    PNEXTCHAIN_APPEND_FEATURES(true, EXT, MemoryDecompression, MEMORY_DECOMPRESSION);
+#endif
     PNEXTCHAIN_APPEND_FEATURES(true, EXT, MemoryPriority, MEMORY_PRIORITY);
     PNEXTCHAIN_APPEND_FEATURES(true, EXT, MeshShader, MESH_SHADER);
     PNEXTCHAIN_APPEND_FEATURES(true, EXT, OpacityMicromap, OPACITY_MICROMAP);
@@ -1460,6 +1463,9 @@ Result DeviceVK::Create(const DeviceCreationDesc& desc, const DeviceCreationVKDe
         PNEXTCHAIN_APPEND_PROPS(true, KHR, RayTracingPipeline, RAY_TRACING_PIPELINE);
         PNEXTCHAIN_APPEND_PROPS(true, EXT, ConservativeRasterization, CONSERVATIVE_RASTERIZATION);
         PNEXTCHAIN_APPEND_PROPS(true, EXT, DescriptorHeap, DESCRIPTOR_HEAP);
+#if NRI_ENABLE_LOADER_EXTENSION
+        PNEXTCHAIN_APPEND_PROPS(true, EXT, MemoryDecompression, MEMORY_DECOMPRESSION);
+#endif
         PNEXTCHAIN_APPEND_PROPS(true, EXT, MeshShader, MESH_SHADER);
         PNEXTCHAIN_APPEND_PROPS(true, EXT, OpacityMicromap, OPACITY_MICROMAP);
         PNEXTCHAIN_APPEND_PROPS(true, EXT, RayTracingInvocationReorder, RAY_TRACING_INVOCATION_REORDER);
@@ -1469,6 +1475,12 @@ Result DeviceVK::Create(const DeviceCreationDesc& desc, const DeviceCreationVKDe
 
         m_DescriptorHeapProps = DescriptorHeapProps;
         m_DescriptorHeapProps.pNext = nullptr;
+
+#if NRI_ENABLE_LOADER_EXTENSION
+        bool isGDeflateSupported = MemoryDecompressionFeatures.memoryDecompression && (MemoryDecompressionProps.decompressionMethods & VK_MEMORY_DECOMPRESSION_METHOD_GDEFLATE_1_0_BIT_EXT) != 0;
+        if (isGDeflateSupported && m_IsSupported.deviceAddress && m_IsSupported.maintenance5 && m_IsSupported.synchronization2)
+            m_GDeflateRegionMaxNum = MemoryDecompressionProps.maxDecompressionIndirectCount;
+#endif
 
         if (m_MinorVersion < 3) {
             props13.maxBufferSize = Maintenance4Props.maxBufferSize;
@@ -1950,6 +1962,9 @@ Result DeviceVK::Create(const DeviceCreationDesc& desc, const DeviceCreationVKDe
             m_Desc.resolve.independentDepthStencil = props12.independentResolve;
             m_Desc.resolve.independentDepthStencilNone = props12.independentResolveNone;
         }
+#if NRI_ENABLE_LOADER_EXTENSION
+        m_Desc.features.loader = true;
+#endif
         m_Desc.features.pipelineCache = true;
         m_Desc.features.pipelineCacheControl = features13.pipelineCreationCacheControl;
         m_Desc.features.getMemoryDesc2 = m_IsSupported.maintenance4;
@@ -3703,6 +3718,9 @@ void DeviceVK::ProcessDeviceExtensions(Vector<const char*>& desiredDeviceExts, b
 #endif
     APPEND_EXT(true, VK_EXT_IMAGE_SLICED_VIEW_OF_3D_EXTENSION_NAME);
     APPEND_EXT(true, VK_EXT_MEMORY_BUDGET_EXTENSION_NAME);
+#if NRI_ENABLE_LOADER_EXTENSION
+    APPEND_EXT(true, VK_EXT_MEMORY_DECOMPRESSION_EXTENSION_NAME);
+#endif
     APPEND_EXT(true, VK_EXT_MEMORY_PRIORITY_EXTENSION_NAME);
     APPEND_EXT(true, VK_EXT_MESH_SHADER_EXTENSION_NAME);
     APPEND_EXT(true, VK_EXT_PRESENT_MODE_FIFO_LATEST_READY_EXTENSION_NAME);
@@ -4192,6 +4210,9 @@ Result DeviceVK::ResolveDispatchTable(const Vector<const char*>& desiredDeviceEx
 
     if (IsExtensionSupported(VK_EXT_DEVICE_FAULT_EXTENSION_NAME, desiredDeviceExts))
         GET_DEVICE_FUNC(GetDeviceFaultInfoEXT);
+
+    if (IsExtensionSupported(VK_EXT_MEMORY_DECOMPRESSION_EXTENSION_NAME, desiredDeviceExts))
+        GET_DEVICE_FUNC(CmdDecompressMemoryIndirectCountEXT);
 
     if (IsExtensionSupported(VK_EXT_OPACITY_MICROMAP_EXTENSION_NAME, desiredDeviceExts)) {
         GET_DEVICE_FUNC(CreateMicromapEXT);

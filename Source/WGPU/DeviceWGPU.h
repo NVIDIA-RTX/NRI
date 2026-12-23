@@ -86,6 +86,9 @@ struct DeviceWGPU final : public DeviceBase {
 #if NRI_ENABLE_IMGUI_EXTENSION
     Result FillFunctionTable(ImguiInterface& table) const override;
 #endif
+#if NRI_ENABLE_LOADER_EXTENSION
+    Result FillFunctionTable(LoaderInterface& table) const override;
+#endif
 
     // NRI
 

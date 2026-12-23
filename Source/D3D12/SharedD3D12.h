@@ -8,6 +8,10 @@
 #include <dxva.h>
 #include <pix.h>
 
+#if NRI_ENABLE_LOADER_EXTENSION
+#    include <dstorage.h>
+#endif
+
 #include <mutex>
 
 // Non-Agility diagnostics accept an opaque factory pointer
@@ -283,5 +287,53 @@ struct PixExt {
     PIX_SETMARKERONCOMMANDQUEUE SetMarkerOnQueue;
     nri::Library* library;
 };
+
+#if NRI_ENABLE_LOADER_EXTENSION
+
+typedef HRESULT(WINAPI* DSTORAGE_GETFACTORY)(REFIID riid, _COM_Outptr_ void** ppv);
+
+struct DirectStorageExt {
+    inline ~DirectStorageExt() {
+        ReleaseFactory();
+
+        if (coreLibrary)
+            UnloadSharedLibrary(*coreLibrary);
+
+        if (library)
+            UnloadSharedLibrary(*library);
+    }
+
+    // If there are no other references, the factory has just been created or is about to be destroyed (the app can have one too)
+    inline void ResetStagingBufferSizeIfUnique() {
+        factory->AddRef();
+        if (factory->Release() == 1)
+            stagingBufferSize = DSTORAGE_STAGING_BUFFER_SIZE_32MB;
+    }
+
+    inline void ReleaseFactory() {
+        if (!factory)
+            return;
+
+        std::lock_guard<std::mutex> processLock(processMutex);
+
+        ResetStagingBufferSizeIfUnique();
+        factory = nullptr;
+    }
+
+    // Process-wide, because the factory is
+    inline static std::mutex processMutex;
+    inline static std::mutex customDecompressionMutex; // "GetRequests1" is not documented as threadsafe
+    inline static uint32_t stagingBufferSize = DSTORAGE_STAGING_BUFFER_SIZE_32MB; // can't be queried, the app must not change it
+    inline static uint32_t loaderNum = 0;
+
+    ComPtr<IDStorageFactory1> factory; // process-wide, created on demand
+    DSTORAGE_GETFACTORY getFactory = nullptr;
+    nri::Library* library = nullptr;
+    nri::Library* coreLibrary = nullptr;
+    Lock lock;
+    bool areFalseErrorsDisabled = false; // lock
+};
+
+#endif
 
 #include "DeviceD3D12.h"

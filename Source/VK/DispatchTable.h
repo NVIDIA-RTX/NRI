@@ -155,7 +155,7 @@ struct DispatchTable {
     VK_FUNC(GetImageSparseMemoryRequirements2);           // + | +
                                                           // v1.2
     VK_FUNC(CreateRenderPass2);                           // + | +
-    VK_FUNC(GetSemaphoreCounterValue);                    // + | + TODO: may return "VK_ERROR_DEVICE_LOST"
+    VK_FUNC(GetSemaphoreCounterValue);                    // + | + may return "VK_ERROR_DEVICE_LOST"
     VK_FUNC(WaitSemaphores);                              // + | + TODO: may return "VK_ERROR_DEVICE_LOST"
     VK_FUNC(ResetQueryPool);                              // + | +
     VK_FUNC(GetBufferDeviceAddress);                      // + | +
@@ -249,6 +249,8 @@ struct DispatchTable {
     VK_FUNC(GetCalibratedTimestampsEXT);                  // + | +
                                                           // VK_EXT_device_fault
     VK_FUNC(GetDeviceFaultInfoEXT);                       // + | +
+                                                          // VK_EXT_memory_decompression
+    VK_FUNC(CmdDecompressMemoryIndirectCountEXT);         // - | +
                                                           // VK_EXT_opacity_micromap
     VK_FUNC(CreateMicromapEXT);                           // + | +
     VK_FUNC(DestroyMicromapEXT);                          // - | +

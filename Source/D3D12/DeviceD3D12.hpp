@@ -519,6 +519,10 @@ DeviceD3D12::~DeviceD3D12() {
         pInfoQueue->UnregisterMessageCallback(m_CallbackCookie);
 #endif
 
+#if NRI_ENABLE_LOADER_EXTENSION
+    m_DirectStorage.ReleaseFactory(); // holds a reference to the device, which must be destroyed before unloading extensions
+#endif
+
     for (TransferContextD3D12* context : m_TransferContexts)
         Destroy(context);
 
@@ -731,6 +735,7 @@ Result DeviceD3D12::Create(const DeviceCreationDesc& desc, const DeviceCreationD
 
     // Extensions
     InitializePixExt();
+    InitializeDirectStorageExt();
 
     if (m_Desc.adapterDesc.vendor == Vendor::NVIDIA)
         InitializeNvExt(descD3D12.disableNVAPIInitialization, descD3D12.d3d12Device != nullptr);
@@ -2187,6 +2192,9 @@ void DeviceD3D12::FillDesc(bool disableD3D12EnhancedBarrier) {
     m_Desc.features.geometryShader = true;
     m_Desc.features.meshShader = options7.MeshShaderTier >= D3D12_MESH_SHADER_TIER_1;
     m_Desc.features.lowLatency = HasNvExt();
+#if NRI_ENABLE_LOADER_EXTENSION
+    m_Desc.features.loader = m_DirectStorage.getFactory != nullptr;
+#endif
     m_Desc.features.componentSwizzle = true;
     m_Desc.features.filterOpMinMax = levels.MaxSupportedFeatureLevel >= D3D_FEATURE_LEVEL_11_1 ? true : false;
     m_Desc.features.logicOp = options.OutputMergerLogicOp != 0;
@@ -2364,6 +2372,68 @@ void DeviceD3D12::InitializePixExt() {
 
     m_Pix.library = pixLibrary;
 }
+
+void DeviceD3D12::InitializeDirectStorageExt() {
+#if NRI_ENABLE_LOADER_EXTENSION
+    // Load library
+    Library* directStorageLibrary = LoadSharedLibrary("dstorage.dll");
+    if (!directStorageLibrary) {
+        NRI_REPORT_WARNING(this, "'NRILoader' is disabled, because 'dstorage.dll' is not found");
+        return;
+    }
+
+    m_DirectStorage.library = directStorageLibrary;
+    m_DirectStorage.coreLibrary = LoadSharedLibrary("dstoragecore.dll");
+    if (!m_DirectStorage.coreLibrary) {
+        NRI_REPORT_WARNING(this, "'NRILoader' is disabled, because 'dstoragecore.dll' is not found");
+        return;
+    }
+
+    m_DirectStorage.getFactory = (DSTORAGE_GETFACTORY)GetSharedLibraryFunction(*directStorageLibrary, "DStorageGetFactory");
+    if (!m_DirectStorage.getFactory)
+        NRI_REPORT_WARNING(this, "'NRILoader' is disabled, because 'DStorageGetFactory()' is not found");
+#endif
+}
+
+#if NRI_ENABLE_LOADER_EXTENSION
+
+// The factory has threads, i.e. it must not be created if the extension is not used
+Result DeviceD3D12::CreateDirectStorageFactory() {
+    std::lock_guard<std::mutex> lock(DirectStorageExt::processMutex);
+
+    if (m_DirectStorage.factory)
+        return Result::SUCCESS;
+
+    HRESULT hr = m_DirectStorage.getFactory(IID_PPV_ARGS(&m_DirectStorage.factory));
+    NRI_RETURN_ON_BAD_HRESULT(this, hr, "DStorageGetFactory");
+
+    m_DirectStorage.ResetStagingBufferSizeIfUnique();
+
+    return Result::SUCCESS;
+}
+
+Result DeviceD3D12::DisableFalseDirectStorageErrors() {
+    ExclusiveScope lock(m_DirectStorage.lock);
+
+    ComPtr<ID3D12InfoQueue> infoQueue;
+    if (m_DirectStorage.areFalseErrorsDisabled || FAILED(m_Device->QueryInterface(IID_PPV_ARGS(&infoQueue))))
+        return Result::SUCCESS;
+
+    // Different regions of a buffer are written by the copy queue (uncompressed) and the decompression queue of DirectStorage in parallel, but the debug layer doesn't track regions
+    D3D12_MESSAGE_ID disableMessageID = D3D12_MESSAGE_ID_OBJECT_ACCESSED_WHILE_STILL_IN_USE;
+
+    D3D12_INFO_QUEUE_FILTER filter = {};
+    filter.DenyList.pIDList = &disableMessageID;
+    filter.DenyList.NumIDs = 1;
+    HRESULT hr = infoQueue->AddStorageFilterEntries(&filter);
+    NRI_RETURN_ON_BAD_HRESULT(this, hr, "ID3D12InfoQueue::AddStorageFilterEntries");
+
+    m_DirectStorage.areFalseErrorsDisabled = true;
+
+    return Result::SUCCESS;
+}
+
+#endif
 
 Result DeviceD3D12::AcquireTransferContext(QueueD3D12& queue, TransferContextD3D12*& context) {
     ExclusiveScope lock(m_TransferContextLock);

@@ -776,6 +776,10 @@ NRI_API Result NRI_CALL nriGetInterface(const Device& device, const char* interf
         realInterfaceSize = sizeof(HelperInterface);
         if (realInterfaceSize == interfaceSize)
             result = deviceBase.FillFunctionTable(*(HelperInterface*)interfacePtr);
+    } else if (hash == Hash(NRI_STRINGIFY(LoaderInterface))) {
+        realInterfaceSize = sizeof(LoaderInterface);
+        if (realInterfaceSize == interfaceSize)
+            result = deviceBase.FillFunctionTable(*(LoaderInterface*)interfacePtr);
     } else if (hash == Hash(NRI_STRINGIFY(LowLatencyInterface))) {
         realInterfaceSize = sizeof(LowLatencyInterface);
         if (realInterfaceSize == interfaceSize)

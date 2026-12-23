@@ -172,6 +172,10 @@ struct DeviceVK final : public DeviceBase {
         return m_VK;
     }
 
+    inline uint64_t GetGDeflateRegionMaxNum() const { // 0 - unsupported
+        return m_GDeflateRegionMaxNum;
+    }
+
     inline const VkAllocationCallbacks* GetVkAllocationCallbacks() const {
         return m_AllocationCallbackPtr;
     }
@@ -271,6 +275,9 @@ struct DeviceVK final : public DeviceBase {
 #if NRI_ENABLE_IMGUI_EXTENSION
     Result FillFunctionTable(ImguiInterface& table) const override;
 #endif
+#if NRI_ENABLE_LOADER_EXTENSION
+    Result FillFunctionTable(LoaderInterface& table) const override;
+#endif
 
     // NRI
 
@@ -322,6 +329,7 @@ private:
     std::array<VkVideoCodecOperationFlagsKHR, (size_t)QueueType::MAX_NUM> m_VideoCodecOperations = {};
     VkPhysicalDevice m_PhysicalDevice = nullptr;
     uint64_t m_SparseBindingFamilyMask = 0; // families with "VK_QUEUE_SPARSE_BINDING_BIT"
+    uint64_t m_GDeflateRegionMaxNum = 0;
     std::array<Vector<QueueVK*>, (size_t)QueueType::MAX_NUM> m_QueueFamilies;
     Vector<RenderPassCacheEntry> m_RenderPasses;
     Vector<FramebufferCacheEntry> m_Framebuffers;

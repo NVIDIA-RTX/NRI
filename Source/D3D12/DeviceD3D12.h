@@ -49,6 +49,15 @@ struct DeviceD3D12 final : public DeviceBase {
         return m_Pix;
     }
 
+#if NRI_ENABLE_LOADER_EXTENSION
+    inline IDStorageFactory1* GetDirectStorageFactory() const {
+        return m_DirectStorage.factory;
+    }
+
+    Result CreateDirectStorageFactory();
+    Result DisableFalseDirectStorageErrors();
+#endif
+
     inline uint8_t GetTightAlignmentTier() const {
         return m_TightAlignmentTier;
     }
@@ -144,6 +153,9 @@ struct DeviceD3D12 final : public DeviceBase {
 #if NRI_ENABLE_IMGUI_EXTENSION
     Result FillFunctionTable(ImguiInterface& table) const override;
 #endif
+#if NRI_ENABLE_LOADER_EXTENSION
+    Result FillFunctionTable(LoaderInterface& table) const override;
+#endif
 
     // NRI
 
@@ -169,6 +181,7 @@ private:
     void InitializeNvExt(bool disableNVAPIInitialization, bool isImported);
     void InitializeAmdExt(AGSContext* agsContext, bool isImported);
     void InitializePixExt();
+    void InitializeDirectStorageExt();
     Result AcquireTransferContext(QueueD3D12& queue, TransferContextD3D12*& context);
     HRESULT CheckFeatureSupport(D3D12_FEATURE feature, void* data, uint32_t size) const;
     HRESULT CreateVma();
@@ -179,6 +192,10 @@ private:
 private:
     // Extension wrappers must be last among derived members to be destroyed
     PixExt m_Pix = {};
+
+#if NRI_ENABLE_LOADER_EXTENSION
+    DirectStorageExt m_DirectStorage;
+#endif
 
 #if NRI_ENABLE_NVAPI
     NvExt m_NvExt = {};

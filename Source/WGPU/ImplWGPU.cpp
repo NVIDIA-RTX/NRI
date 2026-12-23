@@ -27,6 +27,7 @@
 
 #include "HelperInterface.h"
 #include "ImguiInterface.h"
+#include "LoaderInterface.h"
 #include "StreamerInterface.h"
 #include "UpscalerInterface.h"
 
@@ -875,6 +876,84 @@ Result DeviceWGPU::FillFunctionTable(ImguiInterface& table) const {
     table.DestroyImgui = ::DestroyImgui;
     table.CmdCopyImguiData = ::CmdCopyImguiData;
     table.CmdDrawImgui = ::CmdDrawImgui;
+
+    return Result::SUCCESS;
+}
+
+#endif
+
+#pragma endregion
+
+//============================================================================================================================================================================================
+#pragma region[  Loader  ]
+
+#if NRI_ENABLE_LOADER_EXTENSION
+
+static Result NRI_CALL CreateLoader(Device& device, const LoaderDesc& loaderDesc, Loader*& loader) {
+    DeviceWGPU& deviceWGPU = (DeviceWGPU&)device;
+
+    return CreateImplementation(deviceWGPU.GetAllocationCallbacks(), loader, Allocate<LoaderImpl>(deviceWGPU.GetAllocationCallbacks(), device, deviceWGPU.GetCoreInterface()), loaderDesc);
+}
+
+static void NRI_CALL DestroyLoader(Loader* loader) {
+    Destroy((LoaderImpl*)loader);
+}
+
+static Result NRI_CALL OpenLoaderFile(Device& device, const char* path, LoaderFile*& loaderFile) {
+    DeviceWGPU& deviceWGPU = (DeviceWGPU&)device;
+
+    return CreateImplementation(deviceWGPU.GetAllocationCallbacks(), loaderFile, Allocate<LoaderFileImpl>(deviceWGPU.GetAllocationCallbacks(), device), path);
+}
+
+static void NRI_CALL CloseLoaderFile(LoaderFile* loaderFile) {
+    Destroy((LoaderFileImpl*)loaderFile);
+}
+
+static uint64_t NRI_CALL GetLoaderFileSize(const LoaderFile& loaderFile) {
+    return ((LoaderFileImpl&)loaderFile).GetSize();
+}
+
+static void NRI_CALL GetLoaderProps(const Loader& loader, LoaderProps& loaderProps) {
+    ((LoaderImpl&)loader).GetProps(loaderProps);
+}
+
+static LoaderDecompressionPath NRI_CALL GetLoaderDecompressionPath(const Loader& loader, LoaderCompression compression) {
+    return ((LoaderImpl&)loader).GetDecompressionPath(compression);
+}
+
+static Result NRI_CALL SubmitLoaderBatch(Loader& loader, const LoaderBatchDesc& loaderBatchDesc, LoaderBatch& loaderBatch) {
+    return ((LoaderImpl&)loader).SubmitBatch(loaderBatchDesc, loaderBatch);
+}
+
+static Result NRI_CALL UpdateLoader(Loader& loader) {
+    return ((LoaderImpl&)loader).Update();
+}
+
+static bool NRI_CALL DecompressLoaderRequest(Loader& loader) {
+    return ((LoaderImpl&)loader).DecompressRequest();
+}
+
+static Result NRI_CALL GetLoaderBatchResult(Loader& loader, LoaderBatch loaderBatch) {
+    return ((LoaderImpl&)loader).GetBatchResult(loaderBatch);
+}
+
+static void NRI_CALL CancelLoaderRequests(Loader& loader, uint64_t mask, uint64_t value) {
+    ((LoaderImpl&)loader).Cancel(mask, value);
+}
+
+Result DeviceWGPU::FillFunctionTable(LoaderInterface& table) const {
+    table.CreateLoader = ::CreateLoader;
+    table.DestroyLoader = ::DestroyLoader;
+    table.OpenLoaderFile = ::OpenLoaderFile;
+    table.CloseLoaderFile = ::CloseLoaderFile;
+    table.GetLoaderFileSize = ::GetLoaderFileSize;
+    table.GetLoaderProps = ::GetLoaderProps;
+    table.GetLoaderDecompressionPath = ::GetLoaderDecompressionPath;
+    table.SubmitLoaderBatch = ::SubmitLoaderBatch;
+    table.UpdateLoader = ::UpdateLoader;
+    table.DecompressLoaderRequest = ::DecompressLoaderRequest;
+    table.GetLoaderBatchResult = ::GetLoaderBatchResult;
+    table.CancelLoaderRequests = ::CancelLoaderRequests;
 
     return Result::SUCCESS;
 }

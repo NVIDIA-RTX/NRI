@@ -34,8 +34,11 @@
 
 #include "HelperInterface.h"
 #include "ImguiInterface.h"
+#include "LoaderInterface.h"
 #include "StreamerInterface.h"
 #include "UpscalerInterface.h"
+
+#include "LoaderVal.h"
 
 using namespace nri;
 
@@ -448,6 +451,8 @@ static inline bool HasValidVideoAV1ReferenceKeys(const VideoAV1ReferenceDesc* re
 #include "VideoPictureVal.hpp"
 #include "VideoSessionParametersVal.hpp"
 #include "VideoSessionVal.hpp"
+
+#include "LoaderVal.hpp"
 
 Result CreateDeviceValidation(const DeviceCreationDesc& desc, DeviceBase& impl, DeviceBase*& device) {
     DeviceVal* deviceVal = Allocate<DeviceVal>(desc.allocationCallbacks, desc.callbackInterface, desc.allocationCallbacks, impl);
@@ -1624,6 +1629,128 @@ Result DeviceVal::FillFunctionTable(ImguiInterface& table) const {
     table.DestroyImgui = ::DestroyImgui;
     table.CmdCopyImguiData = ::CmdCopyImguiData;
     table.CmdDrawImgui = ::CmdDrawImgui;
+
+    return Result::SUCCESS;
+}
+
+#endif
+
+#pragma endregion
+
+//============================================================================================================================================================================================
+#pragma region[  Loader  ]
+
+#if NRI_ENABLE_LOADER_EXTENSION
+
+static Result NRI_CALL CreateLoader(Device& device, const LoaderDesc& loaderDesc, Loader*& loader) {
+    DeviceVal& deviceVal = (DeviceVal&)device;
+    const LoaderInterface& iLoaderImpl = deviceVal.GetLoaderInterfaceImpl();
+
+    loader = nullptr;
+
+    bool isQueueNeeded = deviceVal.GetDesc().graphicsAPI != GraphicsAPI::D3D12;
+    NRI_RETURN_ON_FAILURE(&deviceVal, !isQueueNeeded || loaderDesc.queue, Result::INVALID_ARGUMENT, "'queue' is NULL");
+    NRI_RETURN_ON_FAILURE(&deviceVal, !loaderDesc.queue || ((QueueVal*)loaderDesc.queue)->GetType() == QueueType::GRAPHICS || ((QueueVal*)loaderDesc.queue)->GetType() == QueueType::COMPUTE, Result::INVALID_ARGUMENT, "'queue' must be 'GRAPHICS' or 'COMPUTE'");
+    NRI_RETURN_ON_FAILURE(&deviceVal, loaderDesc.source < LoaderSource::MAX_NUM, Result::INVALID_ARGUMENT, "'source' is invalid");
+    NRI_RETURN_ON_FAILURE(&deviceVal, loaderDesc.priority < LoaderPriority::MAX_NUM, Result::INVALID_ARGUMENT, "'priority' is invalid");
+    NRI_RETURN_ON_FAILURE(&deviceVal, loaderDesc.decompression < LoaderDecompression::MAX_NUM, Result::INVALID_ARGUMENT, "'decompression' is invalid");
+    NRI_RETURN_ON_FAILURE(&deviceVal, loaderDesc.queuedRequestMaxNum >= 1 && loaderDesc.queuedRequestMaxNum <= LOADER_REQUEST_MAX_NUM, Result::INVALID_ARGUMENT, "'queuedRequestMaxNum=%u' must be in range [1; %u]", loaderDesc.queuedRequestMaxNum, LOADER_REQUEST_MAX_NUM);
+
+    auto loaderDescImpl = loaderDesc;
+    loaderDescImpl.queue = NRI_GET_IMPL(Queue, loaderDesc.queue);
+
+    Loader* loaderImpl = nullptr;
+    Result result = iLoaderImpl.CreateLoader(deviceVal.GetImpl(), loaderDescImpl, loaderImpl);
+    if (result != Result::SUCCESS)
+        return result;
+
+    return deviceVal.WrapImplementation<LoaderVal>(loader, loaderImpl, iLoaderImpl.DestroyLoader, loaderDesc);
+}
+
+static void NRI_CALL DestroyLoader(Loader* loader) {
+    if (!loader)
+        return;
+
+    LoaderVal* loaderVal = (LoaderVal*)loader;
+    loaderVal->GetDevice().GetLoaderInterfaceImpl().DestroyLoader(loaderVal->GetImpl());
+
+    Destroy(loaderVal);
+}
+
+static Result NRI_CALL OpenLoaderFile(Device& device, const char* path, LoaderFile*& loaderFile) {
+    DeviceVal& deviceVal = (DeviceVal&)device;
+    const LoaderInterface& iLoaderImpl = deviceVal.GetLoaderInterfaceImpl();
+
+    loaderFile = nullptr;
+
+    NRI_RETURN_ON_FAILURE(&deviceVal, path, Result::INVALID_ARGUMENT, "'path' is NULL");
+
+    LoaderFile* loaderFileImpl = nullptr;
+    Result result = iLoaderImpl.OpenLoaderFile(deviceVal.GetImpl(), path, loaderFileImpl);
+    if (result != Result::SUCCESS)
+        return result;
+
+    return deviceVal.WrapImplementation<LoaderFileVal>(loaderFile, loaderFileImpl, iLoaderImpl.CloseLoaderFile);
+}
+
+static void NRI_CALL CloseLoaderFile(LoaderFile* loaderFile) {
+    if (!loaderFile)
+        return;
+
+    LoaderFileVal* loaderFileVal = (LoaderFileVal*)loaderFile;
+    loaderFileVal->GetDevice().GetLoaderInterfaceImpl().CloseLoaderFile(loaderFileVal->GetImpl());
+
+    Destroy(loaderFileVal);
+}
+
+static uint64_t NRI_CALL GetLoaderFileSize(const LoaderFile& loaderFile) {
+    return ((LoaderFileVal&)loaderFile).GetSize();
+}
+
+static void NRI_CALL GetLoaderProps(const Loader& loader, LoaderProps& loaderProps) {
+    ((LoaderVal&)loader).GetProps(loaderProps);
+}
+
+static LoaderDecompressionPath NRI_CALL GetLoaderDecompressionPath(const Loader& loader, LoaderCompression compression) {
+    return ((LoaderVal&)loader).GetDecompressionPath(compression);
+}
+
+static Result NRI_CALL SubmitLoaderBatch(Loader& loader, const LoaderBatchDesc& loaderBatchDesc, LoaderBatch& loaderBatch) {
+    return ((LoaderVal&)loader).SubmitBatch(loaderBatchDesc, loaderBatch);
+}
+
+static Result NRI_CALL UpdateLoader(Loader& loader) {
+    return ((LoaderVal&)loader).Update();
+}
+
+static bool NRI_CALL DecompressLoaderRequest(Loader& loader) {
+    return ((LoaderVal&)loader).DecompressRequest();
+}
+
+static Result NRI_CALL GetLoaderBatchResult(Loader& loader, LoaderBatch loaderBatch) {
+    return ((LoaderVal&)loader).GetBatchResult(loaderBatch);
+}
+
+static void NRI_CALL CancelLoaderRequests(Loader& loader, uint64_t mask, uint64_t value) {
+    ((LoaderVal&)loader).Cancel(mask, value);
+}
+
+Result DeviceVal::FillFunctionTable(LoaderInterface& table) const {
+    if (!m_IsExtSupported.loader)
+        return Result::UNSUPPORTED;
+
+    table.CreateLoader = ::CreateLoader;
+    table.DestroyLoader = ::DestroyLoader;
+    table.OpenLoaderFile = ::OpenLoaderFile;
+    table.CloseLoaderFile = ::CloseLoaderFile;
+    table.GetLoaderFileSize = ::GetLoaderFileSize;
+    table.GetLoaderProps = ::GetLoaderProps;
+    table.GetLoaderDecompressionPath = ::GetLoaderDecompressionPath;
+    table.SubmitLoaderBatch = ::SubmitLoaderBatch;
+    table.UpdateLoader = ::UpdateLoader;
+    table.DecompressLoaderRequest = ::DecompressLoaderRequest;
+    table.GetLoaderBatchResult = ::GetLoaderBatchResult;
+    table.CancelLoaderRequests = ::CancelLoaderRequests;
 
     return Result::SUCCESS;
 }

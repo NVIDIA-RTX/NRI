@@ -155,21 +155,8 @@ DeviceD3D11::DeviceD3D11(const CallbackInterface& callbacks, const AllocationCal
 }
 
 DeviceD3D11::~DeviceD3D11() {
-    if (m_ImmediateContext) {
-        if (HasNvExt()) {
-#if NRI_ENABLE_NVAPI
-            NvAPI_Status status = NvAPI_D3D11_EndUAVOverlap(m_ImmediateContext);
-            if (status != NVAPI_OK)
-                NRI_REPORT_WARNING(this, "NvAPI_D3D11_EndUAVOverlap() failed!");
-#endif
-        } else if (HasAmdExt()) {
-#if NRI_ENABLE_AMDAGS
-            AGSReturnCode res = m_AmdExt.EndUAVOverlap(m_AmdExt.context, m_ImmediateContext);
-            if (res != AGS_SUCCESS)
-                NRI_REPORT_WARNING(this, "agsDriverExtensionsDX11_EndUAVOverlap() failed!");
-#endif
-        }
-    }
+    if (m_ImmediateContext)
+        EndUAVOverlap();
 
     for (auto& queueFamily : m_QueueFamilies) {
         for (auto queue : queueFamily)
@@ -415,19 +402,7 @@ Result DeviceD3D11::Create(const DeviceCreationDesc& desc, const DeviceCreationD
     NRI_REPORT_INFO(this, "Using ID3D11Device%u and ID3D11DeviceContext%u", m_Version, m_ImmediateContextVersion);
 
     // Skip UAV barriers by default on the immediate context
-    if (HasNvExt()) {
-#if NRI_ENABLE_NVAPI
-        NvAPI_Status status = NvAPI_D3D11_BeginUAVOverlap(m_ImmediateContext);
-        if (status != NVAPI_OK)
-            NRI_REPORT_WARNING(this, "NvAPI_D3D11_BeginUAVOverlap() failed!");
-#endif
-    } else if (HasAmdExt()) {
-#if NRI_ENABLE_AMDAGS
-        AGSReturnCode res = m_AmdExt.BeginUAVOverlap(m_AmdExt.context, m_ImmediateContext);
-        if (res != AGS_SUCCESS)
-            NRI_REPORT_WARNING(this, "agsDriverExtensionsDX11_BeginUAVOverlap() failed!");
-#endif
-    }
+    BeginUAVOverlap();
 
     // Threading
     D3D11_FEATURE_DATA_THREADING threadingCaps = {};
@@ -491,6 +466,38 @@ Result DeviceD3D11::Create(const DeviceCreationDesc& desc, const DeviceCreationD
 
 void DeviceD3D11::Destruct() {
     Destroy(GetAllocationCallbacks(), this);
+}
+
+void DeviceD3D11::BeginUAVOverlap() {
+    if (HasNvExt()) {
+#if NRI_ENABLE_NVAPI
+        NvAPI_Status status = NvAPI_D3D11_BeginUAVOverlap(m_ImmediateContext);
+        if (status != NVAPI_OK)
+            NRI_REPORT_WARNING(this, "NvAPI_D3D11_BeginUAVOverlap() failed!");
+#endif
+    } else if (HasAmdExt()) {
+#if NRI_ENABLE_AMDAGS
+        AGSReturnCode res = m_AmdExt.BeginUAVOverlap(m_AmdExt.context, m_ImmediateContext);
+        if (res != AGS_SUCCESS)
+            NRI_REPORT_WARNING(this, "agsDriverExtensionsDX11_BeginUAVOverlap() failed!");
+#endif
+    }
+}
+
+void DeviceD3D11::EndUAVOverlap() {
+    if (HasNvExt()) {
+#if NRI_ENABLE_NVAPI
+        NvAPI_Status status = NvAPI_D3D11_EndUAVOverlap(m_ImmediateContext);
+        if (status != NVAPI_OK)
+            NRI_REPORT_WARNING(this, "NvAPI_D3D11_EndUAVOverlap() failed!");
+#endif
+    } else if (HasAmdExt()) {
+#if NRI_ENABLE_AMDAGS
+        AGSReturnCode res = m_AmdExt.EndUAVOverlap(m_AmdExt.context, m_ImmediateContext);
+        if (res != AGS_SUCCESS)
+            NRI_REPORT_WARNING(this, "agsDriverExtensionsDX11_EndUAVOverlap() failed!");
+#endif
+    }
 }
 
 void DeviceD3D11::FreeSparseMemory(uint64_t offset, uint64_t size) {
@@ -1180,6 +1187,9 @@ void DeviceD3D11::FillDesc() {
     m_Desc.features.tessellationShader = true;
     m_Desc.features.geometryShader = true;
     m_Desc.features.lowLatency = HasNvExt();
+#if NRI_ENABLE_LOADER_EXTENSION
+    m_Desc.features.loader = true;
+#endif
     m_Desc.features.filterOpMinMax = options1.MinMaxFiltering != 0;
     m_Desc.features.logicOp = options.OutputMergerLogicOp != 0;
     m_Desc.features.lineSmoothing = true;

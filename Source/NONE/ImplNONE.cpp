@@ -186,6 +186,9 @@ struct DeviceNONE final : public DeviceBase {
 
         memset(&m_Desc.tiers, 0xFF, sizeof(m_Desc.tiers));
         memset(&m_Desc.features, 1, sizeof(m_Desc.features));
+#if !NRI_ENABLE_LOADER_EXTENSION
+        m_Desc.features.loader = false;
+#endif
         memset(&m_Desc.shaderFeatures, 1, sizeof(m_Desc.shaderFeatures));
         memset(&m_Desc.videoFeatures, 1, sizeof(m_Desc.videoFeatures));
 
@@ -221,6 +224,9 @@ struct DeviceNONE final : public DeviceBase {
 
 #if NRI_ENABLE_IMGUI_EXTENSION
     Result FillFunctionTable(ImguiInterface& table) const override;
+#endif
+#if NRI_ENABLE_LOADER_EXTENSION
+    Result FillFunctionTable(LoaderInterface& table) const override;
 #endif
 
 private:
@@ -962,6 +968,85 @@ Result DeviceNONE::FillFunctionTable(ImguiInterface& table) const {
     table.DestroyImgui = ::DestroyImgui;
     table.CmdCopyImguiData = ::CmdCopyImguiData;
     table.CmdDrawImgui = ::CmdDrawImgui;
+
+    return Result::SUCCESS;
+}
+
+#endif
+
+#pragma endregion
+
+//============================================================================================================================================================================================
+#pragma region[  Loader  ]
+
+#if NRI_ENABLE_LOADER_EXTENSION
+
+static Result NRI_CALL CreateLoader(Device&, const LoaderDesc&, Loader*& loader) {
+    loader = DummyObject<Loader>();
+
+    return Result::SUCCESS;
+}
+
+static void NRI_CALL DestroyLoader(Loader*) {
+}
+
+static Result NRI_CALL OpenLoaderFile(Device&, const char*, LoaderFile*& loaderFile) {
+    loaderFile = DummyObject<LoaderFile>();
+
+    return Result::SUCCESS;
+}
+
+static void NRI_CALL CloseLoaderFile(LoaderFile*) {
+}
+
+static uint64_t NRI_CALL GetLoaderFileSize(const LoaderFile&) {
+    return uint64_t(-1);
+}
+
+static void NRI_CALL GetLoaderProps(const Loader&, LoaderProps& loaderProps) {
+    loaderProps = {};
+    loaderProps.stagingBufferSize = uint32_t(-1);
+    loaderProps.queuedRequestMaxNum = 4032;
+}
+
+static LoaderDecompressionPath NRI_CALL GetLoaderDecompressionPath(const Loader&, LoaderCompression compression) {
+    return compression == LoaderCompression::NONE ? LoaderDecompressionPath::NONE : LoaderDecompressionPath::GPU_DRIVER;
+}
+
+static Result NRI_CALL SubmitLoaderBatch(Loader&, const LoaderBatchDesc&, LoaderBatch& loaderBatch) {
+    loaderBatch = 1;
+
+    return Result::SUCCESS;
+}
+
+static Result NRI_CALL UpdateLoader(Loader&) {
+    return Result::SUCCESS;
+}
+
+static bool NRI_CALL DecompressLoaderRequest(Loader&) {
+    return false;
+}
+
+static Result NRI_CALL GetLoaderBatchResult(Loader&, LoaderBatch) {
+    return Result::SUCCESS;
+}
+
+static void NRI_CALL CancelLoaderRequests(Loader&, uint64_t, uint64_t) {
+}
+
+Result DeviceNONE::FillFunctionTable(LoaderInterface& table) const {
+    table.CreateLoader = ::CreateLoader;
+    table.DestroyLoader = ::DestroyLoader;
+    table.OpenLoaderFile = ::OpenLoaderFile;
+    table.CloseLoaderFile = ::CloseLoaderFile;
+    table.GetLoaderFileSize = ::GetLoaderFileSize;
+    table.GetLoaderProps = ::GetLoaderProps;
+    table.GetLoaderDecompressionPath = ::GetLoaderDecompressionPath;
+    table.SubmitLoaderBatch = ::SubmitLoaderBatch;
+    table.UpdateLoader = ::UpdateLoader;
+    table.DecompressLoaderRequest = ::DecompressLoaderRequest;
+    table.GetLoaderBatchResult = ::GetLoaderBatchResult;
+    table.CancelLoaderRequests = ::CancelLoaderRequests;
 
     return Result::SUCCESS;
 }
