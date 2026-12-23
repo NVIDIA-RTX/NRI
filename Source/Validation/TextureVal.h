@@ -26,6 +26,14 @@ struct TextureVal final : public ObjectVal {
         m_IsBoundToMemory = true;
     }
 
+    inline void SetMemoryLocation(MemoryLocation memoryLocation) {
+        m_MemoryLocation = memoryLocation;
+    }
+
+    inline MemoryLocation GetMemoryLocation() const {
+        return m_MemoryLocation; // "MAX_NUM" = unknown (wrapped)
+    }
+
     inline TextureVal(DeviceVal& device, Texture* texture, bool isBoundToMemory)
         : ObjectVal(device, texture)
         , m_IsBoundToMemory(isBoundToMemory) {
@@ -37,6 +45,7 @@ struct TextureVal final : public ObjectVal {
 private:
     TextureDesc m_Desc = {}; // .natvis
     MemoryVal* m_Memory = nullptr;
+    MemoryLocation m_MemoryLocation = MemoryLocation::MAX_NUM;
     bool m_IsBoundToMemory = false;
 };
 

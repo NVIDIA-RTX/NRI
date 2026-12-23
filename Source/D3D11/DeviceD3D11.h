@@ -152,9 +152,14 @@ struct DeviceD3D11 final : public DeviceBase {
 #if NRI_ENABLE_IMGUI_EXTENSION
     Result FillFunctionTable(ImguiInterface& table) const override;
 #endif
+#if NRI_ENABLE_LOADER_EXTENSION
+    Result FillFunctionTable(LoaderInterface& table) const override;
+#endif
 
     // NRI
 
+    void BeginUAVOverlap(); // on the immediate context
+    void EndUAVOverlap();
     void FreeSparseMemory(uint64_t offset, uint64_t size);
     Result CreateCommittedBuffer(MemoryLocation memoryLocation, float priority, const BufferDesc& bufferDesc, Buffer*& buffer);
     Result CreateCommittedTexture(MemoryLocation memoryLocation, float priority, const TextureDesc& textureDesc, Texture*& texture);

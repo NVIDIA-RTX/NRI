@@ -40,6 +40,7 @@ typedef uint32_t DXGI_FORMAT;
 #include "Extensions/NRIHelper.h"
 #include "Extensions/NRIImgui.h"
 #include "Extensions/NRILegacy.h"
+#include "Extensions/NRILoader.h"
 #include "Extensions/NRILowLatency.h"
 #include "Extensions/NRIMeshShader.h"
 #include "Extensions/NRIRayTracing.h"

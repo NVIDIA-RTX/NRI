@@ -125,6 +125,27 @@ Result BufferVK::CreateDescriptorHeap(uint64_t size, uint64_t alignment) {
     return AllocateAndBindMemory(MemoryLocation::DEVICE_UPLOAD, 1.0f, true);
 }
 
+Result BufferVK::CreateDecompressionBuffer(uint64_t size) {
+    m_Desc = {};
+    m_Desc.size = size;
+
+    VkBufferCreateInfo info = {VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
+    FillCreateInfo(info);
+
+    VkBufferUsageFlags2CreateInfo usageInfo = {VK_STRUCTURE_TYPE_BUFFER_USAGE_FLAGS_2_CREATE_INFO};
+    usageInfo.usage = info.usage | VK_BUFFER_USAGE_2_MEMORY_DECOMPRESSION_BIT_EXT;
+    info.pNext = &usageInfo;
+
+    const auto& vk = m_Device.GetDispatchTable();
+    VkBuffer handle = VK_NULL_HANDLE;
+    VkResult vkResult = vk.CreateBuffer(m_Device, &info, m_Device.GetVkAllocationCallbacks(), &handle);
+    NRI_RETURN_ON_BAD_VKRESULT(&m_Device, vkResult, "vkCreateBuffer");
+
+    m_Handle = handle;
+
+    return AllocateAndBindMemory(MemoryLocation::DEVICE, 0.0f, true);
+}
+
 Result BufferVK::FlushMappedRange(uint64_t offset, uint64_t size) {
     VkResult vkResult = VK_SUCCESS;
     if (m_VmaAllocation)
