@@ -38,6 +38,10 @@ struct TextureD3D11 final : public DebugNameBase {
         return GetDimension(GraphicsAPI::D3D11, m_Desc, dimensionIndex, mip);
     }
 
+    inline Dim_t GetRegionSize(Dim_t dimensionIndex, const TextureRegionDesc& region) const {
+        return GetRegionDimension(GraphicsAPI::D3D11, m_Desc, region, dimensionIndex);
+    }
+
     inline const TextureSparseDesc& GetSparseDesc() const {
         return m_SparseDesc;
     }
