@@ -1867,6 +1867,7 @@ NriStruct(DrawIndexedBaseDesc) {        // see "NRI_FILL_DRAW_INDEXED_DESC"
 
 // For "CmdCopyTexture", multi-planar regions must select one plane, with coordinates and extents in that plane's texels.
 // D3D11: multi-planar regional copies are unsupported, use whole-resource copies
+// Compressed formats: regions must start at a block boundary and end at a block boundary or mip edge (VK: must not exceed the mip)
 NriStruct(TextureRegionDesc) {
     Nri(Dim_t) x;
     Nri(Dim_t) y;

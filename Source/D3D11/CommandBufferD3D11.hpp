@@ -585,9 +585,9 @@ NRI_INLINE void CommandBufferD3D11::CopyTexture(Texture& dstTexture, const Textu
         srcBox.left = srcRegion->x;
         srcBox.top = srcRegion->y;
         srcBox.front = srcRegion->z;
-        srcBox.right = srcRegion->width == WHOLE_SIZE ? src.GetSize(0, srcRegion->mipOffset) : srcRegion->width;
-        srcBox.bottom = srcRegion->height == WHOLE_SIZE ? src.GetSize(1, srcRegion->mipOffset) : srcRegion->height;
-        srcBox.back = srcRegion->depth == WHOLE_SIZE ? src.GetSize(2, srcRegion->mipOffset) : srcRegion->depth;
+        srcBox.right = src.GetRegionSize(0, *srcRegion);
+        srcBox.bottom = src.GetRegionSize(1, *srcRegion);
+        srcBox.back = src.GetRegionSize(2, *srcRegion);
         srcBox.right += srcBox.left;
         srcBox.bottom += srcBox.top;
         srcBox.back += srcBox.front;
@@ -607,9 +607,9 @@ NRI_INLINE void CommandBufferD3D11::UploadBufferToTexture(Texture& dstTexture, c
     dstBox.left = dstRegion.x;
     dstBox.top = dstRegion.y;
     dstBox.front = dstRegion.z;
-    dstBox.right = dstRegion.width == WHOLE_SIZE ? dst.GetSize(0, dstRegion.mipOffset) : dstRegion.width;
-    dstBox.bottom = dstRegion.height == WHOLE_SIZE ? dst.GetSize(1, dstRegion.mipOffset) : dstRegion.height;
-    dstBox.back = dstRegion.depth == WHOLE_SIZE ? dst.GetSize(2, dstRegion.mipOffset) : dstRegion.depth;
+    dstBox.right = dst.GetRegionSize(0, dstRegion);
+    dstBox.bottom = dst.GetRegionSize(1, dstRegion);
+    dstBox.back = dst.GetRegionSize(2, dstRegion);
     dstBox.right += dstBox.left;
     dstBox.bottom += dstBox.top;
     dstBox.back += dstBox.front;
@@ -617,9 +617,9 @@ NRI_INLINE void CommandBufferD3D11::UploadBufferToTexture(Texture& dstTexture, c
     uint32_t dstSubresource = dst.GetSubresourceIndex(dstRegion.layerOffset, dstRegion.mipOffset);
 
     bool isFullSubresource = (dstRegion.x == 0 && dstRegion.y == 0 && dstRegion.z == 0)
-        && (dstRegion.width == WHOLE_SIZE || dstRegion.width == dst.GetSize(0, dstRegion.mipOffset))
-        && (dstRegion.height == WHOLE_SIZE || dstRegion.height == dst.GetSize(1, dstRegion.mipOffset))
-        && (dstRegion.depth == WHOLE_SIZE || dstRegion.depth == dst.GetSize(2, dstRegion.mipOffset));
+        && dstBox.right == dst.GetSize(0, dstRegion.mipOffset)
+        && dstBox.bottom == dst.GetSize(1, dstRegion.mipOffset)
+        && dstBox.back == dst.GetSize(2, dstRegion.mipOffset);
 
     uint32_t flags = isFullSubresource ? D3D11_COPY_DISCARD : D3D11_COPY_NO_OVERWRITE;
     uint8_t* data = (uint8_t*)src.Map(srcDataLayout.offset);
@@ -632,9 +632,9 @@ NRI_INLINE void CommandBufferD3D11::ReadbackTextureToBuffer(Buffer& dstBuffer, c
     const TextureD3D11& src = (TextureD3D11&)srcTexture;
 
     TextureRegionDesc srcRegionFixed = srcRegion;
-    srcRegionFixed.width = srcRegion.width == WHOLE_SIZE ? src.GetSize(0, srcRegion.mipOffset) : srcRegion.width;
-    srcRegionFixed.height = srcRegion.height == WHOLE_SIZE ? src.GetSize(1, srcRegion.mipOffset) : srcRegion.height;
-    srcRegionFixed.depth = srcRegion.depth == WHOLE_SIZE ? src.GetSize(2, srcRegion.mipOffset) : srcRegion.depth;
+    srcRegionFixed.width = src.GetRegionSize(0, srcRegion);
+    srcRegionFixed.height = src.GetRegionSize(1, srcRegion);
+    srcRegionFixed.depth = src.GetRegionSize(2, srcRegion);
 
     PendingTextureReadbackD3D11 localPendingTextureReadback = {};
     PendingTextureReadbackD3D11* pendingTextureReadback = &localPendingTextureReadback;
