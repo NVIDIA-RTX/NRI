@@ -22,6 +22,7 @@ Result TextureVK::Create(const TextureDesc& textureDesc) {
     VkImageCreateInfo info = {VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
     m_Device.FillCreateInfo(m_Desc, info);
     m_IsConcurrent = info.sharingMode == VK_SHARING_MODE_CONCURRENT;
+    m_Is2DArrayCompatible = (info.flags & VK_IMAGE_CREATE_2D_ARRAY_COMPATIBLE_BIT) != 0;
 
     VideoResourceProfileListVK videoProfiles = {};
     m_Device.AppendVideoProfileList(m_Desc, info, videoProfiles);
@@ -131,6 +132,7 @@ Result TextureVK::Create(const TextureVKDesc& textureVKDesc) {
 
     m_OwnsNativeObjects = false;
     m_Handle = (VkImage)textureVKDesc.vkImage;
+    m_Is2DArrayCompatible = (textureVKDesc.vkImageCreateFlags & VK_IMAGE_CREATE_2D_ARRAY_COMPATIBLE_BIT) != 0;
 
     if (textureVKDesc.vkImageCreateFlags & VK_IMAGE_CREATE_SPARSE_RESIDENCY_BIT) {
         m_Desc.usage |= TextureUsageBits::SPARSE;

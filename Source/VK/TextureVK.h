@@ -25,6 +25,10 @@ struct TextureVK final : public DebugNameBase {
         return m_IsConcurrent;
     }
 
+    inline bool Is2DArrayCompatible() const {
+        return m_Is2DArrayCompatible;
+    }
+
     inline Dim_t GetSize(Dim_t dimensionIndex, Dim_t mip = 0) const {
         return GetDimension(GraphicsAPI::VK, m_Desc, dimensionIndex, mip);
     }
@@ -68,6 +72,7 @@ private:
     mutable void* m_SharedHandle = nullptr; // Win32: the one export of "m_SharedMemory", duplicated for each "GetSharedHandle"
     bool m_OwnsNativeObjects = true;
     bool m_IsConcurrent = false; // TODO: sharing mode is unknown for wrapped images
+    bool m_Is2DArrayCompatible = false;
 };
 
 } // namespace nri
