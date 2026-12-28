@@ -5,6 +5,7 @@
 // Helper data upload
 constexpr uint32_t BARRIERS_PER_PASS = 256;
 constexpr uint64_t MAX_UPLOAD_BUFFER_SIZE = 64 * 1024 * 1024;
+constexpr uint64_t BUFFER_COPY_ALIGNMENT = 4; // WGPU: "CmdCopyBuffer" offsets and size must be 4-byte aligned
 
 enum class BarrierMode {
     INITIAL,       // transition to COPY_DEST state
@@ -109,7 +110,7 @@ bool HelperDataUpload::CopyBufferContent(const BufferUploadDesc& bufferUploadDes
     m_iCore.CmdCopyBuffer(*m_CommandBuffer, *bufferUploadDesc.buffer, bufferContentOffset, *m_UploadBuffer, m_UploadBufferOffset, copySize);
 
     bufferContentOffset += copySize;
-    m_UploadBufferOffset += copySize;
+    m_UploadBufferOffset = Align(m_UploadBufferOffset + copySize, BUFFER_COPY_ALIGNMENT);
 
     if (bufferContentOffset != bufferDesc.size)
         return false;
@@ -152,7 +153,7 @@ Result HelperDataUpload::Create(const TextureUploadDesc* textureUploadDescs, uin
             if (bufferUploadDesc.data) {
                 const BufferDesc& bufferDesc = m_iCore.GetBufferDesc(*bufferUploadDesc.buffer);
 
-                totalSize += bufferDesc.size;
+                totalSize += Align(bufferDesc.size, BUFFER_COPY_ALIGNMENT);
             }
         }
 
@@ -160,7 +161,7 @@ Result HelperDataUpload::Create(const TextureUploadDesc* textureUploadDescs, uin
         m_UploadBufferSize = std::min(totalSize, MAX_UPLOAD_BUFFER_SIZE);
 
         // Worst case subresource must fit
-        m_UploadBufferSize = std::max(m_UploadBufferSize, maxSubresourceSize);
+        m_UploadBufferSize = Align(std::max(m_UploadBufferSize, maxSubresourceSize), BUFFER_COPY_ALIGNMENT);
     }
 
     // Create upload buffer

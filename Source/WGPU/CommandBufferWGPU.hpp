@@ -985,8 +985,8 @@ void CommandBufferWGPU::CopyBuffer(Buffer& dstBuffer, uint64_t dstOffset, const 
         return;
     }
 
-    // Copy padding only when both ranges end at the logical buffer size
-    if (copySize == srcSize - srcOffset && copySize == dstSize - dstOffset)
+    // Copy padding only when the destination range ends at the logical buffer size and the source buffer has enough bytes
+    if (copySize == (dstSize - dstOffset) && Align(copySize, 4ull) <= (Align(srcSize, 4ull) - srcOffset))
         copySize = Align(copySize, 4ull);
 
     if ((srcOffset | dstOffset | copySize) & 3) {
