@@ -573,8 +573,8 @@ void ImguiImpl::CmdCopyDataInternal(CommandBuffer& commandBuffer, Streamer& stre
                     streamTextureDataDesc.dstTexture = imguiTexture.texture;
 
                     m_iStreamer.StreamTextureData(streamer, streamTextureDataDesc);
-                } else if (currentStatus == ImTextureStatus_WantUpdates) {
-                    // Only the renderer that sees WantUpdates can use the pending update rectangles
+                } else if (currentStatus == ImTextureStatus_WantUpdates && imguiTexture.updateTick + 1 == updateTick) {
+                    // Only a renderer that sees WantUpdates and already has the previous version can use the pending update rectangles
                     for (int32_t j = 0; j < imTextureData->Updates.Size; j++) {
                         const ImTextureRect& rect = imTextureData->Updates.Data[j];
 
