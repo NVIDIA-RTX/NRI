@@ -151,6 +151,8 @@ private:
     };
 
     void EndPass();
+    void BindIndexBuffer();
+    void BindRenderState();
     void BindVertexBuffers();
     bool SetScissorRect(const Rect& rect);
     bool BindDescriptorSets(BindPoint bindPoint);
@@ -203,7 +205,10 @@ private:
     WGPURenderPipeline m_RenderPipeline = nullptr;
     WGPUComputePipeline m_ComputePipeline = nullptr;
     WGPUComputePipeline m_BoundComputePipeline = nullptr;
+    WGPUColor m_BlendConstants = {};
+    VertexBufferBinding m_IndexBuffer = {};
     Viewport m_Viewport = {};
+    WGPUIndexFormat m_IndexFormat = WGPUIndexFormat_Undefined;
     uint32_t m_RenderColorNum = 0;
     uint32_t m_DeferredEncoderAnnotationPopNum = 0;
     uint32_t m_GraphicsDirtyDescriptorSetMin = uint32_t(-1);
@@ -222,6 +227,8 @@ private:
     bool m_GraphicsRootGroupDirty = true;
     bool m_ComputeRootGroupDirty = true;
     bool m_VertexBuffersDirty = true;
+    bool m_IndexBufferDirty = true;
+    bool m_RenderStateDirty = true;
     bool m_HasViewport = false;
     bool m_HasScissor = false;
 };
