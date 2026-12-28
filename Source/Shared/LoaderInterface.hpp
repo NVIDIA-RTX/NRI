@@ -970,14 +970,18 @@ void LoaderImpl::QueueManualDecompression(LoaderRequest& request) {
 // Passes requests to "DecompressRequest"
 void LoaderImpl::StartManualDecompression() {
     // Requests waiting for "waitFence" don't hold back decompression of next ones
-    LoaderBatch waitingBatch = 0;
+    FenceSubmitDesc waiting = {};
     for (uint64_t i = m_ProcessedRequestNum; i < m_PreparedRequestNum && m_WaitingRequestNum; i++) {
         LoaderRequest& request = m_Requests[i % m_Requests.size()];
-        if (!request.isWaiting || request.batch == waitingBatch)
+        if (!request.isWaiting)
+            continue;
+
+        const FenceSubmitDesc& waitFence = m_Batches[request.batch % m_Batches.size()].waitFence;
+        if (waiting.fence && waitFence.fence == waiting.fence && waitFence.value >= waiting.value)
             continue;
 
         if (!IsWaitFenceReached(request)) {
-            waitingBatch = request.batch;
+            waiting = waitFence;
             continue;
         }
 

@@ -376,7 +376,8 @@ private:
     uint64_t m_ProcessedRequestNum = 0; // ...ready for "Submit"
     uint64_t m_RecordedRequestNum = 0;  // ...submitted to the GPU
     uint64_t m_CompletedRequestNum = 0;
-    uint64_t m_WaitingRequestNum = 0;   // prepared, but waiting for "waitFence" to start manual decompression
+
+    uint32_t m_WaitingRequestNum = 0; // prepared, but waiting for "waitFence" to start manual decompression
 
     // Manual decompression, protected by "m_Lock"
     uint64_t m_QueuedDecompressionNum = 0;

@@ -31,7 +31,7 @@ Usage:
 
 Order:
 - requests are processed in the order of submission: a request waiting for "waitFence" holds back all next requests of the loader, i.e. the fence must not depend on them. Use separate loaders for independent streams
-- "waitFence" protects only destinations of its batch: if "enableManualDecompression" is set, data of next batches can be decompressed into "HOST_MEMORY" earlier
+- exception: "waitFence" protects only destinations of its batch, i.e. if "enableManualDecompression" is set, data of next batches can be decompressed into "HOST_MEMORY" earlier
 - reading doesn't wait for "waitFence", i.e. a batch can be submitted in advance (e.g. before binding sparse tiles)
 
 Lifetime:

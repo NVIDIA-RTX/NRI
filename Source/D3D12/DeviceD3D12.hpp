@@ -549,6 +549,13 @@ DeviceD3D12::~DeviceD3D12() {
 #endif
 
 #if NRI_ENABLE_LOADER_EXTENSION
+    {
+        std::lock_guard<std::mutex> lock(DirectStorageExt::processMutex);
+
+        std::vector<DeviceD3D12*>& devices = DirectStorageExt::decompressionDevices;
+        devices.erase(std::remove(devices.begin(), devices.end(), this), devices.end());
+    }
+
     m_DirectStorage.ReleaseFactory(); // holds a reference to the device, which must be destroyed before unloading extensions
 #endif
 

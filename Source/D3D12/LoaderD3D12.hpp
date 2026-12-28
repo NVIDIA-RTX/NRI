@@ -21,8 +21,8 @@ static inline DSTORAGE_PRIORITY GetLoaderPriority(LoaderPriority priority) {
 // If there are no queues, DirectStorage releases its decompression resources with the factory and in "SetStagingBufferSize" (not in "Close"), but doesn't wait for their initialization on the GPU.
 // A decompression request can be completed only after it.
 // Other loaders must not exist: their requests can occupy the process-wide staging buffer until "UpdateLoader" or "DecompressLoaderRequest"
-static inline void WaitForDecompressionInitialization(DeviceD3D12& device, ID3D12Device* deviceNative) { // "deviceNative" can belong to an already destroyed device
-    if (FAILED(deviceNative->GetDeviceRemovedReason()))
+static inline void WaitForDecompressionInitialization(DeviceD3D12& device) {
+    if (FAILED(device->GetDeviceRemovedReason()))
         return;
 
     D3D12_HEAP_PROPERTIES heapProps = {};
@@ -38,18 +38,18 @@ static inline void WaitForDecompressionInitialization(DeviceD3D12& device, ID3D1
     bufferDesc.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
 
     ComPtr<ID3D12Resource> buffer;
-    HRESULT hr = deviceNative->CreateCommittedResource(&heapProps, D3D12_HEAP_FLAG_NONE, &bufferDesc, D3D12_RESOURCE_STATE_COMMON, nullptr, IID_PPV_ARGS(&buffer));
+    HRESULT hr = device->CreateCommittedResource(&heapProps, D3D12_HEAP_FLAG_NONE, &bufferDesc, D3D12_RESOURCE_STATE_COMMON, nullptr, IID_PPV_ARGS(&buffer));
     NRI_RETURN_VOID_ON_BAD_HRESULT(&device, hr, "ID3D12Device::CreateCommittedResource");
 
     ComPtr<ID3D12Fence> fence;
-    hr = deviceNative->CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&fence));
+    hr = device->CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&fence));
     NRI_RETURN_VOID_ON_BAD_HRESULT(&device, hr, "ID3D12Device::CreateFence");
 
     DSTORAGE_QUEUE_DESC queueDesc = {};
     queueDesc.SourceType = DSTORAGE_REQUEST_SOURCE_MEMORY;
     queueDesc.Capacity = DSTORAGE_MIN_QUEUE_CAPACITY;
     queueDesc.Priority = DSTORAGE_PRIORITY_NORMAL;
-    queueDesc.Device = deviceNative;
+    queueDesc.Device = device.GetNativeObject();
 
     ComPtr<IDStorageQueue2> queue;
     hr = device.GetDirectStorageFactory()->CreateQueue(&queueDesc, IID_PPV_ARGS(&queue));
@@ -105,16 +105,26 @@ Result LoaderFileD3D12::Create(const char* path) {
 
 LoaderD3D12::~LoaderD3D12() {
     if (m_Queue) {
+        // If the loader has failed, nobody decompresses pending requests, but "Close" waits for them. Also they occupy the staging buffer
+        if (m_IsCustomDecompression && m_CompletedRequestNum != m_SubmittedRequestNum) {
+            m_Queue->CancelRequestsWithTag(0, 0);
+
+            for (uint64_t i = m_CompletedRequestNum; i < m_SubmittedRequestNum; i++) {
+                while (!m_StatusArray->IsComplete((uint32_t)(i % m_Requests.size()))) {
+                    if (!DecompressRequest())
+                        Sleep(1);
+                }
+            }
+        }
+
         std::lock_guard<std::mutex> lock(DirectStorageExt::processMutex);
 
         if (m_IsCustomDecompression)
             DirectStorageExt::customLoaderNum--;
 
         if (--DirectStorageExt::loaderNum == 0) {
-            for (ID3D12Device* device : DirectStorageExt::decompressionDevices) {
-                WaitForDecompressionInitialization(m_Device, device);
-                device->Release();
-            }
+            for (DeviceD3D12* device : DirectStorageExt::decompressionDevices)
+                WaitForDecompressionInitialization(*device);
 
             DirectStorageExt::decompressionDevices.clear();
         }
@@ -179,12 +189,9 @@ Result LoaderD3D12::Create(const LoaderDesc& loaderDesc) {
             DirectStorageExt::customLoaderNum++;
             DirectStorageExt::isManualDecompression = m_IsManualDecompression;
         } else {
-            std::vector<ID3D12Device*>& devices = DirectStorageExt::decompressionDevices;
-            ID3D12Device* device = m_Device.GetNativeObject();
-            if (std::find(devices.begin(), devices.end(), device) == devices.end()) {
-                device->AddRef();
-                devices.push_back(device);
-            }
+            std::vector<DeviceD3D12*>& devices = DirectStorageExt::decompressionDevices;
+            if (std::find(devices.begin(), devices.end(), &m_Device) == devices.end())
+                devices.push_back(&m_Device);
         }
 
         m_Props.stagingBufferSize = stagingBufferSize;
