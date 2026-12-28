@@ -18,7 +18,8 @@ static inline DSTORAGE_PRIORITY GetLoaderPriority(LoaderPriority priority) {
     }
 }
 
-// DirectStorage releases its decompression resources if there are no more queues, but doesn't wait for their initialization on the GPU. A decompression request can be completed only after it.
+// If there are no queues, DirectStorage releases its decompression resources with the factory and in "SetStagingBufferSize" (not in "Close"), but doesn't wait for their initialization on the GPU.
+// A decompression request can be completed only after it.
 // Other loaders must not exist: their requests can occupy the process-wide staging buffer until "UpdateLoader" or "DecompressLoaderRequest"
 static inline void WaitForDecompressionInitialization(DeviceD3D12& device) {
     if (FAILED(device->GetDeviceRemovedReason()))
@@ -58,6 +59,7 @@ static inline void WaitForDecompressionInitialization(DeviceD3D12& device) {
     constexpr uint32_t gpuBits = DSTORAGE_COMPRESSION_SUPPORT_GPU_OPTIMIZED | DSTORAGE_COMPRESSION_SUPPORT_GPU_FALLBACK;
     if (!(queue->GetCompressionSupport(DSTORAGE_COMPRESSION_FORMAT_GDEFLATE) & gpuBits)) {
         queue->Close();
+
         return;
     }
 

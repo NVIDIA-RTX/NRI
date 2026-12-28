@@ -36,7 +36,6 @@ Result LoaderVal::ValidateTextureDestination(const LoaderRequestDesc& requestDes
     const TextureDesc& textureDesc = textureVal->GetDesc();
     const FormatProps& formatProps = GetFormatProps(textureDesc.format);
     NRI_RETURN_ON_FAILURE(&m_Device, textureDesc.sampleNum == 1, Result::INVALID_ARGUMENT, "'requests[%u]': destination texture is multisampled", i);
-
     NRI_RETURN_ON_FAILURE(&m_Device, IsLoaderFormatSupported(textureDesc.format), Result::INVALID_ARGUMENT, "'requests[%u]': format '%s' is not supported", i, formatProps.name);
 
     TextureSparseDesc textureSparseDesc = {};
