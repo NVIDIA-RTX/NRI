@@ -72,7 +72,7 @@ Result LoaderVK::CmdDecompress(CommandBuffer& commandBuffer) {
 
     CmdCopyInput(commandBuffer);
 
-    // "MEMORY_DECOMPRESSION" stage and accesses are sufficient, but "device lost" was observed with them (2026-12, NVIDIA 621.47, RTX 4070 SUPER)
+    // "MEMORY_DECOMPRESSION" stage and accesses are sufficient, but "device lost" was observed with them (2026-12-23, NVIDIA 621.47, RTX 4070 SUPER)
     memoryBarrier.srcStageMask = VK_PIPELINE_STAGE_2_COPY_BIT;
     memoryBarrier.srcAccessMask = VK_ACCESS_2_TRANSFER_WRITE_BIT;
     memoryBarrier.dstStageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
