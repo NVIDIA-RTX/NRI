@@ -150,8 +150,8 @@ NRI_INLINE Result QueueVal::BindSparseMemory(const BindSparseMemoryDesc& bindSpa
 
             NRI_RETURN_ON_FAILURE(&m_Device, (region.x < mipWidth) && (region.y < mipHeight) && (region.z < mipDepth), Result::INVALID_ARGUMENT, "'textures[%u].region' is out of bounds", i);
 
-            Dim_t width = region.width == WHOLE_SIZE ? mipWidth - region.x : region.width;
-            Dim_t height = region.height == WHOLE_SIZE ? mipHeight - region.y : region.height;
+            Dim_t width = region.width == WHOLE_SIZE ? mipWidth - region.x : GetRegionDimension(deviceDesc.graphicsAPI, textureDesc, region, 0);
+            Dim_t height = region.height == WHOLE_SIZE ? mipHeight - region.y : GetRegionDimension(deviceDesc.graphicsAPI, textureDesc, region, 1);
             Dim_t depth = region.depth == WHOLE_SIZE ? mipDepth - region.z : region.depth;
             Dim_t tileWidth = textureSparseDesc.tileWidth;
             Dim_t tileHeight = textureSparseDesc.tileHeight;

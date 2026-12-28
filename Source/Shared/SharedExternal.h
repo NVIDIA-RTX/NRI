@@ -674,6 +674,29 @@ static inline Dim_t GetDimension(GraphicsAPI api, const TextureDesc& textureDesc
     return dim;
 }
 
+// A region of a compressed format can end at the mip edge inside a block: it's the only valid size in VK, but D3D and WGPU need the entire last block
+static inline Dim_t GetRegionDimension(GraphicsAPI api, const TextureDesc& textureDesc, const TextureRegionDesc& region, Dim_t dimensionIndex) {
+    assert(dimensionIndex < 3);
+
+    Dim_t offset = region.z;
+    Dim_t size = region.depth;
+    if (dimensionIndex == 0) {
+        offset = region.x;
+        size = region.width;
+    } else if (dimensionIndex == 1) {
+        offset = region.y;
+        size = region.height;
+    }
+
+    Dim_t mipSize = GetDimension(api, textureDesc, dimensionIndex, region.mipOffset);
+    if (size == WHOLE_SIZE)
+        return mipSize;
+
+    bool isMipEdge = offset + size == GetDimension(GraphicsAPI::VK, textureDesc, dimensionIndex, region.mipOffset); // not aligned to blocks
+
+    return (isMipEdge && GetFormatProps(textureDesc.format).isCompressed) ? (Dim_t)(mipSize - offset) : size;
+}
+
 static inline void GetPlaneLayout(Format format, PlaneBits planes, uint32_t& stride, uint32_t& blockWidth, uint32_t& blockHeight) {
     stride = GetFormatProps(format).stride;
     blockWidth = GetFormatProps(format).blockWidth;

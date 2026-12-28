@@ -1646,9 +1646,9 @@ NRI_INLINE void CommandBufferD3D12::CopyTexture(Texture& dstTexture, const Textu
         srcTextureCopyLocation.SubresourceIndex = GetSubresourceIndex(srcRegion->layerOffset, srcDesc.layerNum, srcRegion->mipOffset, srcDesc.mipNum, srcRegion->planes);
 
         uint32_t planeDivisor = GetPlaneDivisor(srcDesc.format, srcRegion->planes);
-        uint32_t w = srcRegion->width == WHOLE_SIZE ? (src.GetSize(0, srcRegion->mipOffset) + planeDivisor - 1) / planeDivisor : srcRegion->width;
-        uint32_t h = srcRegion->height == WHOLE_SIZE ? (src.GetSize(1, srcRegion->mipOffset) + planeDivisor - 1) / planeDivisor : srcRegion->height;
-        uint32_t d = srcRegion->depth == WHOLE_SIZE ? src.GetSize(2, srcRegion->mipOffset) : srcRegion->depth;
+        uint32_t w = srcRegion->width == WHOLE_SIZE ? (src.GetSize(0, srcRegion->mipOffset) + planeDivisor - 1) / planeDivisor : src.GetRegionSize(0, *srcRegion);
+        uint32_t h = srcRegion->height == WHOLE_SIZE ? (src.GetSize(1, srcRegion->mipOffset) + planeDivisor - 1) / planeDivisor : src.GetRegionSize(1, *srcRegion);
+        uint32_t d = src.GetRegionSize(2, *srcRegion);
 
         D3D12_BOX srcBox = {
             srcRegion->x,
@@ -1672,9 +1672,9 @@ NRI_INLINE void CommandBufferD3D12::UploadBufferToTexture(Texture& dstTexture, c
 
     uint32_t planeDivisor = GetPlaneDivisor(dstDesc.format, dstRegion.planes);
     uint32_t size[3] = {
-        (dstRegion.width == WHOLE_SIZE ? dst.GetSize(0, dstRegion.mipOffset) : dstRegion.width) / planeDivisor,
-        (dstRegion.height == WHOLE_SIZE ? dst.GetSize(1, dstRegion.mipOffset) : dstRegion.height) / planeDivisor,
-        dstRegion.depth == WHOLE_SIZE ? dst.GetSize(2, dstRegion.mipOffset) : dstRegion.depth,
+        dst.GetRegionSize(0, dstRegion) / planeDivisor,
+        dst.GetRegionSize(1, dstRegion) / planeDivisor,
+        dst.GetRegionSize(2, dstRegion),
     };
     uint32_t x = dstRegion.x / planeDivisor;
     uint32_t y = dstRegion.y / planeDivisor;
@@ -1700,9 +1700,9 @@ NRI_INLINE void CommandBufferD3D12::ReadbackTextureToBuffer(Buffer& dstBuffer, c
     srcTextureCopyLocation.SubresourceIndex = GetSubresourceIndex(srcRegion.layerOffset, srcDesc.layerNum, srcRegion.mipOffset, srcDesc.mipNum, srcRegion.planes);
 
     uint32_t planeDivisor = GetPlaneDivisor(srcDesc.format, srcRegion.planes);
-    uint32_t w = (srcRegion.width == WHOLE_SIZE ? src.GetSize(0, srcRegion.mipOffset) : srcRegion.width) / planeDivisor;
-    uint32_t h = (srcRegion.height == WHOLE_SIZE ? src.GetSize(1, srcRegion.mipOffset) : srcRegion.height) / planeDivisor;
-    uint32_t d = srcRegion.depth == WHOLE_SIZE ? src.GetSize(2, srcRegion.mipOffset) : srcRegion.depth;
+    uint32_t w = src.GetRegionSize(0, srcRegion) / planeDivisor;
+    uint32_t h = src.GetRegionSize(1, srcRegion) / planeDivisor;
+    uint32_t d = src.GetRegionSize(2, srcRegion);
     uint32_t x = srcRegion.x / planeDivisor;
     uint32_t y = srcRegion.y / planeDivisor;
 

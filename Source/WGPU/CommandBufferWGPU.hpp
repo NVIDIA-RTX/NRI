@@ -238,8 +238,8 @@ static void FillTexelCopyTexture(WGPUTexelCopyTextureInfo& out, const TextureWGP
 
 static WGPUExtent3D GetCopySize(const TextureDesc& textureDesc, const TextureRegionDesc& region) {
     WGPUExtent3D size = {};
-    size.width = region.width == WHOLE_SIZE ? GetDimension(GraphicsAPI::WGPU, textureDesc, 0, region.mipOffset) : region.width;
-    size.height = region.height == WHOLE_SIZE ? GetDimension(GraphicsAPI::WGPU, textureDesc, 1, region.mipOffset) : region.height;
+    size.width = GetRegionDimension(GraphicsAPI::WGPU, textureDesc, region, 0);
+    size.height = GetRegionDimension(GraphicsAPI::WGPU, textureDesc, region, 1);
     if (textureDesc.type == TextureType::TEXTURE_3D)
         size.depthOrArrayLayers = region.depth == WHOLE_SIZE ? (uint32_t)GetDimension(GraphicsAPI::WGPU, textureDesc, 2, region.mipOffset) : (uint32_t)GetCountOrOne(region.depth);
     else
