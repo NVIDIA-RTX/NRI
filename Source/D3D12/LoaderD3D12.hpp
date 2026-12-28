@@ -20,13 +20,8 @@ static inline DSTORAGE_PRIORITY GetLoaderPriority(LoaderPriority priority) {
 
 // DirectStorage releases its decompression resources if there are no more queues, but doesn't wait for their initialization on the GPU. A decompression request can be completed only after it.
 // Other loaders must not exist: their requests can occupy the process-wide staging buffer until "UpdateLoader" or "DecompressLoaderRequest"
-static inline void WaitForDecompressionInitialization(DeviceD3D12& device, IDStorageQueue2& loaderQueue) {
+static inline void WaitForDecompressionInitialization(DeviceD3D12& device) {
     if (FAILED(device->GetDeviceRemovedReason()))
-        return;
-
-    // Nothing to wait for without decompression on the GPU. Also the request never completes, if the application has disabled built-in decompression on the CPU too
-    constexpr uint32_t gpuBits = DSTORAGE_COMPRESSION_SUPPORT_GPU_OPTIMIZED | DSTORAGE_COMPRESSION_SUPPORT_GPU_FALLBACK;
-    if (!(loaderQueue.GetCompressionSupport(DSTORAGE_COMPRESSION_FORMAT_GDEFLATE) & gpuBits))
         return;
 
     D3D12_HEAP_PROPERTIES heapProps = {};
@@ -55,9 +50,16 @@ static inline void WaitForDecompressionInitialization(DeviceD3D12& device, IDSto
     queueDesc.Priority = DSTORAGE_PRIORITY_NORMAL;
     queueDesc.Device = device.GetNativeObject();
 
-    ComPtr<IDStorageQueue> queue;
+    ComPtr<IDStorageQueue2> queue;
     hr = device.GetDirectStorageFactory()->CreateQueue(&queueDesc, IID_PPV_ARGS(&queue));
     NRI_RETURN_VOID_ON_BAD_HRESULT(&device, hr, "IDStorageFactory::CreateQueue");
+
+    // Nothing to wait for without decompression on the GPU. Also the request never completes, if the application has disabled built-in decompression on the CPU too
+    constexpr uint32_t gpuBits = DSTORAGE_COMPRESSION_SUPPORT_GPU_OPTIMIZED | DSTORAGE_COMPRESSION_SUPPORT_GPU_FALLBACK;
+    if (!(queue->GetCompressionSupport(DSTORAGE_COMPRESSION_FORMAT_GDEFLATE) & gpuBits)) {
+        queue->Close();
+        return;
+    }
 
     DSTORAGE_REQUEST request = {};
     request.Options.CompressionFormat = DSTORAGE_COMPRESSION_FORMAT_GDEFLATE;
@@ -106,8 +108,10 @@ LoaderD3D12::~LoaderD3D12() {
         if (m_IsCustomDecompression)
             DirectStorageExt::customLoaderNum--;
 
-        if (--DirectStorageExt::loaderNum == 0)
-            WaitForDecompressionInitialization(m_Device, *m_Queue);
+        if (--DirectStorageExt::loaderNum == 0 && DirectStorageExt::isDecompressionInitialized) {
+            WaitForDecompressionInitialization(m_Device);
+            DirectStorageExt::isDecompressionInitialized = false;
+        }
 
         // Released under the lock, because the staging buffer can't be changed if there are queues
         m_Queue->Close();
@@ -131,16 +135,17 @@ Result LoaderD3D12::Create(const LoaderDesc& loaderDesc) {
     // Any batch must fit, otherwise enqueuing waits for free entries: each request needs a status, the rest is for signals
     static_assert(2 * LOADER_REQUEST_MAX_NUM + DSTORAGE_MIN_QUEUE_CAPACITY <= DSTORAGE_MAX_QUEUE_CAPACITY && LOADER_SIGNAL_FENCE_MAX_NUM < DSTORAGE_MIN_QUEUE_CAPACITY, "Unexpected limits");
 
-    DSTORAGE_QUEUE_DESC queueDesc = {};
+    DSTORAGE_QUEUE_DESC1 queueDesc = {};
     queueDesc.SourceType = loaderDesc.source == LoaderSource::FILE ? DSTORAGE_REQUEST_SOURCE_FILE : DSTORAGE_REQUEST_SOURCE_MEMORY;
     queueDesc.Capacity = (UINT16)(loaderDesc.queuedRequestMaxNum * 2 + DSTORAGE_MIN_QUEUE_CAPACITY);
     queueDesc.Priority = GetLoaderPriority(loaderDesc.priority);
     queueDesc.Device = m_Device.GetNativeObject();
+    queueDesc.CompressionFormat = m_IsCustomDecompression ? LOADER_CUSTOM_GDEFLATE : DSTORAGE_COMPRESSION_FORMAT_GDEFLATE; // memory for decompression on the GPU is allocated only if needed
 
     { // The size of the staging buffer is process-wide, can't be queried and can't be changed if there are queues or open files
         std::lock_guard<std::mutex> lock(DirectStorageExt::processMutex);
 
-        // Loaders decompress requests of each other
+        // Loaders decompress requests of each other. Checked here, because the state is process-wide
         bool isCompatible = !m_IsCustomDecompression || !DirectStorageExt::customLoaderNum || DirectStorageExt::isManualDecompression == m_IsManualDecompression;
         NRI_RETURN_ON_FAILURE(&m_Device, isCompatible, Result::INVALID_ARGUMENT, "'enableManualDecompression' must be the same for all loaders in the process using 'LoaderDecompression::CPU'");
 
@@ -160,14 +165,15 @@ Result LoaderD3D12::Create(const LoaderDesc& loaderDesc) {
             }
         }
 
-        HRESULT hr = factory->CreateQueue(&queueDesc, IID_PPV_ARGS(&m_Queue));
-        NRI_RETURN_ON_BAD_HRESULT(&m_Device, hr, "IDStorageFactory::CreateQueue");
+        HRESULT hr = factory->CreateQueue1(&queueDesc, IID_PPV_ARGS(&m_Queue));
+        NRI_RETURN_ON_BAD_HRESULT(&m_Device, hr, "IDStorageFactory1::CreateQueue1");
 
         DirectStorageExt::loaderNum++;
         if (m_IsCustomDecompression) {
             DirectStorageExt::customLoaderNum++;
             DirectStorageExt::isManualDecompression = m_IsManualDecompression;
-        }
+        } else
+            DirectStorageExt::isDecompressionInitialized = true;
 
         m_Props.stagingBufferSize = stagingBufferSize;
         m_Props.queuedRequestMaxNum = loaderDesc.queuedRequestMaxNum;
@@ -197,7 +203,7 @@ Result LoaderD3D12::Create(const LoaderDesc& loaderDesc) {
             NRI_REPORT_WARNING(&m_Device, "Decompression on the GPU is not supported, falling back to the CPU");
     }
 
-    NRI_REPORT_INFO(&m_Device, "Loader: decompression path is '%s'", GetLoaderDecompressionPathName(m_DecompressionPath));
+    NRI_REPORT_INFO(&m_Device, "Loader: decompression path is '%s'", GetLoaderDecompressionPathName(GetDecompressionPath(LoaderCompression::GDEFLATE, LoaderDestination::BUFFER)));
 
     return Result::SUCCESS;
 }
@@ -327,7 +333,10 @@ NRI_INLINE void LoaderD3D12::GetProps(LoaderProps& loaderProps) const {
     loaderProps = m_Props;
 }
 
-NRI_INLINE void LoaderD3D12::GetBatchProps(LoaderBatch loaderBatch, LoaderBatchProps& loaderBatchProps) const {
+NRI_INLINE void LoaderD3D12::GetBatchProps(LoaderBatch loaderBatch, LoaderBatchProps& loaderBatchProps) {
+    Result result = CompleteRequests(); // a failure is returned by other functions
+    MaybeUnused(result);
+
     loaderBatchProps = m_Batches[loaderBatch % m_Batches.size()].props;
 }
 

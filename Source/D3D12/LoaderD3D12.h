@@ -64,7 +64,7 @@ struct LoaderD3D12 final : public DebugNameBase {
 
     void Cancel(uint64_t mask, uint64_t value);
     void GetProps(LoaderProps& loaderProps) const;
-    void GetBatchProps(LoaderBatch loaderBatch, LoaderBatchProps& loaderBatchProps) const;
+    void GetBatchProps(LoaderBatch loaderBatch, LoaderBatchProps& loaderBatchProps);
     bool DecompressRequest();
     Result Update();
     Result SubmitBatch(const LoaderBatchDesc& loaderBatchDesc, LoaderBatch& loaderBatch);

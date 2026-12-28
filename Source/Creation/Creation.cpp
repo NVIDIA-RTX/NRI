@@ -1376,7 +1376,7 @@ NRI_API Format NRI_CALL nriGetSupportedDepthFormat(const CoreInterface& coreInte
 
 NRI_API uint64_t NRI_CALL nriGetLoaderTextureDataLayout(const TextureDesc& textureDesc, Dim_t mipOffset, Dim_t mipNum, TextureDataLayoutDesc* dataLayouts) {
     const TextureDesc desc = FixTextureDesc(textureDesc);
-    if (mipOffset >= desc.mipNum || mipNum > desc.mipNum - mipOffset)
+    if (mipOffset >= desc.mipNum || mipNum > desc.mipNum - mipOffset || !IsLoaderFormatSupported(desc.format))
         return 0;
 
     LoaderRequestDesc requestDesc = {};

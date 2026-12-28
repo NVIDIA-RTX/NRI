@@ -6,7 +6,7 @@ NRI_INLINE void LoaderVal::GetProps(LoaderProps& loaderProps) const {
     loaderProps = m_Props;
 }
 
-NRI_INLINE void LoaderVal::GetBatchProps(LoaderBatch loaderBatch, LoaderBatchProps& loaderBatchProps) const {
+NRI_INLINE void LoaderVal::GetBatchProps(LoaderBatch loaderBatch, LoaderBatchProps& loaderBatchProps) {
     loaderBatchProps = {};
 
     NRI_RETURN_ON_FAILURE(&m_Device, loaderBatch && loaderBatch <= m_LastBatch, ReturnVoid(), "'loaderBatch' is not returned by 'SubmitLoaderBatch'");
@@ -37,9 +37,7 @@ Result LoaderVal::ValidateTextureDestination(const LoaderRequestDesc& requestDes
     const FormatProps& formatProps = GetFormatProps(textureDesc.format);
     NRI_RETURN_ON_FAILURE(&m_Device, textureDesc.sampleNum == 1, Result::INVALID_ARGUMENT, "'requests[%u]': destination texture is multisampled", i);
 
-    // No depth-stencil, video and RGB32 formats
-    bool isFormatSupported = !formatProps.isDepth && !formatProps.isStencil && (formatProps.blockWidth == 1 || formatProps.isCompressed) && formatProps.stride != 12;
-    NRI_RETURN_ON_FAILURE(&m_Device, isFormatSupported, Result::INVALID_ARGUMENT, "'requests[%u]': format '%s' is not supported", i, formatProps.name);
+    NRI_RETURN_ON_FAILURE(&m_Device, IsLoaderFormatSupported(textureDesc.format), Result::INVALID_ARGUMENT, "'requests[%u]': format '%s' is not supported", i, formatProps.name);
 
     TextureSparseDesc textureSparseDesc = {};
     if (isMips) {

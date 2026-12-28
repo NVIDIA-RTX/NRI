@@ -27,6 +27,7 @@ constexpr uint32_t LOADER_FENCE_SEARCH_MAX_NUM = 16;
 constexpr uint32_t LOADER_TILE_SIZE = 65536;           // "GDEFLATE"
 constexpr uint32_t LOADER_READ_ALIGNMENT = 4096;       // unbuffered reads
 constexpr uint32_t LOADER_READ_MAX_SIZE = 1024 * 1024; // of merged requests
+constexpr uint32_t LOADER_READ_RESERVE = 64;           // 1/64 of the staging buffer size, "GDEFLATE" adds ~0.2% if data can't be compressed
 constexpr uint32_t LOADER_DISPATCH_MAX_NUM = 1024;     // thread groups
 constexpr uint32_t LOADER_TILE_STEP_MAX_NUM = 1 << 16; // valid tiles need less than 25K, limits the time spent on corrupted data
 constexpr uint32_t LOADER_STAGING_BUFFER_SIZE = 32 * 1024 * 1024;
@@ -252,7 +253,7 @@ struct LoaderImpl : public DebugNameBase {
 
     void Cancel(uint64_t mask, uint64_t value);
     void GetProps(LoaderProps& loaderProps) const;
-    void GetBatchProps(LoaderBatch loaderBatch, LoaderBatchProps& loaderBatchProps) const;
+    void GetBatchProps(LoaderBatch loaderBatch, LoaderBatchProps& loaderBatchProps);
     bool DecompressRequest();
     Result Update();
     Result SubmitBatch(const LoaderBatchDesc& loaderBatchDesc, LoaderBatch& loaderBatch);

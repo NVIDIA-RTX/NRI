@@ -1000,7 +1000,7 @@ static Result NRI_CALL GetLoaderBatchResult(Loader& loader, LoaderBatch loaderBa
     return ((LoaderD3D12&)loader).GetBatchResult(loaderBatch);
 }
 
-static void NRI_CALL GetLoaderBatchProps(const Loader& loader, LoaderBatch loaderBatch, LoaderBatchProps& loaderBatchProps) {
+static void NRI_CALL GetLoaderBatchProps(Loader& loader, LoaderBatch loaderBatch, LoaderBatchProps& loaderBatchProps) {
     ((LoaderD3D12&)loader).GetBatchProps(loaderBatch, loaderBatchProps);
 }
 

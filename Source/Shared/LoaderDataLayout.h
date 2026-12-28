@@ -12,6 +12,13 @@ struct LoaderTextureCopy {
     TextureDataLayoutDesc dataLayout;
 };
 
+// Depth-stencil, video and RGB32 formats are not supported
+static inline bool IsLoaderFormatSupported(Format format) {
+    const FormatProps& formatProps = GetFormatProps(format);
+
+    return !formatProps.isDepth && !formatProps.isStencil && (formatProps.blockWidth == 1 || formatProps.isCompressed) && formatProps.stride != 12;
+}
+
 // D3D and WGPU need sizes aligned to blocks, VK needs sizes clamped to the mip edge
 static inline void ResolveLoaderTextureRegion(GraphicsAPI api, const TextureDesc& textureDesc, TextureRegionDesc& region) {
     const FormatProps& formatProps = GetFormatProps(textureDesc.format);
@@ -92,12 +99,17 @@ static inline uint64_t ForEachLoaderTextureCopy(GraphicsAPI api, const TextureDe
 
         copy.dataLayout.offset = Align(size, (uint64_t)LOADER_PLACEMENT_ALIGNMENT);
         copy.dataLayout.rowPitch = Align((uint32_t)rowSize, LOADER_ROW_ALIGNMENT);
-        copy.dataLayout.slicePitch = copy.dataLayout.rowPitch * rowNum;
+
+        uint64_t slicePitch = uint64_t(copy.dataLayout.rowPitch) * rowNum;
+        if (slicePitch > UINT32_MAX)
+            return 0;
+
+        copy.dataLayout.slicePitch = (uint32_t)slicePitch;
 
         func(copy);
 
         // The last row is not padded
-        size = copy.dataLayout.offset + uint64_t(copy.dataLayout.slicePitch) * copy.region.depth - copy.dataLayout.rowPitch + rowSize;
+        size = copy.dataLayout.offset + slicePitch * copy.region.depth - copy.dataLayout.rowPitch + rowSize;
     }
 
     return size;

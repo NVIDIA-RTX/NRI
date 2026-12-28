@@ -72,14 +72,14 @@ Result LoaderVK::CmdDecompress(CommandBuffer& commandBuffer) {
 
     CmdCopyInput(commandBuffer);
 
-    // "MEMORY_DECOMPRESSION" stage and accesses are sufficient, but the NVIDIA driver doesn't wait for copies in this case, which leads to a "device lost"
+    // "MEMORY_DECOMPRESSION" stage and accesses are sufficient, but "device lost" was observed with them (2026-12, NVIDIA 621.47, RTX 4070 SUPER)
     memoryBarrier.srcStageMask = VK_PIPELINE_STAGE_2_COPY_BIT;
     memoryBarrier.srcAccessMask = VK_ACCESS_2_TRANSFER_WRITE_BIT;
     memoryBarrier.dstStageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
     memoryBarrier.dstAccessMask = VK_ACCESS_2_MEMORY_READ_BIT | VK_ACCESS_2_MEMORY_WRITE_BIT;
     vk.CmdPipelineBarrier2(handle, &dependencyInfo);
 
-    // "vkCmdDecompressMemoryEXT" is 5-6x slower on NVIDIA
+    // Was faster than "vkCmdDecompressMemoryEXT" (2026-12-28, NVIDIA 621.47)
     VkDeviceAddress regionsAddress = ((BufferVK*)m_DecompressionRegionBuffer)->GetDeviceAddress() + regionsOffset;
     vk.CmdDecompressMemoryIndirectCountEXT(handle, VK_MEMORY_DECOMPRESSION_METHOD_GDEFLATE_1_0_BIT_EXT, regionsAddress + sizeof(VkDecompressMemoryRegionEXT), regionsAddress, regionNum, sizeof(VkDecompressMemoryRegionEXT));
 

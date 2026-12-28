@@ -1009,8 +1009,11 @@ static void NRI_CALL GetLoaderProps(const Loader&, LoaderProps& loaderProps) {
     loaderProps.queuedRequestMaxNum = 4032;
 }
 
-static LoaderDecompressionPath NRI_CALL GetLoaderDecompressionPath(const Loader&, LoaderCompression compression, LoaderDestination, const TextureDesc*) {
-    return compression == LoaderCompression::NONE ? LoaderDecompressionPath::NONE : LoaderDecompressionPath::GPU_DRIVER;
+static LoaderDecompressionPath NRI_CALL GetLoaderDecompressionPath(const Loader&, LoaderCompression compression, LoaderDestination dstType, const TextureDesc*) {
+    if (compression == LoaderCompression::NONE)
+        return LoaderDecompressionPath::NONE;
+
+    return dstType == LoaderDestination::HOST_MEMORY ? LoaderDecompressionPath::CPU : LoaderDecompressionPath::GPU_DRIVER;
 }
 
 static Result NRI_CALL SubmitLoaderBatch(Loader&, const LoaderBatchDesc&, LoaderBatch& loaderBatch) {
@@ -1031,7 +1034,7 @@ static Result NRI_CALL GetLoaderBatchResult(Loader&, LoaderBatch) {
     return Result::SUCCESS;
 }
 
-static void NRI_CALL GetLoaderBatchProps(const Loader&, LoaderBatch, LoaderBatchProps& loaderBatchProps) {
+static void NRI_CALL GetLoaderBatchProps(Loader&, LoaderBatch, LoaderBatchProps& loaderBatchProps) {
     loaderBatchProps = {};
 }
 

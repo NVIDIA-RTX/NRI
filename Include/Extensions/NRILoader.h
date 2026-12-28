@@ -19,7 +19,7 @@ D3D12: DirectStorage is process-wide, i.e. shared by all loaders on all devices:
 - "LoaderDecompression::CPU" is a custom format processed by loaders: such loaders decompress requests of each other in "UpdateLoader" or "DecompressLoaderRequest", which must be called even if only other loaders are in use, because loaders without "LoaderDecompression::CPU" can't do it
 - the application can use DirectStorage too, but it must not call "SetStagingBufferSize", must not use the "custom decompression queue" and must release the factory before "nriDestroyDevice", because it holds the device
 - several devices: DirectStorage 1.4 can crash if the first loader of a device is created while another device is loading. Create a loader for each device in advance and keep it until loading on other devices is finished
-- "OBJECT_ACCESSED_WHILE_STILL_IN_USE" debug layer message is falsely reported for queues of DirectStorage, only these messages are ignored (without the Agility SDK the message gets disabled for the device by the first loader)
+- "OBJECT_ACCESSED_WHILE_STILL_IN_USE" debug layer message is falsely reported for queues of DirectStorage. If "enableGraphicsAPIValidation" is set, only these messages are ignored (without the Agility SDK the message gets disabled for the device by the first loader). If the application configures the debug layer itself, it should ignore them too
 
 Usage:
 - create a "Loader" and open files with "OpenLoaderFile"
@@ -38,8 +38,12 @@ Lifetime:
 - files, "srcData", destinations and "waitFence" must be valid until the batch completes, "signalFences" - until they are signaled, which can happen slightly later
 
 Performance (except D3D12):
-- "UpdateLoader" processes up to "stagingBufferSize" bytes, i.e. it's the maximum size of data loaded per call. Memory gets reused only when the GPU has finished copying, i.e. throughput is "stagingBufferSize / (time between calls + GPU latency)": increase the size or use an "async compute" queue if it's not enough
-- a request is decompressed on the CPU by a single thread: requests of 1-8 MB work well
+- "UpdateLoader" processes up to "stagingBufferSize" bytes, i.e. it's the maximum size of data loaded per call (before decompression, if it's done on the GPU). Memory gets reused only when the GPU has finished copying, i.e. throughput is "stagingBufferSize / (time between calls + GPU latency)": increase the size or use an "async compute" queue if it's not enough
+- a request is decompressed on the CPU by a single thread: requests of 1-8 MB work well. Use "enableManualDecompression" if the thread calling "UpdateLoader" is frame-sensitive, otherwise a call can take tens of milliseconds
+- pending requests share "stagingBufferSize", i.e. several threads are busy only if several requests fit into it
+- keep enough requests pending to cover the time between "UpdateLoader" calls: small requests, a few pending requests and rare calls limit throughput together
+- each signaled fence has a cost on the host: signal one fence with increasing values instead of a fence per batch
+- use "LoaderCompression::NONE" for data, which can't be compressed
 - use "LoaderDecompression::CPU" if there is nothing to decompress on the GPU: it saves GPU memory (2x "stagingBufferSize")
 
 Destinations:
@@ -191,6 +195,7 @@ NriStruct(LoaderBatchProps) {
 };
 
 // Returns the exact size of data needed by "TEXTURE_MIPS" and the layout of each mip (optional). Can be used offline, because it doesn't need a device and is the same for all GAPIs
+// Returns 0 if mips are out of bounds, the format is not supported or "slicePitch" exceeds 32 bits
 // "TEXTURE_REGION" needs the same data as "TEXTURE_MIPS" for a texture with 1 mip and dimensions of the region
 NRI_API uint64_t NRI_CALL nriGetLoaderTextureDataLayout(const NriRef(TextureDesc) textureDesc, Nri(Dim_t) mipOffset, Nri(Dim_t) mipNum, NriOptional NriPtr(TextureDataLayoutDesc) dataLayouts);
 
@@ -212,6 +217,7 @@ NriStruct(LoaderInterface) {
     void                            (NRI_CALL *GetLoaderProps)              (const NriRef(Loader) loader, NriOut NriRef(LoaderProps) loaderProps);
 
     // How requests are decompressed, "CPU_MANUAL" means that "DecompressLoaderRequest" is needed. "textureDesc" is needed only for textures ("type" and "format" are used)
+    // D3D11: the CPU can be used for textures instead of "GPU_SHADER", if resources can't be created ("WARNING" is reported)
     Nri(LoaderDecompressionPath)    (NRI_CALL *GetLoaderDecompressionPath)  (const NriRef(Loader) loader, Nri(LoaderCompression) compression, Nri(LoaderDestination) dstType, NriOptional const NriPtr(TextureDesc) textureDesc);
 
     // Starts loading, can read files synchronously (see "UpdateLoader"). If "queuedRequestMaxNum" gets exceeded, nothing is submitted and "NOT_READY" is returned: call "UpdateLoader" and try again
@@ -230,7 +236,7 @@ NriStruct(LoaderInterface) {
     // "SUCCESS" doesn't mean that all destinations are valid if there are canceled requests: use "GetLoaderBatchProps" for completed batches
     // Can be used only for the last "queuedRequestMaxNum" submitted batches, results of older ones are lost
     Nri(Result)                     (NRI_CALL *GetLoaderBatchResult)        (NriRef(Loader) loader, Nri(LoaderBatch) loaderBatch);
-    void                            (NRI_CALL *GetLoaderBatchProps)         (const NriRef(Loader) loader, Nri(LoaderBatch) loaderBatch, NriOut NriRef(LoaderBatchProps) loaderBatchProps);
+    void                            (NRI_CALL *GetLoaderBatchProps)         (NriRef(Loader) loader, Nri(LoaderBatch) loaderBatch, NriOut NriRef(LoaderBatchProps) loaderBatchProps);
 
     // Cancels pending requests, if "(cancellationTag & mask) == value". A canceled request is not a failure, but its destination is undefined
     void                            (NRI_CALL *CancelLoaderRequests)        (NriRef(Loader) loader, uint64_t mask, uint64_t value);

@@ -44,8 +44,8 @@ Result LoaderFileImpl::Create(const char* path) {
 
     m_Size = size.QuadPart;
 
-    // Reads are up to 2x cheaper for the host without file system filters. It's not an error if the OS, the drive or a filter doesn't support this
-#        ifdef FSCTL_MANAGE_BYPASS_IO // Windows 11 SDK
+    // Reads are cheaper for the host without file system filters. It's not an error if the OS, the drive or a filter doesn't support this
+#        ifdef FS_BPIO_OUTPUT_ENABLE_SIZE // Windows 11 SDK ("FSCTL_MANAGE_BYPASS_IO" is not enough: SDK 20348 has it without the structs)
     FS_BPIO_INPUT bypassInput = {};
     bypassInput.Operation = FS_BPIO_OP_ENABLE;
 
@@ -593,8 +593,9 @@ Result LoaderImpl::Create(const LoaderDesc& loaderDesc) {
         m_Batches.emplace_back(((DeviceBase&)m_Device).GetStdAllocator());
 
     if (loaderDesc.source == LoaderSource::FILE) {
-        // Alignment of an unaligned request can add up to 2 blocks
-        m_ReadRing.size = size + 2 * LOADER_READ_ALIGNMENT;
+        // Alignment of an unaligned request can add up to 2 blocks. Data gets slightly bigger, if it can't be compressed: with the additional space
+        // requests, which fit into the staging buffer together, can be read (and decompressed by several threads) together too
+        m_ReadRing.size = AlignDown(size + size / LOADER_READ_RESERVE + LOADER_READ_ALIGNMENT - 1, LOADER_READ_ALIGNMENT) + 4 * LOADER_READ_ALIGNMENT;
         m_ReadBuffer = (uint8_t*)allocationCallbacks.Allocate(allocationCallbacks.userArg, (size_t)m_ReadRing.size, LOADER_READ_ALIGNMENT);
         if (!m_ReadBuffer)
             return Result::OUT_OF_MEMORY;
@@ -642,7 +643,7 @@ Result LoaderImpl::Create(const LoaderDesc& loaderDesc) {
             return Result::OUT_OF_MEMORY;
     }
 
-    NRI_REPORT_INFO(&deviceBase, "Loader: decompression path is '%s'", GetLoaderDecompressionPathName(m_DecompressionPath));
+    NRI_REPORT_INFO(&deviceBase, "Loader: decompression path is '%s'", GetLoaderDecompressionPathName(GetDecompressionPath(LoaderCompression::GDEFLATE, LoaderDestination::BUFFER, nullptr)));
 
     return Result::SUCCESS;
 }
@@ -815,7 +816,10 @@ void LoaderImpl::GetProps(LoaderProps& loaderProps) const {
     loaderProps.queuedRequestMaxNum = m_Desc.queuedRequestMaxNum;
 }
 
-void LoaderImpl::GetBatchProps(LoaderBatch loaderBatch, LoaderBatchProps& loaderBatchProps) const {
+void LoaderImpl::GetBatchProps(LoaderBatch loaderBatch, LoaderBatchProps& loaderBatchProps) {
+    Result result = CompleteSubmissions(); // a failure is returned by other functions
+    MaybeUnused(result);
+
     loaderBatchProps = m_Batches[loaderBatch % m_Batches.size()].props;
 }
 
@@ -1477,7 +1481,6 @@ Result LoaderImpl::StageTileDescs(LoaderConstants& constants) {
 Result LoaderImpl::CmdDecompress(CommandBuffer& commandBuffer) {
     constexpr AccessStage copySource = {AccessBits::COPY_SOURCE, StageBits::COPY};
     constexpr AccessStage copyDestination = {AccessBits::COPY_DESTINATION, StageBits::COPY};
-    constexpr AccessStage clearStorage = {AccessBits::CLEAR_STORAGE, StageBits::CLEAR_STORAGE};
     constexpr AccessStage storage = {AccessBits::SHADER_RESOURCE_STORAGE, StageBits::COMPUTE_SHADER};
 
     LoaderConstants constants = {};
@@ -1492,7 +1495,7 @@ Result LoaderImpl::CmdDecompress(CommandBuffer& commandBuffer) {
         bufferBarriers[0].after = copyDestination;
         bufferBarriers[1].buffer = m_StatusBuffer;
         bufferBarriers[1].before = copySource;
-        bufferBarriers[1].after = clearStorage;
+        bufferBarriers[1].after = copyDestination; // "CmdZeroBuffer"
 
         BarrierDesc barrierDesc = {};
         barrierDesc.buffers = bufferBarriers.data();
@@ -1510,7 +1513,7 @@ Result LoaderImpl::CmdDecompress(CommandBuffer& commandBuffer) {
         bufferBarriers[0].before = copyDestination;
         bufferBarriers[0].after = storage;
         bufferBarriers[1].buffer = m_StatusBuffer;
-        bufferBarriers[1].before = clearStorage;
+        bufferBarriers[1].before = copyDestination;
         bufferBarriers[1].after = storage;
         bufferBarriers[2].buffer = m_OutputBuffer; // used by the previous submission
         bufferBarriers[2].before = copySource;

@@ -954,6 +954,8 @@ Result DeviceD3D12::Create(const DeviceCreationDesc& desc, const DeviceCreationD
             hr = pInfoQueue->RegisterMessageCallback(MessageCallback, D3D12_MESSAGE_CALLBACK_FLAG_NONE, this, &m_CallbackCookie);
             NRI_RETURN_ON_BAD_HRESULT(this, hr, "ID3D12InfoQueue1::RegisterMessageCallback");
 #endif
+
+            m_AreDebugMessagesConfigured = true;
         }
     }
 
@@ -2444,24 +2446,29 @@ Result DeviceD3D12::CreateDirectStorageFactory() {
 Result DeviceD3D12::DisableFalseDirectStorageErrors() {
     ExclusiveScope lock(m_DirectStorage.lock);
 
+    // Otherwise the debug layer belongs to the application: errors must not be hidden and are not reported by NRI
     ComPtr<ID3D12InfoQueueBest> infoQueue;
-    if (m_DirectStorage.areFalseErrorsDisabled || FAILED(m_Device->QueryInterface(IID_PPV_ARGS(&infoQueue))))
+    if (!m_AreDebugMessagesConfigured || m_DirectStorage.areFalseErrorsDisabled || FAILED(m_Device->QueryInterface(IID_PPV_ARGS(&infoQueue))))
         return Result::SUCCESS;
+
+    HRESULT hr = S_OK;
 
     // Different regions of a buffer are written by the copy queue (uncompressed) and the decompression queue of DirectStorage in parallel, but the debug layer doesn't track regions.
     // The filter can't distinguish queues and avoids breaking into the debugger. The callback ignores it and reports the rest
+#    if NRI_ENABLE_AGILITY_SDK_SUPPORT
+    if (!m_DirectStorage.callbackCookie) {
+        hr = infoQueue->RegisterMessageCallback(DirectStorageMessageCallback, D3D12_MESSAGE_CALLBACK_IGNORE_FILTERS, this, &m_DirectStorage.callbackCookie);
+        NRI_RETURN_ON_BAD_HRESULT(this, hr, "ID3D12InfoQueue1::RegisterMessageCallback");
+    }
+#    endif
+
     D3D12_MESSAGE_ID disableMessageID = D3D12_MESSAGE_ID_OBJECT_ACCESSED_WHILE_STILL_IN_USE;
 
     D3D12_INFO_QUEUE_FILTER filter = {};
     filter.DenyList.pIDList = &disableMessageID;
     filter.DenyList.NumIDs = 1;
-    HRESULT hr = infoQueue->AddStorageFilterEntries(&filter);
+    hr = infoQueue->AddStorageFilterEntries(&filter);
     NRI_RETURN_ON_BAD_HRESULT(this, hr, "ID3D12InfoQueue::AddStorageFilterEntries");
-
-#    if NRI_ENABLE_AGILITY_SDK_SUPPORT
-    hr = infoQueue->RegisterMessageCallback(DirectStorageMessageCallback, D3D12_MESSAGE_CALLBACK_IGNORE_FILTERS, this, &m_DirectStorage.callbackCookie);
-    NRI_RETURN_ON_BAD_HRESULT(this, hr, "ID3D12InfoQueue1::RegisterMessageCallback");
-#    endif
 
     m_DirectStorage.areFalseErrorsDisabled = true;
 

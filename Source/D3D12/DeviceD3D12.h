@@ -226,6 +226,7 @@ private:
     CoreInterface m_iCore = {};
     void* m_CallbackHandle = nullptr;
     DWORD m_CallbackCookie = 0;
+    bool m_AreDebugMessagesConfigured = false;
     uint8_t m_TightAlignmentTier = 0;
     uint8_t m_Version = 0;
     bool m_IsWrapped = false;
