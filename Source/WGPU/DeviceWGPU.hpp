@@ -671,6 +671,8 @@ Result DeviceWGPU::CreateInstanceAndDevice(const DeviceCreationDesc& desc) {
         requiredFeatures[requiredFeatureNum++] = WGPUFeatureName_TextureCompressionETC2;
     if (wgpuAdapterHasFeature(m_Adapter, WGPUFeatureName_TextureCompressionASTC))
         requiredFeatures[requiredFeatureNum++] = WGPUFeatureName_TextureCompressionASTC;
+    if (wgpuAdapterHasFeature(m_Adapter, WGPUFeatureName_DepthClipControl))
+        requiredFeatures[requiredFeatureNum++] = WGPUFeatureName_DepthClipControl;
     if (wgpuAdapterHasFeature(m_Adapter, WGPUFeatureName_IndirectFirstInstance))
         requiredFeatures[requiredFeatureNum++] = WGPUFeatureName_IndirectFirstInstance;
     if (wgpuAdapterHasFeature(m_Adapter, WGPUFeatureName_Depth32FloatStencil8))
