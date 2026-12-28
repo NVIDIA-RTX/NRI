@@ -960,8 +960,36 @@ bool LoaderImpl::CompleteRead(uint64_t requestNum) {
     return true;
 }
 
+void LoaderImpl::QueueManualDecompression(LoaderRequest& request) {
+    ExclusiveScope lock(m_Lock);
+
+    request.decompressionResult = Result::NOT_READY;
+    m_DecompressionRequests[m_QueuedDecompressionNum++ % m_DecompressionRequests.size()] = &request;
+}
+
 // Passes requests to "DecompressRequest"
 void LoaderImpl::StartManualDecompression() {
+    // Requests waiting for "waitFence" don't hold back decompression of next ones
+    LoaderBatch waitingBatch = 0;
+    for (uint64_t i = m_ProcessedRequestNum; i < m_PreparedRequestNum && m_WaitingRequestNum; i++) {
+        LoaderRequest& request = m_Requests[i % m_Requests.size()];
+        if (!request.isWaiting || request.batch == waitingBatch)
+            continue;
+
+        if (!IsWaitFenceReached(request)) {
+            waitingBatch = request.batch;
+            continue;
+        }
+
+        request.isWaiting = false;
+        m_WaitingRequestNum--;
+
+        if (request.isCanceled)
+            request.decompressionResult = Result::SUCCESS;
+        else
+            QueueManualDecompression(request);
+    }
+
     for (; m_PreparedRequestNum < m_StartedRequestNum && CompleteRead(m_PreparedRequestNum); m_PreparedRequestNum++) {
         LoaderRequest& request = m_Requests[m_PreparedRequestNum % m_Requests.size()];
         const LoaderRequestDesc& requestDesc = request.desc;
@@ -969,10 +997,14 @@ void LoaderImpl::StartManualDecompression() {
             continue;
 
         if (requestDesc.dstType == LoaderDestination::HOST_MEMORY) {
-            if (!IsWaitFenceReached(request))
-                break;
-
             request.decompressedData = (uint8_t*)requestDesc.dst.hostMemory.data;
+
+            if (!IsWaitFenceReached(request)) {
+                request.decompressionResult = Result::NOT_READY;
+                request.isWaiting = true;
+                m_WaitingRequestNum++;
+                continue;
+            }
         } else if (m_DecompressionPath == LoaderDecompressionPath::CPU || !IsStaged(requestDesc)) {
             if (!AllocateHostMemory()) {
                 FailDecompression(request, Result::OUT_OF_MEMORY);
@@ -988,10 +1020,7 @@ void LoaderImpl::StartManualDecompression() {
         } else
             continue;
 
-        ExclusiveScope lock(m_Lock);
-
-        request.decompressionResult = Result::NOT_READY;
-        m_DecompressionRequests[m_QueuedDecompressionNum++ % m_DecompressionRequests.size()] = &request;
+        QueueManualDecompression(request);
     }
 }
 

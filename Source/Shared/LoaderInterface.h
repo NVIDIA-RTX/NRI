@@ -185,6 +185,7 @@ struct LoaderRequest {
     Result decompressionResult; // "NOT_READY" - in progress, protected by "m_Lock"
     LoaderRequestState state;
     bool isCanceled;
+    bool isWaiting; // for "waitFence" to start manual decompression
 };
 
 struct LoaderBatchState {
@@ -317,6 +318,7 @@ protected:
 private:
     void StartReads();
     void StartManualDecompression();
+    void QueueManualDecompression(LoaderRequest& request);
     void CheckRead(LoaderRequest& request, int64_t result);
     void CopyOnHost(LoaderRequest& request);
     void FailDecompression(LoaderRequest& request, Result result);
@@ -370,10 +372,11 @@ private:
     // Total number of requests which are...
     uint64_t m_SubmittedRequestNum = 0; // ...submitted by the user
     uint64_t m_StartedRequestNum = 0;   // ...reading or read
-    uint64_t m_PreparedRequestNum = 0;  // ...read and passed to manual decompression, if needed
+    uint64_t m_PreparedRequestNum = 0;  // ...read and passed to manual decompression, if needed (see "m_WaitingRequestNum")
     uint64_t m_ProcessedRequestNum = 0; // ...ready for "Submit"
     uint64_t m_RecordedRequestNum = 0;  // ...submitted to the GPU
     uint64_t m_CompletedRequestNum = 0;
+    uint64_t m_WaitingRequestNum = 0;   // prepared, but waiting for "waitFence" to start manual decompression
 
     // Manual decompression, protected by "m_Lock"
     uint64_t m_QueuedDecompressionNum = 0;

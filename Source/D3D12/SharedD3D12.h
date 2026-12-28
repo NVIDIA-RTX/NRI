@@ -325,7 +325,7 @@ struct DirectStorageExt {
     inline static std::mutex customDecompressionMutex; // "GetRequests1" is not documented as threadsafe
     inline static uint32_t stagingBufferSize = DSTORAGE_STAGING_BUFFER_SIZE_32MB; // can't be queried, the app must not change it
     inline static uint32_t loaderNum = 0;
-    inline static bool isDecompressionInitialized = false; // by a queue with built-in decompression
+    inline static std::vector<ID3D12Device*> decompressionDevices; // used by loaders with built-in decompression, referenced until there are no loaders (not "ComPtr" to avoid releasing at process exit)
     inline static uint32_t customLoaderNum = 0; // using custom decompression
     inline static bool isManualDecompression = false; // of these loaders
 

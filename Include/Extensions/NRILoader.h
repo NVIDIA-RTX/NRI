@@ -9,7 +9,7 @@ Specs:
 - https://docs.vulkan.org/spec/latest/chapters/memory_decompression.html
 
 Implementation:
-- D3D12: DirectStorage ("dstorage.dll" and "dstoragecore.dll" must be placed next to the executable), it uses its own threads and queues ("DStorageSetConfiguration" can be called before the first loader or file to change the number of threads). "DestroyLoader" waits for a tiny request if there are no more loaders in the process
+- D3D12: DirectStorage ("dstorage.dll" and "dstoragecore.dll" must be placed next to the executable), it uses its own threads and queues ("DStorageSetConfiguration" can be called before the first loader or file to change the number of threads). "DestroyLoader" waits for a tiny request per device if there are no more loaders in the process
 - VK: OS file reads; "VK_EXT_memory_decompression", a compute shader or CPU decompression; copies are submitted to "LoaderDesc::queue"
 - WGPU: OS file reads; a compute shader or CPU decompression; copies are submitted to "LoaderDesc::queue"
 - D3D11: OS file reads; a compute shader or CPU decompression; everything is executed in the immediate context, which leaves no compute shader and resources bound. The shader needs tiled resources: the CPU is used for 1D and 3D textures (except "SPARSE_TEXTURE_TILES") and for formats without "FormatSupportBits::SPARSE" ("WARNING" is reported)
@@ -31,6 +31,7 @@ Usage:
 
 Order:
 - requests are processed in the order of submission: a request waiting for "waitFence" holds back all next requests of the loader, i.e. the fence must not depend on them. Use separate loaders for independent streams
+- "waitFence" protects only destinations of its batch: if "enableManualDecompression" is set, data of next batches can be decompressed into "HOST_MEMORY" earlier
 - reading doesn't wait for "waitFence", i.e. a batch can be submitted in advance (e.g. before binding sparse tiles)
 
 Lifetime:
