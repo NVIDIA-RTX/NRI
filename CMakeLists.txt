@@ -510,6 +510,7 @@ set(SHARED_SOURCE
     "Source/Shared/HelperInterface.hpp"
     "Source/Shared/ImguiInterface.h"
     "Source/Shared/ImguiInterface.hpp"
+    "Source/Shared/LoaderDataLayout.h"
     "Source/Shared/LoaderInterface.h"
     "Source/Shared/LoaderInterface.hpp"
     "Source/Shared/Lock.h"

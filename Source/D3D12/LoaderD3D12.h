@@ -41,7 +41,7 @@ struct LoaderRequestD3D12 {
 
 struct LoaderBatchStateD3D12 {
     uint64_t requestEnd;
-    bool isFailed;
+    LoaderBatchProps props;
 };
 
 struct LoaderD3D12 final : public DebugNameBase {
@@ -64,11 +64,12 @@ struct LoaderD3D12 final : public DebugNameBase {
 
     void Cancel(uint64_t mask, uint64_t value);
     void GetProps(LoaderProps& loaderProps) const;
+    void GetBatchProps(LoaderBatch loaderBatch, LoaderBatchProps& loaderBatchProps) const;
     bool DecompressRequest();
     Result Update();
     Result SubmitBatch(const LoaderBatchDesc& loaderBatchDesc, LoaderBatch& loaderBatch);
     Result GetBatchResult(LoaderBatch loaderBatch);
-    LoaderDecompressionPath GetDecompressionPath(LoaderCompression compression) const;
+    LoaderDecompressionPath GetDecompressionPath(LoaderCompression compression, LoaderDestination dstType) const;
 
 private:
     void FillRequest(const LoaderRequestDesc& requestDesc, DSTORAGE_REQUEST& request) const;
@@ -88,6 +89,7 @@ private:
     uint64_t m_CompletedRequestNum = 0;
     LoaderSource m_Source = LoaderSource::FILE;
     LoaderDecompressionPath m_DecompressionPath = LoaderDecompressionPath::CPU;
+    bool m_IsCustomDecompression = false;
     bool m_IsManualDecompression = false;
 };
 

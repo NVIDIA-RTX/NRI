@@ -325,11 +325,14 @@ struct DirectStorageExt {
     inline static std::mutex customDecompressionMutex; // "GetRequests1" is not documented as threadsafe
     inline static uint32_t stagingBufferSize = DSTORAGE_STAGING_BUFFER_SIZE_32MB; // can't be queried, the app must not change it
     inline static uint32_t loaderNum = 0;
+    inline static uint32_t customLoaderNum = 0; // using custom decompression
+    inline static bool isManualDecompression = false; // of these loaders
 
     ComPtr<IDStorageFactory1> factory; // process-wide, created on demand
     DSTORAGE_GETFACTORY getFactory = nullptr;
     nri::Library* library = nullptr;
     nri::Library* coreLibrary = nullptr;
+    DWORD callbackCookie = 0; // lock
     Lock lock;
     bool areFalseErrorsDisabled = false; // lock
 };

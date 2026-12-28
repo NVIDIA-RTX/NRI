@@ -6,10 +6,21 @@ NRI_INLINE void LoaderVal::GetProps(LoaderProps& loaderProps) const {
     loaderProps = m_Props;
 }
 
-NRI_INLINE LoaderDecompressionPath LoaderVal::GetDecompressionPath(LoaderCompression compression) const {
-    NRI_RETURN_ON_FAILURE(&m_Device, compression < LoaderCompression::MAX_NUM, LoaderDecompressionPath::NONE, "'compression' is invalid");
+NRI_INLINE void LoaderVal::GetBatchProps(LoaderBatch loaderBatch, LoaderBatchProps& loaderBatchProps) const {
+    loaderBatchProps = {};
 
-    return m_Device.GetLoaderInterfaceImpl().GetLoaderDecompressionPath(*GetImpl(), compression);
+    NRI_RETURN_ON_FAILURE(&m_Device, loaderBatch && loaderBatch <= m_LastBatch, ReturnVoid(), "'loaderBatch' is not returned by 'SubmitLoaderBatch'");
+    NRI_RETURN_ON_FAILURE(&m_Device, m_LastBatch - loaderBatch < m_Props.queuedRequestMaxNum, ReturnVoid(), "'loaderBatch' is too old, only the last %u batches can be used", m_Props.queuedRequestMaxNum);
+
+    m_Device.GetLoaderInterfaceImpl().GetLoaderBatchProps(*GetImpl(), loaderBatch, loaderBatchProps);
+}
+
+NRI_INLINE LoaderDecompressionPath LoaderVal::GetDecompressionPath(LoaderCompression compression, LoaderDestination dstType, const TextureDesc* textureDesc) const {
+    NRI_RETURN_ON_FAILURE(&m_Device, compression < LoaderCompression::MAX_NUM, LoaderDecompressionPath::NONE, "'compression' is invalid");
+    NRI_RETURN_ON_FAILURE(&m_Device, dstType < LoaderDestination::MAX_NUM, LoaderDecompressionPath::NONE, "'dstType' is invalid");
+    NRI_RETURN_ON_FAILURE(&m_Device, textureDesc || dstType == LoaderDestination::HOST_MEMORY || dstType == LoaderDestination::BUFFER, LoaderDecompressionPath::NONE, "'textureDesc' is NULL");
+
+    return m_Device.GetLoaderInterfaceImpl().GetLoaderDecompressionPath(*GetImpl(), compression, dstType, textureDesc);
 }
 
 Result LoaderVal::ValidateTextureDestination(const LoaderRequestDesc& requestDesc, uint32_t i, uint32_t dataSize) const {
@@ -36,6 +47,13 @@ Result LoaderVal::ValidateTextureDestination(const LoaderRequestDesc& requestDes
         NRI_RETURN_ON_FAILURE(&m_Device, (textureMips.mipOffset < textureDesc.mipNum) && (textureMips.layerOffset < textureDesc.layerNum), Result::INVALID_ARGUMENT, "'requests[%u].dst.textureMips' is out of bounds", i);
 
         NRI_RETURN_ON_FAILURE(&m_Device, textureMips.mipOffset + textureMips.mipNum <= textureDesc.mipNum, Result::INVALID_ARGUMENT, "'requests[%u].dst.textureMips' is out of bounds", i);
+
+        // Native mips are bigger, because D3D12 textures are created with aligned dimensions
+        if (deviceDesc.graphicsAPI == GraphicsAPI::D3D12) {
+            bool isOnlyMip0 = textureMips.mipOffset == 0 && (textureMips.mipNum == 1 || textureDesc.mipNum == 1);
+            bool isAligned = (textureDesc.width % formatProps.blockWidth) == 0 && (textureDesc.height % formatProps.blockHeight) == 0;
+            NRI_RETURN_ON_FAILURE(&m_Device, isOnlyMip0 || isAligned, Result::INVALID_ARGUMENT, "'requests[%u]': 'TEXTURE_MIPS' requires texture dimensions aligned to blocks, use 'TEXTURE_REGION'", i);
+        }
     } else {
         const TextureRegionDesc& region = requestDesc.dst.textureRegion.region;
         NRI_RETURN_ON_FAILURE(&m_Device, (region.mipOffset < textureDesc.mipNum) && (region.layerOffset < textureDesc.layerNum), Result::INVALID_ARGUMENT, "'requests[%u].dst.textureRegion.region' is out of bounds", i);
@@ -128,6 +146,10 @@ Result LoaderVal::ConvertRequest(const LoaderRequestDesc& requestDesc, uint32_t 
             NRI_RETURN_ON_FAILURE(&m_Device, bufferVal.GetMemoryLocation() == MemoryLocation::DEVICE || bufferVal.GetMemoryLocation() == MemoryLocation::MAX_NUM, Result::INVALID_ARGUMENT, "'requests[%u].dst.buffer.buffer' must be in 'MemoryLocation::DEVICE'", i);
             NRI_RETURN_ON_FAILURE(&m_Device, buffer.size == dataSize, Result::INVALID_ARGUMENT, "'requests[%u].dst.buffer.size=%u' must be equal to the size of the data (%u)", i, buffer.size, dataSize);
             NRI_RETURN_ON_FAILURE(&m_Device, buffer.offset <= bufferSize && buffer.size <= bufferSize - buffer.offset, Result::INVALID_ARGUMENT, "'requests[%u].dst.buffer' is out of bounds", i);
+
+            const BufferDesc& bufferDesc = bufferVal.GetDesc();
+            if (m_Device.GetDesc().graphicsAPI == GraphicsAPI::D3D11 && bufferDesc.structureStride && !bufferDesc.byteAddress)
+                NRI_RETURN_ON_FAILURE(&m_Device, (buffer.offset % bufferDesc.structureStride) == 0 && (buffer.size % bufferDesc.structureStride) == 0, Result::INVALID_ARGUMENT, "'requests[%u].dst.buffer.offset' and 'size' must be multiples of 'structureStride=%u'", i, bufferDesc.structureStride);
 
             if (m_Device.GetDesc().graphicsAPI == GraphicsAPI::WGPU)
                 NRI_RETURN_ON_FAILURE(&m_Device, IsAligned(buffer.offset, 4) && IsAligned(buffer.size, 4), Result::INVALID_ARGUMENT, "'requests[%u].dst.buffer.offset' and 'size' must be multiples of 4", i);

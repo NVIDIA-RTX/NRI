@@ -17,6 +17,10 @@
 #    include <sys/syscall.h>
 #endif
 
+#if NRI_ENABLE_LOADER_EXTENSION
+#    include <mutex> // call_once
+#endif
+
 #if defined(NRI_HAS_XCB_RANDR)
 #    include <X11/Xlib-xcb.h>
 #    include <xcb/randr.h>

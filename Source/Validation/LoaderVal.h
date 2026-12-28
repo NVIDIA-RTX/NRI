@@ -39,11 +39,12 @@ struct LoaderVal final : public ObjectVal {
 
     void Cancel(uint64_t mask, uint64_t value);
     void GetProps(LoaderProps& loaderProps) const;
+    void GetBatchProps(LoaderBatch loaderBatch, LoaderBatchProps& loaderBatchProps) const;
     bool DecompressRequest();
     Result Update();
     Result SubmitBatch(const LoaderBatchDesc& loaderBatchDesc, LoaderBatch& loaderBatch);
     Result GetBatchResult(LoaderBatch loaderBatch);
-    LoaderDecompressionPath GetDecompressionPath(LoaderCompression compression) const;
+    LoaderDecompressionPath GetDecompressionPath(LoaderCompression compression, LoaderDestination dstType, const TextureDesc* textureDesc) const;
 
 private:
     Result ConvertRequest(const LoaderRequestDesc& requestDesc, uint32_t i, LoaderRequestDesc& requestDescImpl) const;

@@ -1009,7 +1009,7 @@ static void NRI_CALL GetLoaderProps(const Loader&, LoaderProps& loaderProps) {
     loaderProps.queuedRequestMaxNum = 4032;
 }
 
-static LoaderDecompressionPath NRI_CALL GetLoaderDecompressionPath(const Loader&, LoaderCompression compression) {
+static LoaderDecompressionPath NRI_CALL GetLoaderDecompressionPath(const Loader&, LoaderCompression compression, LoaderDestination, const TextureDesc*) {
     return compression == LoaderCompression::NONE ? LoaderDecompressionPath::NONE : LoaderDecompressionPath::GPU_DRIVER;
 }
 
@@ -1031,6 +1031,10 @@ static Result NRI_CALL GetLoaderBatchResult(Loader&, LoaderBatch) {
     return Result::SUCCESS;
 }
 
+static void NRI_CALL GetLoaderBatchProps(const Loader&, LoaderBatch, LoaderBatchProps& loaderBatchProps) {
+    loaderBatchProps = {};
+}
+
 static void NRI_CALL CancelLoaderRequests(Loader&, uint64_t, uint64_t) {
 }
 
@@ -1046,6 +1050,7 @@ Result DeviceNONE::FillFunctionTable(LoaderInterface& table) const {
     table.UpdateLoader = ::UpdateLoader;
     table.DecompressLoaderRequest = ::DecompressLoaderRequest;
     table.GetLoaderBatchResult = ::GetLoaderBatchResult;
+    table.GetLoaderBatchProps = ::GetLoaderBatchProps;
     table.CancelLoaderRequests = ::CancelLoaderRequests;
 
     return Result::SUCCESS;

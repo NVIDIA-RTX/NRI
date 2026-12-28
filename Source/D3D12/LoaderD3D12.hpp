@@ -29,15 +29,12 @@ static inline void WaitForDecompressionInitialization(DeviceD3D12& device, IDSto
     if (!(loaderQueue.GetCompressionSupport(DSTORAGE_COMPRESSION_FORMAT_GDEFLATE) & gpuBits))
         return;
 
-    constexpr uint32_t SIZE = 4;
-    constexpr std::array<uint32_t, 39> data = {0x0001FB04, 0x11, 36 * 4, 0x21}; // compressed zeros
-
     D3D12_HEAP_PROPERTIES heapProps = {};
     heapProps.Type = D3D12_HEAP_TYPE_DEFAULT;
 
     D3D12_RESOURCE_DESC bufferDesc = {};
     bufferDesc.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER;
-    bufferDesc.Width = SIZE;
+    bufferDesc.Width = LOADER_ZEROS_SIZE;
     bufferDesc.Height = 1;
     bufferDesc.DepthOrArraySize = 1;
     bufferDesc.MipLevels = 1;
@@ -66,11 +63,11 @@ static inline void WaitForDecompressionInitialization(DeviceD3D12& device, IDSto
     request.Options.CompressionFormat = DSTORAGE_COMPRESSION_FORMAT_GDEFLATE;
     request.Options.SourceType = DSTORAGE_REQUEST_SOURCE_MEMORY;
     request.Options.DestinationType = DSTORAGE_REQUEST_DESTINATION_BUFFER;
-    request.Source.Memory.Source = data.data();
-    request.Source.Memory.Size = sizeof(data);
+    request.Source.Memory.Source = LOADER_COMPRESSED_ZEROS.data();
+    request.Source.Memory.Size = sizeof(LOADER_COMPRESSED_ZEROS);
     request.Destination.Buffer.Resource = buffer;
-    request.Destination.Buffer.Size = SIZE;
-    request.UncompressedSize = SIZE;
+    request.Destination.Buffer.Size = LOADER_ZEROS_SIZE;
+    request.UncompressedSize = LOADER_ZEROS_SIZE;
 
     queue->EnqueueRequest(&request);
     queue->EnqueueSignal(fence, 1);
@@ -106,6 +103,9 @@ LoaderD3D12::~LoaderD3D12() {
     if (m_Queue) {
         std::lock_guard<std::mutex> lock(DirectStorageExt::processMutex);
 
+        if (m_IsCustomDecompression)
+            DirectStorageExt::customLoaderNum--;
+
         if (--DirectStorageExt::loaderNum == 0)
             WaitForDecompressionInitialization(m_Device, *m_Queue);
 
@@ -123,6 +123,7 @@ Result LoaderD3D12::Create(const LoaderDesc& loaderDesc) {
     IDStorageFactory1* factory = m_Device.GetDirectStorageFactory();
 
     m_Source = loaderDesc.source;
+    m_IsCustomDecompression = loaderDesc.decompression == LoaderDecompression::CPU;
     m_IsManualDecompression = loaderDesc.enableManualDecompression;
     m_Requests.resize(loaderDesc.queuedRequestMaxNum);
     m_Batches.resize(loaderDesc.queuedRequestMaxNum);
@@ -138,6 +139,10 @@ Result LoaderD3D12::Create(const LoaderDesc& loaderDesc) {
 
     { // The size of the staging buffer is process-wide, can't be queried and can't be changed if there are queues or open files
         std::lock_guard<std::mutex> lock(DirectStorageExt::processMutex);
+
+        // Loaders decompress requests of each other
+        bool isCompatible = !m_IsCustomDecompression || !DirectStorageExt::customLoaderNum || DirectStorageExt::isManualDecompression == m_IsManualDecompression;
+        NRI_RETURN_ON_FAILURE(&m_Device, isCompatible, Result::INVALID_ARGUMENT, "'enableManualDecompression' must be the same for all loaders in the process using 'LoaderDecompression::CPU'");
 
         uint32_t desiredSize = loaderDesc.stagingBufferSize ? loaderDesc.stagingBufferSize : LOADER_STAGING_BUFFER_SIZE;
         uint32_t stagingBufferSize = Align(std::min(desiredSize, LOADER_STAGING_BUFFER_MAX_SIZE), LOADER_TILE_SIZE);
@@ -159,6 +164,10 @@ Result LoaderD3D12::Create(const LoaderDesc& loaderDesc) {
         NRI_RETURN_ON_BAD_HRESULT(&m_Device, hr, "IDStorageFactory::CreateQueue");
 
         DirectStorageExt::loaderNum++;
+        if (m_IsCustomDecompression) {
+            DirectStorageExt::customLoaderNum++;
+            DirectStorageExt::isManualDecompression = m_IsManualDecompression;
+        }
 
         m_Props.stagingBufferSize = stagingBufferSize;
         m_Props.queuedRequestMaxNum = loaderDesc.queuedRequestMaxNum;
@@ -171,7 +180,7 @@ Result LoaderD3D12::Create(const LoaderDesc& loaderDesc) {
     if (result != Result::SUCCESS)
         return result;
 
-    if (loaderDesc.decompression == LoaderDecompression::CPU) {
+    if (m_IsCustomDecompression) {
         hr = factory->QueryInterface(IID_PPV_ARGS(&m_CustomDecompressionQueue));
         NRI_RETURN_ON_BAD_HRESULT(&m_Device, hr, "IDStorageFactory::QueryInterface(IDStorageCustomDecompressionQueue1)");
 
@@ -294,15 +303,21 @@ Result LoaderD3D12::CompleteRequests() {
     for (; m_CompletedRequestNum < completedRequestNum; m_CompletedRequestNum++) {
         uint32_t index = (uint32_t)(m_CompletedRequestNum % m_Requests.size());
 
-        // Canceled requests are completed with "ERROR_OPERATION_ABORTED"
         const LoaderRequestD3D12& request = m_Requests[index];
         HRESULT hr = m_StatusArray->GetHResult(index);
-        if (SUCCEEDED(hr) || request.isCanceled)
+        if (SUCCEEDED(hr))
             continue;
+
+        // Canceled requests are completed with "ERROR_OPERATION_ABORTED"
+        LoaderBatchProps& batchProps = m_Batches[request.batch % m_Batches.size()].props;
+        if (request.isCanceled) {
+            batchProps.canceledRequestNum++;
+            continue;
+        }
 
         NRI_REPORT_EXT_ERROR(&m_Device, "request failed (batch = %" PRIu64 ", srcFileOffset = %" PRIu64 ", srcSize = %u): result = 0x%08X", request.batch, request.srcOffset, request.srcSize, hr);
 
-        m_Batches[request.batch % m_Batches.size()].isFailed = true;
+        batchProps.failedRequestNum++;
     }
 
     return Result::SUCCESS;
@@ -312,8 +327,18 @@ NRI_INLINE void LoaderD3D12::GetProps(LoaderProps& loaderProps) const {
     loaderProps = m_Props;
 }
 
-NRI_INLINE LoaderDecompressionPath LoaderD3D12::GetDecompressionPath(LoaderCompression compression) const {
-    return compression == LoaderCompression::NONE ? LoaderDecompressionPath::NONE : m_DecompressionPath;
+NRI_INLINE void LoaderD3D12::GetBatchProps(LoaderBatch loaderBatch, LoaderBatchProps& loaderBatchProps) const {
+    loaderBatchProps = m_Batches[loaderBatch % m_Batches.size()].props;
+}
+
+NRI_INLINE LoaderDecompressionPath LoaderD3D12::GetDecompressionPath(LoaderCompression compression, LoaderDestination dstType) const {
+    if (compression == LoaderCompression::NONE)
+        return LoaderDecompressionPath::NONE;
+
+    if (m_IsCustomDecompression)
+        return m_IsManualDecompression ? LoaderDecompressionPath::CPU_MANUAL : LoaderDecompressionPath::CPU;
+
+    return dstType == LoaderDestination::HOST_MEMORY ? LoaderDecompressionPath::CPU : m_DecompressionPath;
 }
 
 NRI_INLINE Result LoaderD3D12::SubmitBatch(const LoaderBatchDesc& loaderBatchDesc, LoaderBatch& loaderBatch) {
@@ -356,7 +381,7 @@ NRI_INLINE Result LoaderD3D12::SubmitBatch(const LoaderBatchDesc& loaderBatchDes
         m_Requests[index] = {requestDesc.srcFileOffset, requestDesc.cancellationTag, loaderBatch, requestDesc.srcSize, false};
     }
 
-    m_Batches[loaderBatch % m_Batches.size()] = {m_SubmittedRequestNum, false};
+    m_Batches[loaderBatch % m_Batches.size()] = {m_SubmittedRequestNum, {}};
 
     for (uint32_t i = 0; i < loaderBatchDesc.signalFenceNum; i++) {
         const FenceSubmitDesc& fenceSubmitDesc = loaderBatchDesc.signalFences[i];
@@ -418,7 +443,7 @@ NRI_INLINE Result LoaderD3D12::GetBatchResult(LoaderBatch loaderBatch) {
     if (batchState.requestEnd > m_CompletedRequestNum)
         return Result::NOT_READY;
 
-    return batchState.isFailed ? Result::EXT_ERROR : Result::SUCCESS;
+    return batchState.props.failedRequestNum ? Result::EXT_ERROR : Result::SUCCESS;
 }
 
 NRI_INLINE void LoaderD3D12::Cancel(uint64_t mask, uint64_t value) {

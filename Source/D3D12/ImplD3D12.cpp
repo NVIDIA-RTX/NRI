@@ -980,8 +980,8 @@ static void NRI_CALL GetLoaderProps(const Loader& loader, LoaderProps& loaderPro
     ((LoaderD3D12&)loader).GetProps(loaderProps);
 }
 
-static LoaderDecompressionPath NRI_CALL GetLoaderDecompressionPath(const Loader& loader, LoaderCompression compression) {
-    return ((LoaderD3D12&)loader).GetDecompressionPath(compression);
+static LoaderDecompressionPath NRI_CALL GetLoaderDecompressionPath(const Loader& loader, LoaderCompression compression, LoaderDestination dstType, const TextureDesc*) {
+    return ((LoaderD3D12&)loader).GetDecompressionPath(compression, dstType);
 }
 
 static Result NRI_CALL SubmitLoaderBatch(Loader& loader, const LoaderBatchDesc& loaderBatchDesc, LoaderBatch& loaderBatch) {
@@ -998,6 +998,10 @@ static bool NRI_CALL DecompressLoaderRequest(Loader& loader) {
 
 static Result NRI_CALL GetLoaderBatchResult(Loader& loader, LoaderBatch loaderBatch) {
     return ((LoaderD3D12&)loader).GetBatchResult(loaderBatch);
+}
+
+static void NRI_CALL GetLoaderBatchProps(const Loader& loader, LoaderBatch loaderBatch, LoaderBatchProps& loaderBatchProps) {
+    ((LoaderD3D12&)loader).GetBatchProps(loaderBatch, loaderBatchProps);
 }
 
 static void NRI_CALL CancelLoaderRequests(Loader& loader, uint64_t mask, uint64_t value) {
@@ -1019,6 +1023,7 @@ Result DeviceD3D12::FillFunctionTable(LoaderInterface& table) const {
     table.UpdateLoader = ::UpdateLoader;
     table.DecompressLoaderRequest = ::DecompressLoaderRequest;
     table.GetLoaderBatchResult = ::GetLoaderBatchResult;
+    table.GetLoaderBatchProps = ::GetLoaderBatchProps;
     table.CancelLoaderRequests = ::CancelLoaderRequests;
 
     return Result::SUCCESS;

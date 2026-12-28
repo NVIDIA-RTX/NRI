@@ -203,6 +203,31 @@ static void __stdcall MessageCallback(D3D12_MESSAGE_CATEGORY category, D3D12_MES
     device.ReportMessage(messageType, result, __FILE__, __LINE__, "[%u] %s", id, message);
 }
 
+#    if NRI_ENABLE_LOADER_EXTENSION
+
+// Receives messages disabled in "DisableFalseDirectStorageErrors" and reports errors of the application
+static void __stdcall DirectStorageMessageCallback(D3D12_MESSAGE_CATEGORY category, D3D12_MESSAGE_SEVERITY severity, D3D12_MESSAGE_ID id, LPCSTR message, void* context) {
+    if (id != D3D12_MESSAGE_ID_OBJECT_ACCESSED_WHILE_STILL_IN_USE)
+        return;
+
+    // The message is false only if all queues belong to DirectStorage: "Command Queue (0x0123456789ABCDEF:'ds:copy/cmdqueue')"
+    constexpr char QUEUE[] = "Command Queue (0x";
+    constexpr char DIRECT_STORAGE_NAME[] = ":'ds:";
+    uint32_t queueNum = 0;
+    uint32_t directStorageQueueNum = 0;
+    for (const char* queue = strstr(message, QUEUE); queue; queue = strstr(queue, QUEUE)) {
+        queue += sizeof(QUEUE) - 1;
+        queue += strspn(queue, "0123456789ABCDEFabcdef");
+
+        queueNum++;
+        directStorageQueueNum += strncmp(queue, DIRECT_STORAGE_NAME, sizeof(DIRECT_STORAGE_NAME) - 1) == 0 ? 1 : 0;
+    }
+
+    if (!queueNum || directStorageQueueNum != queueNum)
+        MessageCallback(category, severity, id, message, context);
+}
+
+#    endif
 #endif
 
 #if NRI_ENABLE_NVAPI
@@ -515,8 +540,12 @@ DeviceD3D12::~DeviceD3D12() {
 #if NRI_ENABLE_AGILITY_SDK_SUPPORT
     ComPtr<ID3D12InfoQueueBest> pInfoQueue;
     HRESULT hr = m_Device->QueryInterface(&pInfoQueue);
-    if (SUCCEEDED(hr))
+    if (SUCCEEDED(hr)) {
         pInfoQueue->UnregisterMessageCallback(m_CallbackCookie);
+#    if NRI_ENABLE_LOADER_EXTENSION
+        pInfoQueue->UnregisterMessageCallback(m_DirectStorage.callbackCookie);
+#    endif
+    }
 #endif
 
 #if NRI_ENABLE_LOADER_EXTENSION
@@ -2415,11 +2444,12 @@ Result DeviceD3D12::CreateDirectStorageFactory() {
 Result DeviceD3D12::DisableFalseDirectStorageErrors() {
     ExclusiveScope lock(m_DirectStorage.lock);
 
-    ComPtr<ID3D12InfoQueue> infoQueue;
+    ComPtr<ID3D12InfoQueueBest> infoQueue;
     if (m_DirectStorage.areFalseErrorsDisabled || FAILED(m_Device->QueryInterface(IID_PPV_ARGS(&infoQueue))))
         return Result::SUCCESS;
 
-    // Different regions of a buffer are written by the copy queue (uncompressed) and the decompression queue of DirectStorage in parallel, but the debug layer doesn't track regions
+    // Different regions of a buffer are written by the copy queue (uncompressed) and the decompression queue of DirectStorage in parallel, but the debug layer doesn't track regions.
+    // The filter can't distinguish queues and avoids breaking into the debugger. The callback ignores it and reports the rest
     D3D12_MESSAGE_ID disableMessageID = D3D12_MESSAGE_ID_OBJECT_ACCESSED_WHILE_STILL_IN_USE;
 
     D3D12_INFO_QUEUE_FILTER filter = {};
@@ -2427,6 +2457,11 @@ Result DeviceD3D12::DisableFalseDirectStorageErrors() {
     filter.DenyList.NumIDs = 1;
     HRESULT hr = infoQueue->AddStorageFilterEntries(&filter);
     NRI_RETURN_ON_BAD_HRESULT(this, hr, "ID3D12InfoQueue::AddStorageFilterEntries");
+
+#    if NRI_ENABLE_AGILITY_SDK_SUPPORT
+    hr = infoQueue->RegisterMessageCallback(DirectStorageMessageCallback, D3D12_MESSAGE_CALLBACK_IGNORE_FILTERS, this, &m_DirectStorage.callbackCookie);
+    NRI_RETURN_ON_BAD_HRESULT(this, hr, "ID3D12InfoQueue1::RegisterMessageCallback");
+#    endif
 
     m_DirectStorage.areFalseErrorsDisabled = true;
 

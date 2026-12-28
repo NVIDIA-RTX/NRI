@@ -36,7 +36,6 @@ struct LoaderTileCopy { // a horizontal run of tiles
     uint32_t dstSubresource;
     uint32_t dstX;
     uint32_t dstY;
-    uint32_t dstZ;
 };
 
 // Data, which doesn't need decompression on the GPU, is copied from host memory. Everything is executed in the immediate context, because emulated command buffers can't record native commands
@@ -57,14 +56,16 @@ struct LoaderD3D11 final : public LoaderImpl {
 private:
     void Flush() override;
     bool IsStaged(const LoaderRequestDesc& requestDesc) override;
-    void CopyFromHost(const LoaderRequestDesc& requestDesc, const uint8_t* data) override;
+    bool IsDecompressedOnDevice(LoaderDestination dstType, const TextureDesc* textureDesc) const override;
+    Result CopyFromHost(const LoaderRequestDesc& requestDesc, const uint8_t* data) override;
     Result CreateDecompression(LoaderDecompressionPath decompressionPath) override;
     Result CreateStaging() override;
     Result Record(LoaderSubmission& submission) override;
 
-    LoaderTileTexture GetTileTexture(Format format);
     void CopyToTexture(const LoaderRequest& request);
     void CopyTiles();
+    Result CreateTileResources();
+    LoaderTileTexture GetTileTexture(Format format);
 
 private:
     DeviceD3D11& m_DeviceD3D11;

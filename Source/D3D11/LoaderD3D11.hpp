@@ -72,26 +72,6 @@ Result LoaderD3D11::CreateDecompression(LoaderDecompressionPath decompressionPat
         result = CreateDecompressionBuffers();
         if (result != Result::SUCCESS)
             return result;
-
-        result = CreateBuffer(MemoryLocation::DEVICE, LOADER_TILE_MAX_NUM * sizeof(LoaderGatherDesc), BufferUsageBits::SHADER_RESOURCE_STORAGE, m_GatherDescBuffer);
-        if (result != Result::SUCCESS)
-            return result;
-
-        result = CreateBuffer(MemoryLocation::DEVICE, LOADER_TILE_MAX_NUM * LOADER_TILE_SIZE, BufferUsageBits::SHADER_RESOURCE_STORAGE, m_TileBuffer);
-        if (result != Result::SUCCESS)
-            return result;
-
-        std::array<Buffer*, 2> buffers = {m_GatherDescBuffer, m_TileBuffer};
-        for (size_t i = 0; i < buffers.size(); i++) {
-            BufferViewDesc bufferViewDesc = {};
-            bufferViewDesc.buffer = buffers[i];
-            bufferViewDesc.type = BufferView::STORAGE_BYTE_ADDRESS_BUFFER;
-            bufferViewDesc.size = WHOLE_SIZE;
-
-            result = m_iCore.CreateBufferView(bufferViewDesc, m_TileDescriptors[i]);
-            if (result != Result::SUCCESS)
-                return result;
-        }
     }
 
     { // Native objects
@@ -109,16 +89,45 @@ Result LoaderD3D11::CreateDecompression(LoaderDecompressionPath decompressionPat
 
         hr = device->CreateBuffer(&constantBufferDesc, nullptr, &m_ConstantBuffer);
         NRI_RETURN_ON_BAD_HRESULT(&m_DeviceD3D11, hr, "ID3D11Device::CreateBuffer");
+    }
 
-        D3D11_BUFFER_DESC tilePoolDesc = {};
-        tilePoolDesc.ByteWidth = LOADER_TILE_MAX_NUM * LOADER_TILE_SIZE;
-        tilePoolDesc.MiscFlags = D3D11_RESOURCE_MISC_TILE_POOL;
+    return Result::SUCCESS;
+}
 
-        hr = device->CreateBuffer(&tilePoolDesc, nullptr, &m_TilePool);
-        NRI_RETURN_ON_BAD_HRESULT(&m_DeviceD3D11, hr, "ID3D11Device::CreateBuffer");
+// Needed only for decompression into textures, created on demand
+Result LoaderD3D11::CreateTileResources() {
+    if (m_TilePool)
+        return Result::SUCCESS;
+
+    std::array<Buffer**, 2> buffers = {&m_GatherDescBuffer, &m_TileBuffer};
+    std::array<uint64_t, 2> sizes = {LOADER_TILE_MAX_NUM * sizeof(LoaderGatherDesc), LOADER_TILE_MAX_NUM * LOADER_TILE_SIZE};
+    for (size_t i = 0; i < buffers.size(); i++) {
+        if (!*buffers[i]) {
+            Result result = CreateBuffer(MemoryLocation::DEVICE, sizes[i], BufferUsageBits::SHADER_RESOURCE_STORAGE, *buffers[i]);
+            if (result != Result::SUCCESS)
+                return result;
+        }
+
+        if (!m_TileDescriptors[i]) {
+            BufferViewDesc bufferViewDesc = {};
+            bufferViewDesc.buffer = *buffers[i];
+            bufferViewDesc.type = BufferView::STORAGE_BYTE_ADDRESS_BUFFER;
+            bufferViewDesc.size = WHOLE_SIZE;
+
+            Result result = m_iCore.CreateBufferView(bufferViewDesc, m_TileDescriptors[i]);
+            if (result != Result::SUCCESS)
+                return result;
+        }
     }
 
     m_GatherDescs.reserve(LOADER_TILE_MAX_NUM);
+
+    D3D11_BUFFER_DESC tilePoolDesc = {};
+    tilePoolDesc.ByteWidth = LOADER_TILE_MAX_NUM * LOADER_TILE_SIZE;
+    tilePoolDesc.MiscFlags = D3D11_RESOURCE_MISC_TILE_POOL;
+
+    HRESULT hr = m_DeviceD3D11.GetNativeObject()->CreateBuffer(&tilePoolDesc, nullptr, &m_TilePool);
+    NRI_RETURN_ON_BAD_HRESULT(&m_DeviceD3D11, hr, "ID3D11Device::CreateBuffer");
 
     return Result::SUCCESS;
 }
@@ -132,7 +141,24 @@ bool LoaderD3D11::IsStaged(const LoaderRequestDesc& requestDesc) {
 
     const TextureD3D11& texture = (TextureD3D11&)(requestDesc.dstType == LoaderDestination::TEXTURE_MIPS ? *requestDesc.dst.textureMips.texture : *requestDesc.dst.textureRegion.texture);
 
-    return GetTileTexture(texture.GetDesc().format).texture != nullptr;
+    // "CopySubresourceRegion" requires resources of the same type
+    return texture.GetDesc().type == TextureType::TEXTURE_2D && GetTileTexture(texture.GetDesc().format).texture;
+}
+
+bool LoaderD3D11::IsDecompressedOnDevice(LoaderDestination dstType, const TextureDesc* textureDesc) const {
+    if (dstType == LoaderDestination::BUFFER || dstType == LoaderDestination::SPARSE_TEXTURE_TILES)
+        return true;
+
+    if (textureDesc->type != TextureType::TEXTURE_2D)
+        return false;
+
+    // Creation of a tiled texture could fail
+    for (const LoaderTileTexture& tileTexture : m_TileTextures) {
+        if (tileTexture.format == GetDxgiFormat(textureDesc->format).typeless)
+            return tileTexture.texture != nullptr;
+    }
+
+    return (m_DeviceD3D11.GetFormatSupport(textureDesc->format) & FormatSupportBits::SPARSE) != 0;
 }
 
 void LoaderD3D11::Flush() {
@@ -142,18 +168,35 @@ void LoaderD3D11::Flush() {
     m_DeviceD3D11.GetImmediateContext()->Flush();
 }
 
-void LoaderD3D11::CopyFromHost(const LoaderRequestDesc& requestDesc, const uint8_t* data) {
+Result LoaderD3D11::CopyFromHost(const LoaderRequestDesc& requestDesc, const uint8_t* data) {
     MultiThreadProtection multiThreadProtection(m_DeviceD3D11);
     ID3D11DeviceContextBest* context = m_DeviceD3D11.GetImmediateContext();
 
     if (requestDesc.dstType == LoaderDestination::BUFFER) {
         const LoaderBufferDesc& bufferDesc = requestDesc.dst.buffer;
 
-        D3D11_BOX box = GetBufferBox(bufferDesc.offset, bufferDesc.size);
+        ID3D11Buffer* buffer = *(BufferD3D11*)bufferDesc.buffer;
 
-        context->UpdateSubresource1(*(BufferD3D11*)bufferDesc.buffer, 0, &box, data, 0, 0, 0);
+        // Updates of a region are dropped for constant buffers, copies are not
+        if (((BufferD3D11*)bufferDesc.buffer)->GetDesc().usage & BufferUsageBits::CONSTANT) {
+            D3D11_BUFFER_DESC tempBufferDesc = {};
+            tempBufferDesc.ByteWidth = bufferDesc.size;
 
-        return;
+            D3D11_SUBRESOURCE_DATA subresourceData = {};
+            subresourceData.pSysMem = data;
+
+            ComPtr<ID3D11Buffer> tempBuffer;
+            HRESULT hr = m_DeviceD3D11.GetNativeObject()->CreateBuffer(&tempBufferDesc, &subresourceData, &tempBuffer);
+            NRI_RETURN_ON_BAD_HRESULT(&m_DeviceD3D11, hr, "ID3D11Device::CreateBuffer");
+
+            D3D11_BOX box = GetBufferBox(0, bufferDesc.size);
+            context->CopySubresourceRegion(buffer, 0, (UINT)bufferDesc.offset, 0, 0, tempBuffer, 0, &box);
+        } else {
+            D3D11_BOX box = GetBufferBox(bufferDesc.offset, bufferDesc.size);
+            context->UpdateSubresource1(buffer, 0, &box, data, 0, 0, 0);
+        }
+
+        return Result::SUCCESS;
     }
 
     const TextureD3D11& texture = (TextureD3D11&)(requestDesc.dstType == LoaderDestination::TEXTURE_MIPS ? *requestDesc.dst.textureMips.texture : *requestDesc.dst.textureRegion.texture);
@@ -166,7 +209,7 @@ void LoaderD3D11::CopyFromHost(const LoaderRequestDesc& requestDesc, const uint8
 
         context->UpdateTiles(texture, &coordinate, &regionSize, data, 0);
 
-        return;
+        return Result::SUCCESS;
     }
 
     ForEachLoaderTextureCopy(GraphicsAPI::D3D11, textureDesc, {}, requestDesc, [&](const LoaderTextureCopy& copy) {
@@ -185,6 +228,8 @@ void LoaderD3D11::CopyFromHost(const LoaderRequestDesc& requestDesc, const uint8
 
         context->UpdateSubresource1(texture, subresource, isWholeSubresource ? nullptr : &box, data + copy.dataLayout.offset, copy.dataLayout.rowPitch, copy.dataLayout.slicePitch, 0);
     });
+
+    return Result::SUCCESS;
 }
 
 // Buffer to texture copies don't exist in D3D11, except "CopyTiles": data is copied to tiled textures, which can be used as a source for any texture of the same format
@@ -207,7 +252,7 @@ LoaderTileTexture LoaderD3D11::GetTileTexture(Format format) {
     tileTexture.tileHeight = formatProps.blockHeight << (blockNumLog2 / 2);
 
     HRESULT hr = E_NOTIMPL;
-    if (m_DeviceD3D11.GetFormatSupport(format) & FormatSupportBits::SPARSE) {
+    if ((m_DeviceD3D11.GetFormatSupport(format) & FormatSupportBits::SPARSE) && CreateTileResources() == Result::SUCCESS) {
         D3D11_TEXTURE2D_DESC textureDesc = {};
         textureDesc.Width = tileTexture.tileWidth * LOADER_TILE_GRID_SIZE;
         textureDesc.Height = tileTexture.tileHeight * LOADER_TILE_GRID_SIZE;
@@ -267,49 +312,46 @@ void LoaderD3D11::CopyToTexture(const LoaderRequest& request) {
         const TextureRegionDesc& region = copy.region;
         uint32_t subresource = texture.GetSubresourceIndex(region.layerOffset, region.mipOffset);
 
-        for (uint32_t z = 0; z < region.depth; z++) {
-            for (uint32_t y = 0; y < region.height; y += tileHeight) {
-                uint64_t rowOffset = request.outputOffset + copy.dataLayout.offset + uint64_t(z) * copy.dataLayout.slicePitch + uint64_t(y / formatProps.blockHeight) * copy.dataLayout.rowPitch;
-                uint32_t height = std::min<uint32_t>(tileHeight, region.height - y);
+        for (uint32_t y = 0; y < region.height; y += tileHeight) {
+            uint64_t rowOffset = request.outputOffset + copy.dataLayout.offset + uint64_t(y / formatProps.blockHeight) * copy.dataLayout.rowPitch;
+            uint32_t height = std::min<uint32_t>(tileHeight, region.height - y);
 
-                for (uint32_t x = 0; x < region.width;) {
-                    if (m_GatherDescs.size() == LOADER_TILE_MAX_NUM)
-                        CopyTiles();
+            for (uint32_t x = 0; x < region.width;) {
+                if (m_GatherDescs.size() == LOADER_TILE_MAX_NUM)
+                    CopyTiles();
 
-                    uint32_t tileIndex = (uint32_t)m_GatherDescs.size();
-                    uint32_t tileX = tileIndex % LOADER_TILE_GRID_SIZE;
-                    uint32_t tileY = tileIndex / LOADER_TILE_GRID_SIZE;
-                    uint32_t tileNum = std::min((region.width - x + tileWidth - 1) / tileWidth, LOADER_TILE_GRID_SIZE - tileX);
-                    uint32_t width = std::min(tileNum * tileWidth, region.width - x);
+                uint32_t tileIndex = (uint32_t)m_GatherDescs.size();
+                uint32_t tileX = tileIndex % LOADER_TILE_GRID_SIZE;
+                uint32_t tileY = tileIndex / LOADER_TILE_GRID_SIZE;
+                uint32_t tileNum = std::min((region.width - x + tileWidth - 1) / tileWidth, LOADER_TILE_GRID_SIZE - tileX);
+                uint32_t width = std::min(tileNum * tileWidth, region.width - x);
 
-                    if (m_TileRanges.empty() || m_TileRanges.back().texture != tileTexture.texture)
-                        m_TileRanges.push_back({tileTexture.texture, tileIndex, 0});
+                if (m_TileRanges.empty() || m_TileRanges.back().texture != tileTexture.texture)
+                    m_TileRanges.push_back({tileTexture.texture, tileIndex, 0});
 
-                    m_TileRanges.back().tileNum += tileNum;
+                m_TileRanges.back().tileNum += tileNum;
 
-                    LoaderTileCopy& tileCopy = m_TileCopies.emplace_back();
-                    tileCopy = {};
-                    tileCopy.dst = texture;
-                    tileCopy.src = tileTexture.texture;
-                    tileCopy.srcBox.left = tileX * tileWidth;
-                    tileCopy.srcBox.top = tileY * tileHeight;
-                    tileCopy.srcBox.right = tileCopy.srcBox.left + width;
-                    tileCopy.srcBox.bottom = tileCopy.srcBox.top + height;
-                    tileCopy.srcBox.back = 1;
-                    tileCopy.dstSubresource = subresource;
-                    tileCopy.dstX = region.x + x;
-                    tileCopy.dstY = region.y + y;
-                    tileCopy.dstZ = region.z + z;
+                LoaderTileCopy& tileCopy = m_TileCopies.emplace_back();
+                tileCopy = {};
+                tileCopy.dst = texture;
+                tileCopy.src = tileTexture.texture;
+                tileCopy.srcBox.left = tileX * tileWidth;
+                tileCopy.srcBox.top = tileY * tileHeight;
+                tileCopy.srcBox.right = tileCopy.srcBox.left + width;
+                tileCopy.srcBox.bottom = tileCopy.srcBox.top + height;
+                tileCopy.srcBox.back = 1;
+                tileCopy.dstSubresource = subresource;
+                tileCopy.dstX = region.x + x;
+                tileCopy.dstY = region.y + y;
 
-                    for (uint32_t i = 0; i < tileNum; i++) {
-                        LoaderGatherDesc& gatherDesc = m_GatherDescs.emplace_back();
-                        gatherDesc.inputOffset = (uint32_t)rowOffset + x / formatProps.blockWidth * formatProps.stride;
-                        gatherDesc.inputRowPitch = copy.dataLayout.rowPitch;
-                        gatherDesc.rowPitch = tileWidth / formatProps.blockWidth * formatProps.stride;
-                        gatherDesc.rowNum = (height + formatProps.blockHeight - 1) / formatProps.blockHeight;
+                for (uint32_t i = 0; i < tileNum; i++) {
+                    LoaderGatherDesc& gatherDesc = m_GatherDescs.emplace_back();
+                    gatherDesc.inputOffset = (uint32_t)rowOffset + x / formatProps.blockWidth * formatProps.stride;
+                    gatherDesc.inputRowPitch = copy.dataLayout.rowPitch;
+                    gatherDesc.rowPitch = tileWidth / formatProps.blockWidth * formatProps.stride;
+                    gatherDesc.rowNum = (height + formatProps.blockHeight - 1) / formatProps.blockHeight;
 
-                        x += tileWidth;
-                    }
+                    x += tileWidth;
                 }
             }
         }
@@ -348,9 +390,8 @@ void LoaderD3D11::CopyTiles() {
         context->CopyTiles(tileRange.texture, &coordinate, &regionSize, tileBuffer, uint64_t(tileRange.tileOffset) * LOADER_TILE_SIZE, D3D11_TILE_COPY_LINEAR_BUFFER_TO_SWIZZLED_TILED_RESOURCE);
     }
 
-    // Slices of 1D and 3D textures are copied from a 2D texture too
     for (const LoaderTileCopy& tileCopy : m_TileCopies)
-        context->CopySubresourceRegion(tileCopy.dst, tileCopy.dstSubresource, tileCopy.dstX, tileCopy.dstY, tileCopy.dstZ, tileCopy.src, 0, &tileCopy.srcBox);
+        context->CopySubresourceRegion(tileCopy.dst, tileCopy.dstSubresource, tileCopy.dstX, tileCopy.dstY, 0, tileCopy.src, 0, &tileCopy.srcBox);
 
     m_GatherDescs.clear();
     m_TileRanges.clear();

@@ -371,7 +371,7 @@ void main(uint32_t lane : SV_GroupIndex) {
         // FXC accepts leaving the loop only if there is a barrier after reading a shared value
         bool isDone = g_IsDone != 0;
 
-        AllMemoryBarrierWithGroupSync();
+        GroupMemoryBarrierWithGroupSync();
 
         if (isDone)
             break;

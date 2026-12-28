@@ -4,6 +4,8 @@
 
 #if NRI_ENABLE_LOADER_EXTENSION
 
+#    include "LoaderDataLayout.h"
+
 #    if defined(_WIN32)
 #        include <winioctl.h> // FSCTL_MANAGE_BYPASS_IO
 #    elif defined(__linux__) && !defined(__ANDROID__)
@@ -21,9 +23,8 @@ namespace nri {
 constexpr uint32_t LOADER_REQUEST_MAX_NUM = 4032;
 constexpr uint32_t LOADER_SIGNAL_FENCE_MAX_NUM = 64;
 constexpr uint32_t LOADER_SUBMISSION_MAX_NUM = 4;
+constexpr uint32_t LOADER_FENCE_SEARCH_MAX_NUM = 16;
 constexpr uint32_t LOADER_TILE_SIZE = 65536;           // "GDEFLATE"
-constexpr uint32_t LOADER_ROW_ALIGNMENT = 256;         // "TEXTURE_REGION" and "TEXTURE_MIPS"
-constexpr uint32_t LOADER_PLACEMENT_ALIGNMENT = 512;   // same as above, and for all allocations from the staging buffer
 constexpr uint32_t LOADER_READ_ALIGNMENT = 4096;       // unbuffered reads
 constexpr uint32_t LOADER_READ_MAX_SIZE = 1024 * 1024; // of merged requests
 constexpr uint32_t LOADER_DISPATCH_MAX_NUM = 1024;     // thread groups
@@ -31,112 +32,14 @@ constexpr uint32_t LOADER_TILE_STEP_MAX_NUM = 1 << 16; // valid tiles need less 
 constexpr uint32_t LOADER_STAGING_BUFFER_SIZE = 32 * 1024 * 1024;
 constexpr uint32_t LOADER_STAGING_BUFFER_MAX_SIZE = 1u << 30; // Linux: a read is limited to "INT32_MAX" bytes
 
+constexpr uint32_t LOADER_ZEROS_SIZE = 4;
+constexpr std::array<uint32_t, 39> LOADER_COMPRESSED_ZEROS = {0x0001FB04, 0x11, 36 * 4, 0x21}; // the smallest valid data
+
 static inline const char* GetLoaderDecompressionPathName(LoaderDecompressionPath decompressionPath) {
-    constexpr std::array<const char*, (size_t)LoaderDecompressionPath::MAX_NUM> names = {"NONE", "CPU", "GPU_SHADER", "GPU_DRIVER"};
+    constexpr std::array<const char*, (size_t)LoaderDecompressionPath::MAX_NUM> names = {"NONE", "CPU", "CPU_MANUAL", "GPU_SHADER", "GPU_DRIVER"};
 
     return names[(size_t)decompressionPath];
 }
-
-//============================================================================================================================================================================================
-#pragma region[  Data layout  ]
-
-struct LoaderTextureCopy {
-    TextureRegionDesc region; // without "WHOLE_SIZE"
-    TextureDataLayoutDesc dataLayout;
-};
-
-// D3D and WGPU need sizes aligned to blocks, VK needs sizes clamped to the mip edge
-static inline void ResolveLoaderTextureRegion(GraphicsAPI api, const TextureDesc& textureDesc, TextureRegionDesc& region) {
-    const FormatProps& formatProps = GetFormatProps(textureDesc.format);
-
-    uint32_t mipWidth = GetDimension(api, textureDesc, 0, region.mipOffset);
-    uint32_t mipHeight = GetDimension(api, textureDesc, 1, region.mipOffset);
-    uint32_t mipDepth = GetDimension(api, textureDesc, 2, region.mipOffset);
-
-    uint32_t right = (region.x + region.width + formatProps.blockWidth - 1) / formatProps.blockWidth * formatProps.blockWidth;
-    uint32_t bottom = (region.y + region.height + formatProps.blockHeight - 1) / formatProps.blockHeight * formatProps.blockHeight;
-
-    region.width = (Dim_t)((region.width == WHOLE_SIZE ? mipWidth : std::min(right, mipWidth)) - region.x);
-    region.height = (Dim_t)((region.height == WHOLE_SIZE ? mipHeight : std::min(bottom, mipHeight)) - region.y);
-
-    if (region.depth == WHOLE_SIZE)
-        region.depth = (Dim_t)(mipDepth - region.z);
-}
-
-// Splits a texture destination into copies and returns the size of the data. "textureSparseDesc" is needed only for "SPARSE_TEXTURE_TILES"
-template <typename Func>
-static inline uint64_t ForEachLoaderTextureCopy(GraphicsAPI api, const TextureDesc& textureDesc, const TextureSparseDesc& textureSparseDesc, const LoaderRequestDesc& requestDesc, Func func) {
-    uint64_t size = 0;
-
-    if (requestDesc.dstType == LoaderDestination::SPARSE_TEXTURE_TILES) {
-        const FormatProps& formatProps = GetFormatProps(textureDesc.format);
-
-        TextureRegionDesc region = requestDesc.dst.textureRegion.region;
-        ResolveLoaderTextureRegion(api, textureDesc, region);
-
-        LoaderTextureCopy copy = {};
-        copy.region = region;
-        copy.dataLayout.rowPitch = textureSparseDesc.tileWidth / formatProps.blockWidth * formatProps.stride;
-        copy.dataLayout.slicePitch = textureSparseDesc.tileHeight / formatProps.blockHeight * copy.dataLayout.rowPitch;
-
-        for (uint32_t z = 0; z < region.depth; z += textureSparseDesc.tileDepth) {
-            for (uint32_t y = 0; y < region.height; y += textureSparseDesc.tileHeight) {
-                for (uint32_t x = 0; x < region.width; x += textureSparseDesc.tileWidth) {
-                    copy.region.x = (Dim_t)(region.x + x);
-                    copy.region.y = (Dim_t)(region.y + y);
-                    copy.region.z = (Dim_t)(region.z + z);
-                    copy.region.width = (Dim_t)std::min<uint32_t>(textureSparseDesc.tileWidth, region.width - x);
-                    copy.region.height = (Dim_t)std::min<uint32_t>(textureSparseDesc.tileHeight, region.height - y);
-                    copy.region.depth = (Dim_t)std::min<uint32_t>(textureSparseDesc.tileDepth, region.depth - z);
-                    copy.dataLayout.offset = size;
-
-                    func(copy);
-
-                    size += SPARSE_TILE_SIZE;
-                }
-            }
-        }
-
-        return size;
-    }
-
-    TextureRegionDesc region = {};
-    uint32_t mipNum = 1;
-    if (requestDesc.dstType == LoaderDestination::TEXTURE_MIPS) {
-        const LoaderTextureMipsDesc& textureMips = requestDesc.dst.textureMips;
-        region.mipOffset = textureMips.mipOffset;
-        region.layerOffset = textureMips.layerOffset;
-        region.width = WHOLE_SIZE;
-        region.height = WHOLE_SIZE;
-        region.depth = WHOLE_SIZE;
-        mipNum = textureMips.mipNum == REMAINING ? textureDesc.mipNum - textureMips.mipOffset : textureMips.mipNum;
-    } else
-        region = requestDesc.dst.textureRegion.region;
-
-    for (uint32_t i = 0; i < mipNum; i++) {
-        LoaderTextureCopy copy = {};
-        copy.region = region;
-        copy.region.mipOffset = (Dim_t)(region.mipOffset + i);
-        ResolveLoaderTextureRegion(api, textureDesc, copy.region);
-
-        uint64_t rowSize = 0;
-        uint32_t rowNum = 0;
-        GetTextureRegionRowLayout(api, textureDesc, copy.region, rowSize, rowNum);
-
-        copy.dataLayout.offset = Align(size, (uint64_t)LOADER_PLACEMENT_ALIGNMENT);
-        copy.dataLayout.rowPitch = Align((uint32_t)rowSize, LOADER_ROW_ALIGNMENT);
-        copy.dataLayout.slicePitch = copy.dataLayout.rowPitch * rowNum;
-
-        func(copy);
-
-        // The last row is not padded
-        size = copy.dataLayout.offset + uint64_t(copy.dataLayout.slicePitch) * copy.region.depth - copy.dataLayout.rowPitch + rowSize;
-    }
-
-    return size;
-}
-
-#pragma endregion
 
 //============================================================================================================================================================================================
 #pragma region[  Files  ]
@@ -291,7 +194,7 @@ struct LoaderBatchState {
     Vector<FenceSubmitDesc> signalFences;
     FenceSubmitDesc waitFence = {};
     uint64_t requestEnd = 0;
-    bool isFailed = false;
+    LoaderBatchProps props = {};
 };
 
 struct LoaderSubmission {
@@ -349,18 +252,20 @@ struct LoaderImpl : public DebugNameBase {
 
     void Cancel(uint64_t mask, uint64_t value);
     void GetProps(LoaderProps& loaderProps) const;
+    void GetBatchProps(LoaderBatch loaderBatch, LoaderBatchProps& loaderBatchProps) const;
     bool DecompressRequest();
     Result Update();
     Result SubmitBatch(const LoaderBatchDesc& loaderBatchDesc, LoaderBatch& loaderBatch);
     Result GetBatchResult(LoaderBatch loaderBatch);
-    LoaderDecompressionPath GetDecompressionPath(LoaderCompression compression) const;
+    LoaderDecompressionPath GetDecompressionPath(LoaderCompression compression, LoaderDestination dstType, const TextureDesc* textureDesc) const;
 
 protected:
     // Overridables
     virtual void Flush();
     virtual bool IsStaged(const LoaderRequestDesc& requestDesc); // "false" - "CopyFromHost" is used
-    virtual void CopyFromHost(const LoaderRequestDesc& requestDesc, const uint8_t* data);
+    virtual bool IsDecompressedOnDevice(LoaderDestination dstType, const TextureDesc* textureDesc) const;
     virtual void CmdCopyToTexture(CommandBuffer& commandBuffer, const LoaderRequestDesc& requestDesc, const Buffer& srcBuffer, uint64_t srcOffset);
+    virtual Result CopyFromHost(const LoaderRequestDesc& requestDesc, const uint8_t* data);
     virtual Result CmdDecompress(CommandBuffer& commandBuffer);
     virtual void CmdEnd(CommandBuffer& commandBuffer);
     virtual Result CreateDecompression(LoaderDecompressionPath decompressionPath); // "UNSUPPORTED" is not an error
@@ -415,6 +320,7 @@ private:
     void CopyOnHost(LoaderRequest& request);
     void FailDecompression(LoaderRequest& request, Result result);
     void FailRequest(LoaderRequest& request, const char* reason, int32_t error = 0);
+    bool CompleteOnHost();
     bool AllocateHostMemory();
     bool CompleteRead(uint64_t requestNum);
     bool IsWaitFenceReached(const LoaderRequest& request) const;
@@ -477,6 +383,7 @@ private:
     uint64_t m_CompletedSubmissionNum = 0;
     uint64_t m_StagingEnd = 0; // of the current submission
     uint64_t m_OutputEnd = 0;  // of the current submission
+    uint64_t m_UpdateSize = 0; // written by the host in the current "Update"
     Result m_Result = Result::SUCCESS; // a failed submission can't be repeated
     Lock m_Lock;                       // manual decompression
 };

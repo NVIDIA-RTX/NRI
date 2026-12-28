@@ -125,11 +125,11 @@ void LoaderVK::CmdCopyToTexture(CommandBuffer& commandBuffer, const LoaderReques
 
         vk.CmdCopyBufferToImage2(handle, &info);
     } else {
-        for (const VkBufferImageCopy2& region : m_Regions) {
-            VkBufferImageCopy regionLegacy = {region.bufferOffset, region.bufferRowLength, region.bufferImageHeight, region.imageSubresource, region.imageOffset, region.imageExtent};
+        Scratch<VkBufferImageCopy> legacyRegions = NRI_ALLOCATE_SCRATCH(m_DeviceVK, VkBufferImageCopy, m_Regions.size());
+        for (size_t i = 0; i < m_Regions.size(); i++)
+            legacyRegions[i] = GetLegacyBufferImageCopyRegion(m_Regions[i]);
 
-            vk.CmdCopyBufferToImage(handle, ((BufferVK&)srcBuffer).GetHandle(), texture.GetHandle(), VK_IMAGE_LAYOUT_GENERAL, 1, &regionLegacy);
-        }
+        vk.CmdCopyBufferToImage(handle, ((BufferVK&)srcBuffer).GetHandle(), texture.GetHandle(), VK_IMAGE_LAYOUT_GENERAL, (uint32_t)m_Regions.size(), legacyRegions);
     }
 }
 

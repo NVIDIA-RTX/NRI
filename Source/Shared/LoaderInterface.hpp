@@ -56,8 +56,10 @@ Result LoaderFileImpl::Create(const char* path) {
         GetOverlappedResult(m_File, &overlapped, &bypassOutputSize, TRUE);
 #        endif
 
-    // Without a completion port, pending reads get canceled if the thread, which has started them, exits
-    m_CompletionPort = CreateIoCompletionPort(m_File, nullptr, 0, 1);
+    // Without a completion port, pending reads get canceled if the thread, which has started them, exits.
+    // The port must not limit the number of running threads, otherwise a thread polling its reads can stall reads of others
+    constexpr DWORD CONCURRENT_THREAD_MAX_NUM = 0x7FFFFFFF;
+    m_CompletionPort = CreateIoCompletionPort(m_File, nullptr, 0, CONCURRENT_THREAD_MAX_NUM);
     if (!m_CompletionPort) {
         NRI_REPORT_EXT_ERROR(&(DeviceBase&)m_Device, "CreateIoCompletionPort() failed, error = %u", GetLastError());
 
@@ -381,10 +383,19 @@ LoaderDecoder::~LoaderDecoder() {
 Result LoaderDecoder::Create() {
     LoaderDecoderContext context = {};
     Result result = CreateContext(context);
-    if (result == Result::SUCCESS)
-        m_Contexts.push_back(context);
+    if (result != Result::SUCCESS)
+        return result;
 
-    return result;
+    m_Contexts.push_back(context);
+
+    // Function pointers can be selected by "libdeflate" on first use, which is not threadsafe
+    static std::once_flag isInitialized;
+    std::call_once(isInitialized, [&] {
+        std::array<uint8_t, LOADER_ZEROS_SIZE> zeros = {};
+        Decompress((uint8_t*)LOADER_COMPRESSED_ZEROS.data(), sizeof(LOADER_COMPRESSED_ZEROS), zeros.data(), LOADER_ZEROS_SIZE, false);
+    });
+
+    return Result::SUCCESS;
 }
 
 Result LoaderDecoder::CreateContext(LoaderDecoderContext& context) const {
@@ -476,17 +487,28 @@ bool LoaderRing::Allocate(uint64_t allocationSize, uint64_t& offset) {
 //============================================================================================================================================================================================
 #pragma region[  Loader  ]
 
-// Fence operations in a submission are unordered, thus only the last value can be used for each fence
+// Fence operations in a submission are unordered, thus only the last value can be used for each fence. Usually there are only a few fences, i.e. searching is limited and "MergeLoaderFences" does the rest
 static inline void AddLoaderFence(Vector<FenceSubmitDesc>& fences, const FenceSubmitDesc& fenceSubmitDesc) {
-    size_t i = 0;
-    while (i < fences.size() && fences[i].fence != fenceSubmitDesc.fence)
-        i++;
+    size_t searchNum = std::min<size_t>(fences.size(), LOADER_FENCE_SEARCH_MAX_NUM);
+    auto end = fences.begin() + searchNum;
+    auto it = std::find_if(fences.begin(), end, [&](const FenceSubmitDesc& other) { return other.fence == fenceSubmitDesc.fence; });
 
-    if (i == fences.size())
-        fences.push_back(fenceSubmitDesc);
+    if (it != end)
+        it->value = std::max(it->value, fenceSubmitDesc.value);
+    else
+        fences.push_back({fenceSubmitDesc.fence, fenceSubmitDesc.value, StageBits::ALL});
+}
 
-    fences[i].value = std::max(fences[i].value, fenceSubmitDesc.value);
-    fences[i].stages = StageBits::ALL;
+static inline void MergeLoaderFences(Vector<FenceSubmitDesc>& fences) {
+    if (fences.size() <= LOADER_FENCE_SEARCH_MAX_NUM)
+        return;
+
+    std::sort(fences.begin(), fences.end(), [](const FenceSubmitDesc& a, const FenceSubmitDesc& b) {
+        return a.fence == b.fence ? a.value > b.value : std::less<Fence*>()(a.fence, b.fence);
+    });
+
+    auto isSame = [](const FenceSubmitDesc& a, const FenceSubmitDesc& b) { return a.fence == b.fence; };
+    fences.erase(std::unique(fences.begin(), fences.end(), isSame), fences.end());
 }
 
 LoaderImpl::LoaderImpl(Device& device, const CoreInterface& NRI)
@@ -793,8 +815,18 @@ void LoaderImpl::GetProps(LoaderProps& loaderProps) const {
     loaderProps.queuedRequestMaxNum = m_Desc.queuedRequestMaxNum;
 }
 
-LoaderDecompressionPath LoaderImpl::GetDecompressionPath(LoaderCompression compression) const {
-    return compression == LoaderCompression::NONE ? LoaderDecompressionPath::NONE : m_DecompressionPath;
+void LoaderImpl::GetBatchProps(LoaderBatch loaderBatch, LoaderBatchProps& loaderBatchProps) const {
+    loaderBatchProps = m_Batches[loaderBatch % m_Batches.size()].props;
+}
+
+LoaderDecompressionPath LoaderImpl::GetDecompressionPath(LoaderCompression compression, LoaderDestination dstType, const TextureDesc* textureDesc) const {
+    if (compression == LoaderCompression::NONE)
+        return LoaderDecompressionPath::NONE;
+
+    if (m_DecompressionPath != LoaderDecompressionPath::CPU && dstType != LoaderDestination::HOST_MEMORY && IsDecompressedOnDevice(dstType, textureDesc))
+        return m_DecompressionPath;
+
+    return m_Desc.enableManualDecompression ? LoaderDecompressionPath::CPU_MANUAL : LoaderDecompressionPath::CPU;
 }
 
 Result LoaderImpl::SubmitBatch(const LoaderBatchDesc& loaderBatchDesc, LoaderBatch& loaderBatch) {
@@ -825,7 +857,7 @@ Result LoaderImpl::SubmitBatch(const LoaderBatchDesc& loaderBatchDesc, LoaderBat
     batchState.signalFences.assign(loaderBatchDesc.signalFences, loaderBatchDesc.signalFences + loaderBatchDesc.signalFenceNum);
     batchState.waitFence = loaderBatchDesc.waitFence ? *loaderBatchDesc.waitFence : FenceSubmitDesc{};
     batchState.requestEnd = m_SubmittedRequestNum;
-    batchState.isFailed = false;
+    batchState.props = {};
 
     StartReads();
 
@@ -889,7 +921,7 @@ void LoaderImpl::FailRequest(LoaderRequest& request, const char* reason, int32_t
     const LoaderRequestDesc& requestDesc = request.desc;
     NRI_REPORT_EXT_ERROR(&(DeviceBase&)m_Device, "request failed (batch = %" PRIu64 ", srcFileOffset = %" PRIu64 ", srcSize = %u): %s, error = %d", request.batch, requestDesc.srcFileOffset, requestDesc.srcSize, reason, error);
 
-    m_Batches[request.batch % m_Batches.size()].isFailed = true;
+    m_Batches[request.batch % m_Batches.size()].props.failedRequestNum++;
     request.state = LoaderRequestState::DONE;
 }
 
@@ -1008,14 +1040,32 @@ bool LoaderImpl::ProcessRequest(LoaderRequest& request) {
         if (decompressionResult == Result::NOT_READY)
             return false;
 
-        if (request.isCanceled)
+        if (request.isCanceled) {
+            m_Batches[request.batch % m_Batches.size()].props.canceledRequestNum++;
             request.state = LoaderRequestState::DONE;
-        else if (decompressionResult != Result::SUCCESS)
+        } else if (decompressionResult != Result::SUCCESS)
             FailDecompression(request, decompressionResult);
-        else if (request.desc.dstType == LoaderDestination::HOST_MEMORY || !IsStaged(request.desc))
-            CopyOnHost(request);
-        else if (!Stage(request))
-            return false;
+        else {
+            const LoaderRequestDesc& requestDesc = request.desc;
+            bool isHostMemory = requestDesc.dstType == LoaderDestination::HOST_MEMORY;
+            bool isStaged = !isHostMemory && IsStaged(requestDesc);
+            bool isDecompressedOnDevice = isStaged && m_DecompressionPath != LoaderDecompressionPath::CPU;
+
+            uint32_t size = (requestDesc.compression == LoaderCompression::NONE || isDecompressedOnDevice) ? requestDesc.srcSize : requestDesc.decompressedSize;
+            if (isHostMemory && request.decompressedData)
+                size = 0; // already in place
+
+            // Otherwise "Update" doesn't return while new data arrives
+            if (m_UpdateSize && m_UpdateSize + size > m_Desc.stagingBufferSize)
+                return false;
+
+            if (!isStaged)
+                CopyOnHost(request);
+            else if (!Stage(request))
+                return false;
+
+            m_UpdateSize += size;
+        }
     }
 
     if (request.readEnd)
@@ -1044,7 +1094,7 @@ void LoaderImpl::CopyOnHost(LoaderRequest& request) {
     bool isHostMemory = requestDesc.dstType == LoaderDestination::HOST_MEMORY;
 
     if (requestDesc.compression != LoaderCompression::NONE && !request.decompressedData) {
-        Result result = isHostMemory || AllocateHostMemory() ? Result::SUCCESS : Result::OUT_OF_MEMORY;
+        Result result = (isHostMemory || AllocateHostMemory()) ? Result::SUCCESS : Result::OUT_OF_MEMORY;
         uint8_t* dst = isHostMemory ? (uint8_t*)requestDesc.dst.hostMemory.data : m_HostMemory;
         if (result == Result::SUCCESS)
             result = m_Decoder.Decompress(request.data, requestDesc.srcSize, dst, requestDesc.decompressedSize, false);
@@ -1058,9 +1108,13 @@ void LoaderImpl::CopyOnHost(LoaderRequest& request) {
         data = dst;
     }
 
-    if (!isHostMemory)
-        CopyFromHost(requestDesc, data);
-    else if (requestDesc.compression == LoaderCompression::NONE)
+    if (!isHostMemory) {
+        if (CopyFromHost(requestDesc, data) != Result::SUCCESS) {
+            FailRequest(request, "copying failed");
+
+            return;
+        }
+    } else if (requestDesc.compression == LoaderCompression::NONE)
         memcpy(requestDesc.dst.hostMemory.data, data, requestDesc.srcSize);
 
     request.state = LoaderRequestState::DONE;
@@ -1133,6 +1187,8 @@ bool LoaderImpl::Stage(LoaderRequest& request) {
 }
 
 Result LoaderImpl::Update() {
+    m_UpdateSize = 0;
+
     while (true) {
         Result result = CompleteSubmissions();
         if (result != Result::SUCCESS)
@@ -1152,6 +1208,9 @@ Result LoaderImpl::Update() {
         if (m_ProcessedRequestNum == m_RecordedRequestNum)
             break;
 
+        if (CompleteOnHost())
+            continue;
+
         m_Result = Submit();
         if (m_Result != Result::SUCCESS)
             return m_Result;
@@ -1160,7 +1219,36 @@ Result LoaderImpl::Update() {
     return Result::SUCCESS;
 }
 
+// The queue is not needed for host destinations if there is nothing to wait for and to signal
+bool LoaderImpl::CompleteOnHost() {
+    if (m_CompletedSubmissionNum != m_SubmissionNum || m_StagingEnd || !m_WaitFences.empty())
+        return false;
+
+    for (uint64_t i = m_RecordedRequestNum; i < m_ProcessedRequestNum; i++) {
+        if (m_Requests[i % m_Requests.size()].desc.dstType != LoaderDestination::HOST_MEMORY)
+            return false;
+    }
+
+    uint64_t recordedBatchNum = m_RecordedBatchNum;
+    for (; recordedBatchNum < m_BatchNum; recordedBatchNum++) {
+        const LoaderBatchState& batchState = m_Batches[(recordedBatchNum + 1) % m_Batches.size()];
+        if (batchState.requestEnd > m_ProcessedRequestNum)
+            break;
+
+        if (!batchState.signalFences.empty())
+            return false;
+    }
+
+    m_RecordedBatchNum = recordedBatchNum;
+    m_RecordedRequestNum = m_ProcessedRequestNum;
+    m_CompletedRequestNum = m_ProcessedRequestNum;
+
+    return true;
+}
+
 Result LoaderImpl::Submit() {
+    MergeLoaderFences(m_WaitFences);
+
     LoaderSubmission& submission = m_Submissions[m_SubmissionNum % m_Submissions.size()];
     submission.requestEnd = m_ProcessedRequestNum;
     submission.stagingEnd = m_StagingEnd;
@@ -1209,6 +1297,7 @@ Result LoaderImpl::Submit() {
         for (const FenceSubmitDesc& fenceSubmitDesc : batchState.signalFences)
             AddLoaderFence(m_SignalFences, fenceSubmitDesc);
     }
+    MergeLoaderFences(m_SignalFences);
 
     if (!m_SignalFences.empty()) {
         queueSubmitDesc = {};
@@ -1306,7 +1395,7 @@ Result LoaderImpl::GetBatchResult(LoaderBatch loaderBatch) {
     if (batchState.requestEnd > m_CompletedRequestNum)
         return Result::NOT_READY;
 
-    return batchState.isFailed ? Result::EXT_ERROR : Result::SUCCESS;
+    return batchState.props.failedRequestNum ? Result::EXT_ERROR : Result::SUCCESS;
 }
 
 void LoaderImpl::Cancel(uint64_t mask, uint64_t value) {
@@ -1337,7 +1426,12 @@ bool LoaderImpl::IsStaged(const LoaderRequestDesc&) {
     return true;
 }
 
-void LoaderImpl::CopyFromHost(const LoaderRequestDesc&, const uint8_t*) {
+bool LoaderImpl::IsDecompressedOnDevice(LoaderDestination, const TextureDesc*) const {
+    return true;
+}
+
+Result LoaderImpl::CopyFromHost(const LoaderRequestDesc&, const uint8_t*) {
+    return Result::UNSUPPORTED;
 }
 
 void LoaderImpl::CmdEnd(CommandBuffer&) {
