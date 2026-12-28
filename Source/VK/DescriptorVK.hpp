@@ -275,6 +275,13 @@ Result DescriptorVK::Create(const TextureViewDesc& textureViewDesc) {
     createInfo.components.b = GetComponentSwizzle(textureViewDescFixed.components.b);
     createInfo.components.a = GetComponentSwizzle(textureViewDescFixed.components.a);
 
+    // 3D views can't select slices, so expose them as layers if the image allows it
+    if (textureDesc.type == TextureType::TEXTURE_3D && textureViewDescFixed.type == TextureView::COLOR_ATTACHMENT && textureVK.Is2DArrayCompatible()) {
+        createInfo.viewType = sliceNum > 1 ? VK_IMAGE_VIEW_TYPE_2D_ARRAY : VK_IMAGE_VIEW_TYPE_2D;
+        createInfo.subresourceRange.baseArrayLayer = textureViewDescFixed.sliceOffset;
+        createInfo.subresourceRange.layerCount = sliceNum;
+    }
+
     const auto& vk = m_Device.GetDispatchTable();
     VkResult vkResult = vk.CreateImageView(m_Device, &createInfo, m_Device.GetVkAllocationCallbacks(), &m_View.image);
     NRI_RETURN_ON_BAD_VKRESULT(&m_Device, vkResult, "vkCreateImageView");

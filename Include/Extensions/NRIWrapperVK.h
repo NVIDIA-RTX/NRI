@@ -83,7 +83,7 @@ NriStruct(TextureVKDesc) {
     Nri(Dim_t) mipNum;
     Nri(Dim_t) layerNum;
     Nri(Sample_t) sampleNum;
-    NriOptional VKFlags vkImageCreateFlags;             // "VK_IMAGE_CREATE_SPARSE_RESIDENCY_BIT" sets "TextureUsageBits::SPARSE"; sparse binding and aliasing are also required
+    NriOptional VKFlags vkImageCreateFlags;             // "VK_IMAGE_CREATE_SPARSE_RESIDENCY_BIT" sets "TextureUsageBits::SPARSE"; sparse binding and aliasing are also required. "VK_IMAGE_CREATE_2D_ARRAY_COMPATIBLE_BIT" is needed to select slices of a 3D texture in "COLOR_ATTACHMENT" views
 };
 
 // The wrapper borrows native objects. Release NRI views and the wrapper before replacing those objects.
