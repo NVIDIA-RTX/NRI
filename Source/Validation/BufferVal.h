@@ -30,6 +30,10 @@ struct BufferVal final : public ObjectVal {
         m_MemoryLocation = memoryLocation;
     }
 
+    inline MemoryLocation GetMemoryLocation() const {
+        return m_MemoryLocation; // "MAX_NUM" = unknown (wrapped)
+    }
+
     inline bool IsHostVisible() const {
         return m_IsBoundToMemory && m_MemoryLocation != MemoryLocation::DEVICE; // "MAX_NUM" = unknown (wrapped)
     }

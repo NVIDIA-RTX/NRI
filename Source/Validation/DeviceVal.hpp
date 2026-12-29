@@ -330,6 +330,9 @@ Result DeviceVal::Create() {
     NRI_RETURN_ON_FAILURE(this, result == Result::SUCCESS, result, "Failed to get 'HelperInterface' interface");
 
     m_IsExtSupported.descriptorHeap = deviceBaseImpl.FillFunctionTable(m_iDescriptorHeapImpl) == Result::SUCCESS;
+#if NRI_ENABLE_LOADER_EXTENSION
+    m_IsExtSupported.loader = deviceBaseImpl.FillFunctionTable(m_iLoaderImpl) == Result::SUCCESS;
+#endif
     m_IsExtSupported.lowLatency = deviceBaseImpl.FillFunctionTable(m_iLowLatencyImpl) == Result::SUCCESS;
     m_IsExtSupported.meshShader = deviceBaseImpl.FillFunctionTable(m_iMeshShaderImpl) == Result::SUCCESS;
     m_IsExtSupported.sparse = deviceBaseImpl.FillFunctionTable(m_iSparseImpl) == Result::SUCCESS;
@@ -1834,6 +1837,8 @@ NRI_INLINE Result DeviceVal::CreateCommittedTexture(MemoryLocation memoryLocatio
     texture = nullptr;
     if (result == Result::SUCCESS)
         result = WrapImplementation<TextureVal>(texture, textureImpl, m_iCoreImpl.DestroyTexture, true);
+    if (texture)
+        ((TextureVal*)texture)->SetMemoryLocation(memoryLocation);
 
     return result;
 }
@@ -2000,6 +2005,8 @@ NRI_INLINE Result DeviceVal::CreatePlacedTexture(Memory* memory, uint64_t offset
     texture = nullptr;
     if (result == Result::SUCCESS)
         result = WrapImplementation<TextureVal>(texture, textureImpl, m_iCoreImpl.DestroyTexture, !memory);
+    if (texture && !memory)
+        ((TextureVal*)texture)->SetMemoryLocation((MemoryLocation)offset);
 
     // Update
     if (texture && memory) {

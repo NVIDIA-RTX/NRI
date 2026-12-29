@@ -45,6 +45,7 @@ void MemoryVal::Bind(TextureVal& texture) {
 
     m_Textures.push_back(&texture);
     texture.SetBoundToMemory(this);
+    texture.SetMemoryLocation(m_MemoryLocation);
 }
 
 void MemoryVal::Bind(AccelerationStructureVal& accelerationStructure) {

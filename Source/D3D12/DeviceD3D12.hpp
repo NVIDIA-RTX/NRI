@@ -203,6 +203,31 @@ static void __stdcall MessageCallback(D3D12_MESSAGE_CATEGORY category, D3D12_MES
     device.ReportMessage(messageType, result, __FILE__, __LINE__, "[%u] %s", id, message);
 }
 
+#    if NRI_ENABLE_LOADER_EXTENSION
+
+// Receives messages disabled in "DisableFalseDirectStorageErrors" and reports errors of the application
+static void __stdcall DirectStorageMessageCallback(D3D12_MESSAGE_CATEGORY category, D3D12_MESSAGE_SEVERITY severity, D3D12_MESSAGE_ID id, LPCSTR message, void* context) {
+    if (id != D3D12_MESSAGE_ID_OBJECT_ACCESSED_WHILE_STILL_IN_USE)
+        return;
+
+    // The message is false only if all queues belong to DirectStorage: "Command Queue (0x0123456789ABCDEF:'ds:copy/cmdqueue')"
+    constexpr char QUEUE[] = "Command Queue (0x";
+    constexpr char DIRECT_STORAGE_NAME[] = ":'ds:";
+    uint32_t queueNum = 0;
+    uint32_t directStorageQueueNum = 0;
+    for (const char* queue = strstr(message, QUEUE); queue; queue = strstr(queue, QUEUE)) {
+        queue += sizeof(QUEUE) - 1;
+        queue += strspn(queue, "0123456789ABCDEFabcdef");
+
+        queueNum++;
+        directStorageQueueNum += strncmp(queue, DIRECT_STORAGE_NAME, sizeof(DIRECT_STORAGE_NAME) - 1) == 0 ? 1 : 0;
+    }
+
+    if (!queueNum || directStorageQueueNum != queueNum)
+        MessageCallback(category, severity, id, message, context);
+}
+
+#    endif
 #endif
 
 #if NRI_ENABLE_NVAPI
@@ -515,8 +540,23 @@ DeviceD3D12::~DeviceD3D12() {
 #if NRI_ENABLE_AGILITY_SDK_SUPPORT
     ComPtr<ID3D12InfoQueueBest> pInfoQueue;
     HRESULT hr = m_Device->QueryInterface(&pInfoQueue);
-    if (SUCCEEDED(hr))
+    if (SUCCEEDED(hr)) {
         pInfoQueue->UnregisterMessageCallback(m_CallbackCookie);
+#    if NRI_ENABLE_LOADER_EXTENSION
+        pInfoQueue->UnregisterMessageCallback(m_DirectStorage.callbackCookie);
+#    endif
+    }
+#endif
+
+#if NRI_ENABLE_LOADER_EXTENSION
+    {
+        std::lock_guard<std::mutex> lock(DirectStorageExt::processMutex);
+
+        std::vector<DeviceD3D12*>& devices = DirectStorageExt::decompressionDevices;
+        devices.erase(std::remove(devices.begin(), devices.end(), this), devices.end());
+    }
+
+    m_DirectStorage.ReleaseFactory(); // holds a reference to the device, which must be destroyed before unloading extensions
 #endif
 
     for (TransferContextD3D12* context : m_TransferContexts)
@@ -731,6 +771,7 @@ Result DeviceD3D12::Create(const DeviceCreationDesc& desc, const DeviceCreationD
 
     // Extensions
     InitializePixExt();
+    InitializeDirectStorageExt();
 
     if (m_Desc.adapterDesc.vendor == Vendor::NVIDIA)
         InitializeNvExt(descD3D12.disableNVAPIInitialization, descD3D12.d3d12Device != nullptr);
@@ -920,6 +961,8 @@ Result DeviceD3D12::Create(const DeviceCreationDesc& desc, const DeviceCreationD
             hr = pInfoQueue->RegisterMessageCallback(MessageCallback, D3D12_MESSAGE_CALLBACK_FLAG_NONE, this, &m_CallbackCookie);
             NRI_RETURN_ON_BAD_HRESULT(this, hr, "ID3D12InfoQueue1::RegisterMessageCallback");
 #endif
+
+            m_AreDebugMessagesConfigured = true;
         }
     }
 
@@ -2187,6 +2230,9 @@ void DeviceD3D12::FillDesc(bool disableD3D12EnhancedBarrier) {
     m_Desc.features.geometryShader = true;
     m_Desc.features.meshShader = options7.MeshShaderTier >= D3D12_MESH_SHADER_TIER_1;
     m_Desc.features.lowLatency = HasNvExt();
+#if NRI_ENABLE_LOADER_EXTENSION
+    m_Desc.features.loader = m_DirectStorage.getFactory != nullptr;
+#endif
     m_Desc.features.componentSwizzle = true;
     m_Desc.features.filterOpMinMax = levels.MaxSupportedFeatureLevel >= D3D_FEATURE_LEVEL_11_1 ? true : false;
     m_Desc.features.logicOp = options.OutputMergerLogicOp != 0;
@@ -2364,6 +2410,79 @@ void DeviceD3D12::InitializePixExt() {
 
     m_Pix.library = pixLibrary;
 }
+
+void DeviceD3D12::InitializeDirectStorageExt() {
+#if NRI_ENABLE_LOADER_EXTENSION
+    // Load library
+    Library* directStorageLibrary = LoadSharedLibrary("dstorage.dll");
+    if (!directStorageLibrary) {
+        NRI_REPORT_WARNING(this, "'NRILoader' is disabled, because 'dstorage.dll' is not found");
+        return;
+    }
+
+    m_DirectStorage.library = directStorageLibrary;
+    m_DirectStorage.coreLibrary = LoadSharedLibrary("dstoragecore.dll");
+    if (!m_DirectStorage.coreLibrary) {
+        NRI_REPORT_WARNING(this, "'NRILoader' is disabled, because 'dstoragecore.dll' is not found");
+        return;
+    }
+
+    m_DirectStorage.getFactory = (DSTORAGE_GETFACTORY)GetSharedLibraryFunction(*directStorageLibrary, "DStorageGetFactory");
+    if (!m_DirectStorage.getFactory)
+        NRI_REPORT_WARNING(this, "'NRILoader' is disabled, because 'DStorageGetFactory()' is not found");
+#endif
+}
+
+#if NRI_ENABLE_LOADER_EXTENSION
+
+// The factory has threads, i.e. it must not be created if the extension is not used
+Result DeviceD3D12::CreateDirectStorageFactory() {
+    std::lock_guard<std::mutex> lock(DirectStorageExt::processMutex);
+
+    if (m_DirectStorage.factory)
+        return Result::SUCCESS;
+
+    HRESULT hr = m_DirectStorage.getFactory(IID_PPV_ARGS(&m_DirectStorage.factory));
+    NRI_RETURN_ON_BAD_HRESULT(this, hr, "DStorageGetFactory");
+
+    m_DirectStorage.ResetStagingBufferSizeIfUnique();
+
+    return Result::SUCCESS;
+}
+
+Result DeviceD3D12::DisableFalseDirectStorageErrors() {
+    ExclusiveScope lock(m_DirectStorage.lock);
+
+    // Otherwise the debug layer belongs to the application: errors must not be hidden and are not reported by NRI
+    ComPtr<ID3D12InfoQueueBest> infoQueue;
+    if (!m_AreDebugMessagesConfigured || m_DirectStorage.areFalseErrorsDisabled || FAILED(m_Device->QueryInterface(IID_PPV_ARGS(&infoQueue))))
+        return Result::SUCCESS;
+
+    HRESULT hr = S_OK;
+
+    // Different regions of a buffer are written by the copy queue (uncompressed) and the decompression queue of DirectStorage in parallel, but the debug layer doesn't track regions.
+    // The filter can't distinguish queues and avoids breaking into the debugger. The callback ignores it and reports the rest
+#    if NRI_ENABLE_AGILITY_SDK_SUPPORT
+    if (!m_DirectStorage.callbackCookie) {
+        hr = infoQueue->RegisterMessageCallback(DirectStorageMessageCallback, D3D12_MESSAGE_CALLBACK_IGNORE_FILTERS, this, &m_DirectStorage.callbackCookie);
+        NRI_RETURN_ON_BAD_HRESULT(this, hr, "ID3D12InfoQueue1::RegisterMessageCallback");
+    }
+#    endif
+
+    D3D12_MESSAGE_ID disableMessageID = D3D12_MESSAGE_ID_OBJECT_ACCESSED_WHILE_STILL_IN_USE;
+
+    D3D12_INFO_QUEUE_FILTER filter = {};
+    filter.DenyList.pIDList = &disableMessageID;
+    filter.DenyList.NumIDs = 1;
+    hr = infoQueue->AddStorageFilterEntries(&filter);
+    NRI_RETURN_ON_BAD_HRESULT(this, hr, "ID3D12InfoQueue::AddStorageFilterEntries");
+
+    m_DirectStorage.areFalseErrorsDisabled = true;
+
+    return Result::SUCCESS;
+}
+
+#endif
 
 Result DeviceD3D12::AcquireTransferContext(QueueD3D12& queue, TransferContextD3D12*& context) {
     ExclusiveScope lock(m_TransferContextLock);

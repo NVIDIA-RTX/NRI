@@ -25,4 +25,6 @@ copy "%ROOT%\_Bin\Debug\NRI.pdb" "%SDK%\Lib\Debug"
 copy "%ROOT%\_Bin\Release\NRI.dll" "%SDK%\Lib\Release"
 copy "%ROOT%\_Bin\Release\NRI.lib" "%SDK%\Lib\Release"
 
+for %%C in (Debug Release) do for %%F in (dstorage.dll dstoragecore.dll) do if exist "%ROOT%\_Bin\%%C\%%F" copy "%ROOT%\_Bin\%%C\%%F" "%SDK%\Lib\%%C"
+
 exit /B %ERRORLEVEL%

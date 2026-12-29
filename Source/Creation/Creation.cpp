@@ -37,6 +37,8 @@
 
 #include "SharedExternal.h"
 
+#include "LoaderDataLayout.h"
+
 #define ADAPTER_MAX_NUM 32u
 
 using namespace nri;
@@ -776,6 +778,10 @@ NRI_API Result NRI_CALL nriGetInterface(const Device& device, const char* interf
         realInterfaceSize = sizeof(HelperInterface);
         if (realInterfaceSize == interfaceSize)
             result = deviceBase.FillFunctionTable(*(HelperInterface*)interfacePtr);
+    } else if (hash == Hash(NRI_STRINGIFY(LoaderInterface))) {
+        realInterfaceSize = sizeof(LoaderInterface);
+        if (realInterfaceSize == interfaceSize)
+            result = deviceBase.FillFunctionTable(*(LoaderInterface*)interfacePtr);
     } else if (hash == Hash(NRI_STRINGIFY(LowLatencyInterface))) {
         realInterfaceSize = sizeof(LowLatencyInterface);
         if (realInterfaceSize == interfaceSize)
@@ -1366,6 +1372,23 @@ NRI_API Format NRI_CALL nriGetSupportedDepthFormat(const CoreInterface& coreInte
         return Format::D32_SFLOAT_S8_UINT;
 
     return Format::UNKNOWN;
+}
+
+NRI_API uint64_t NRI_CALL nriGetLoaderTextureDataLayout(const TextureDesc& textureDesc, Dim_t mipOffset, Dim_t mipNum, TextureDataLayoutDesc* dataLayouts) {
+    const TextureDesc desc = FixTextureDesc(textureDesc);
+    if (mipOffset >= desc.mipNum || mipNum > desc.mipNum - mipOffset || !IsLoaderFormatSupported(desc.format))
+        return 0;
+
+    LoaderRequestDesc requestDesc = {};
+    requestDesc.dstType = LoaderDestination::TEXTURE_MIPS;
+    requestDesc.dst.textureMips.mipOffset = mipOffset;
+    requestDesc.dst.textureMips.mipNum = mipNum;
+
+    // The layout doesn't depend on the GAPI
+    return ForEachLoaderTextureCopy(GraphicsAPI::VK, desc, {}, requestDesc, [&](const LoaderTextureCopy& copy) {
+        if (dataLayouts)
+            *dataLayouts++ = copy.dataLayout;
+    });
 }
 
 NRI_API Result NRI_CALL nriAccumulateDescriptorPoolDesc(DescriptorPoolDesc& descriptorPoolDesc, const DescriptorSetDesc& descriptorSetDesc, uint32_t instanceNum, uint32_t variableDescriptorNum) {
