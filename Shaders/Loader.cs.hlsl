@@ -200,6 +200,7 @@ void main(uint32_t lane : SV_GroupIndex) {
     uint32_t tileStepNum = 0;
     uint32_t inputOffset = 0;
     uint32_t outputOffset = 0;
+    uint32_t tileOutputEnd = 0;
     uint32_t literalNum = 0;    // in the current block, including lengths
     uint32_t codeNum = 0;       // in the current block, including lengths and distances
     uint32_t position = 0;      // in a multi-step state
@@ -394,6 +395,7 @@ void main(uint32_t lane : SV_GroupIndex) {
                 tile.inputSize = desc.y;
                 tile.outputOffset = desc.z;
                 tile.outputSize = desc.w;
+                tileOutputEnd = desc.z + desc.w; // Keep separate from "outputOffset" to avoid false corruption on Intel (32.0.101.7092)
 
                 stream.bits = uint2(g_Input.Load(tile.inputOffset + lane * 4), 0);
                 stream.bitNum = 32;
@@ -422,7 +424,7 @@ void main(uint32_t lane : SV_GroupIndex) {
                 state = STATE_STORED;
                 position = (header >> 3) & 0xFFFF;
                 isBlockDone = position == 0;
-                isCorrupted = position > tile.outputOffset + tile.outputSize - outputOffset;
+                isCorrupted = position > tileOutputEnd - outputOffset;
             } else if (type == 1) {
                 // Fixed codes: 144 x 8 bits, 112 x 9 bits, 24 x 7 bits, 8 x 8 bits, then 32 x 5 bits for distances
                 g_CodeLengths[lane] = lane < 18 ? 0x88888888 : 0x99999999;
@@ -563,7 +565,7 @@ void main(uint32_t lane : SV_GroupIndex) {
             }
 
             readLanes = copyLanes | validLanes;
-            isCorrupted = size > tile.outputOffset + tile.outputSize - outputOffset;
+            isCorrupted = size > tileOutputEnd - outputOffset;
 
             if ((literalLanes & laneBit) && !isCorrupted)
                 WriteByte(offset, symbol);
@@ -620,14 +622,14 @@ void main(uint32_t lane : SV_GroupIndex) {
             tileStepNum++;
 
             isCorrupted = isCorrupted || tileStepNum > g_Constants.tileStepMaxNum;
-            isCorrupted = isCorrupted || outputOffset > tile.outputOffset + tile.outputSize;
+            isCorrupted = isCorrupted || outputOffset > tileOutputEnd;
             isCorrupted = isCorrupted || inputOffset > tile.inputOffset + tile.inputSize + LANE_NUM * 4;
         }
 
         // Next block or tile
         if (isBlockDone && state != STATE_COPY) {
             state = isLastBlock ? STATE_TILE : STATE_BLOCK;
-            isCorrupted = isCorrupted || (isLastBlock && outputOffset != tile.outputOffset + tile.outputSize);
+            isCorrupted = isCorrupted || (isLastBlock && outputOffset != tileOutputEnd);
         }
 
         if (isCorrupted) {
