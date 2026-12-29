@@ -149,7 +149,8 @@ NriStruct(LoaderTextureRegionDesc) {
     Nri(TextureRegionDesc) region;                  // "SPARSE_TEXTURE_TILES": must start at a tile boundary and end at a tile boundary or mip edge
 };
 
-// Mips of a single layer. D3D12: if there is not only mip 0, dimensions of textures with compressed formats must be aligned to blocks (use "TEXTURE_REGION" otherwise)
+// Mips of a single layer.
+// D3D12: if there is not only mip 0, dimensions of textures with compressed formats must be aligned to blocks (use "TEXTURE_REGION" otherwise)
 NriStruct(LoaderTextureMipsDesc) {
     NriPtr(Texture) texture;
     Nri(Dim_t) mipOffset;
@@ -171,10 +172,10 @@ NriStruct(LoaderRequestDesc) {
     // Destination
     Nri(LoaderDestination) dstType;
     union {                                     // Chosen based on "dstType"
-        Nri(LoaderHostMemoryDesc) hostMemory;       //      HOST_MEMORY (always decompressed on the CPU)
-        Nri(LoaderBufferDesc) buffer;               //      BUFFER
-        Nri(LoaderTextureRegionDesc) textureRegion; //      TEXTURE_REGION, SPARSE_TEXTURE_TILES
-        Nri(LoaderTextureMipsDesc) textureMips;     //      TEXTURE_MIPS
+        Nri(LoaderHostMemoryDesc) hostMemory;       // HOST_MEMORY (always decompressed on the CPU)
+        Nri(LoaderBufferDesc) buffer;               // BUFFER
+        Nri(LoaderTextureRegionDesc) textureRegion; // TEXTURE_REGION, SPARSE_TEXTURE_TILES
+        Nri(LoaderTextureMipsDesc) textureMips;     // TEXTURE_MIPS
     } dst;
 
     // Cancellation
