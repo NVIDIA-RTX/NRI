@@ -12,6 +12,23 @@ void BufferD3D11::AddTextureReadback(TextureReadbackD3D11& textureReadback) {
     textureReadback.texture = nullptr;
 }
 
+void BufferD3D11::AddQueryRange(const QueryPoolD3D11* queryPool, uint32_t offset, uint32_t num, uint64_t bufferOffset) {
+    MultiThreadProtection mutiThreadProtection(m_Device);
+
+    uint64_t bufferSize = (uint64_t)num * queryPool->GetQuerySize();
+
+    // Drop completely overwritten ranges to keep the list bounded if the buffer is never mapped
+    for (size_t i = 0; i < m_QueryRanges.size();) {
+        const QueryRange& queryRange = m_QueryRanges[i];
+        if (queryRange.bufferOffset >= bufferOffset && (queryRange.bufferOffset + queryRange.bufferSize) <= (bufferOffset + bufferSize))
+            m_QueryRanges.erase(m_QueryRanges.begin() + i);
+        else
+            i++;
+    }
+
+    m_QueryRanges.push_back({queryPool, bufferOffset, bufferSize, offset, num});
+}
+
 Result BufferD3D11::Create(const BufferDesc& bufferDesc) {
     m_Desc = bufferDesc;
 
@@ -132,10 +149,9 @@ NRI_INLINE void* BufferD3D11::Map(uint64_t offset) {
     uint8_t* ptr = (uint8_t*)mappedData.pData;
 
     // Finalize queries
-    if (m_QueryRange.pool) {
-        m_QueryRange.pool->GetData(ptr + m_QueryRange.bufferOffset, m_QueryRange.offset, m_QueryRange.num);
-        m_QueryRange.pool = nullptr;
-    }
+    for (const QueryRange& queryRange : m_QueryRanges)
+        queryRange.pool->GetData(ptr + queryRange.bufferOffset, queryRange.offset, queryRange.num);
+    m_QueryRanges.clear();
 
     // Finalize readback
     for (const TextureReadbackD3D11& textureReadback : m_TextureReadbacks) {

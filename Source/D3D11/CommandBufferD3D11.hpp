@@ -834,7 +834,7 @@ NRI_INLINE void CommandBufferD3D11::EndQuery(QueryPool& queryPool, uint32_t offs
 }
 
 NRI_INLINE void CommandBufferD3D11::CopyQueries(const QueryPool& queryPool, uint32_t offset, uint32_t num, Buffer& dstBuffer, uint64_t dstOffset) {
-    ((BufferD3D11&)dstBuffer).AssignQueryPoolRange((QueryPoolD3D11*)&queryPool, offset, num, dstOffset);
+    ((BufferD3D11&)dstBuffer).AddQueryRange((QueryPoolD3D11*)&queryPool, offset, num, dstOffset);
 }
 
 NRI_INLINE void CommandBufferD3D11::BeginAnnotation(const char* name, uint32_t bgra) {

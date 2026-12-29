@@ -7,6 +7,7 @@ namespace nri {
 struct QueryRange {
     const QueryPoolD3D11* pool;
     uint64_t bufferOffset;
+    uint64_t bufferSize;
     uint32_t offset;
     uint32_t num;
 };
@@ -31,21 +32,16 @@ struct BufferD3D11 final : public DebugNameBase {
         return m_Device;
     }
 
-    inline void AssignQueryPoolRange(const QueryPoolD3D11* queryPool, uint32_t offset, uint32_t num, uint64_t bufferOffset) {
-        m_QueryRange.pool = queryPool;
-        m_QueryRange.offset = offset;
-        m_QueryRange.num = num;
-        m_QueryRange.bufferOffset = bufferOffset;
-    }
-
     inline BufferD3D11(DeviceD3D11& device)
         : m_TextureReadbacks(device.GetStdAllocator())
+        , m_QueryRanges(device.GetStdAllocator())
         , m_Device(device) {
     }
 
     ~BufferD3D11();
 
     void AddTextureReadback(TextureReadbackD3D11& textureReadback);
+    void AddQueryRange(const QueryPoolD3D11* queryPool, uint32_t offset, uint32_t num, uint64_t bufferOffset);
     Result Create(const BufferDesc& bufferDesc);
     Result Create(const BufferD3D11Desc& bufferD3D11Desc);
     Result Allocate(MemoryLocation memoryLocation, float priority);
@@ -63,7 +59,7 @@ struct BufferD3D11 final : public DebugNameBase {
 
 private:
     Vector<TextureReadbackD3D11> m_TextureReadbacks;
-    QueryRange m_QueryRange = {};
+    Vector<QueryRange> m_QueryRanges;
     BufferDesc m_Desc = {};
     DeviceD3D11& m_Device;
     ComPtr<ID3D11Buffer> m_Buffer;
