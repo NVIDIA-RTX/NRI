@@ -76,10 +76,14 @@ void PipelineLayoutD3D11::Bind(ID3D11DeviceContextBest* deferredContext) {
     }
 }
 
-void PipelineLayoutD3D11::SetRootConstants(ID3D11DeviceContextBest* deferredContext, const SetRootConstantsDesc& setRootConstantsDesc) const {
+void PipelineLayoutD3D11::SetRootConstants(ID3D11DeviceContextBest* deferredContext, uint8_t* rootConstants, const SetRootConstantsDesc& setRootConstantsDesc) const {
     const ConstantBuffer& cb = m_ConstantBuffers[setRootConstantsDesc.rootConstantIndex];
 
-    deferredContext->UpdateSubresource(cb.buffer, 0, nullptr, setRootConstantsDesc.data, 0, 0);
+    uint8_t* dst = rootConstants + cb.offset;
+    uint32_t size = std::min(setRootConstantsDesc.size, cb.size);
+    memcpy(dst, setRootConstantsDesc.data, size);
+
+    deferredContext->UpdateSubresource(cb.buffer, 0, nullptr, dst, 0, 0);
 }
 
 void PipelineLayoutD3D11::SetDescriptorSet(BindPoint bindPoint, BindingState& currentBindingState, ID3D11DeviceContextBest* deferredContext, uint32_t setIndex, const DescriptorSetD3D11* descriptorSet, const DescriptorD3D11* descriptor, uint64_t bufferOffset) const {
@@ -234,11 +238,15 @@ Result PipelineLayoutD3D11::Create(const PipelineLayoutDesc& pipelineLayoutDescI
         ConstantBuffer cb = {};
         cb.shaderStages = GetShaderVisibility(rootConstantDesc.shaderStages, pipelineLayoutDesc.shaderStages);
         cb.slot = rootConstantDesc.registerIndex;
+        cb.offset = m_RootConstantTotalSize;
+        cb.size = Align(rootConstantDesc.size, 16);
+
+        m_RootConstantTotalSize += cb.size;
 
         D3D11_BUFFER_DESC desc = {};
         desc.Usage = D3D11_USAGE_DEFAULT;
         desc.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
-        desc.ByteWidth = Align(rootConstantDesc.size, 16);
+        desc.ByteWidth = cb.size;
 
         HRESULT hr = m_Device->CreateBuffer(&desc, nullptr, &cb.buffer);
         NRI_RETURN_ON_BAD_HRESULT(&m_Device, hr, "ID3D11Device::CreateBuffer");
