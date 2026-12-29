@@ -327,9 +327,9 @@ static WGPUTextureViewDimension GetTextureViewDimensionFromWgsl(const char* begi
         return WGPUTextureViewDimension_2DArray;
     if (IsWgslToken(begin, end, "3d"))
         return WGPUTextureViewDimension_3D;
-    if (IsWgslToken(begin, end, "cube"))
+    if (IsWgslToken(begin, end, "cube") || IsWgslToken(begin, end, "depth_cube"))
         return WGPUTextureViewDimension_Cube;
-    if (IsWgslToken(begin, end, "cube_array"))
+    if (IsWgslToken(begin, end, "cube_array") || IsWgslToken(begin, end, "depth_cube_array"))
         return WGPUTextureViewDimension_CubeArray;
 
     return WGPUTextureViewDimension_2D;
