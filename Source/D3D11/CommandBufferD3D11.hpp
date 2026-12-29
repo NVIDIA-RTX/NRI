@@ -681,17 +681,17 @@ NRI_INLINE void CommandBufferD3D11::ZeroBuffer(Buffer& buffer, uint64_t offset, 
 
     D3D11_BOX box = {};
     box.left = 0;
-    box.right = (uint32_t)size;
     box.bottom = 1;
     box.back = 1;
 
-    while (box.right) {
-        uint32_t blockSize = box.right < zeroBufferDesc.ByteWidth ? box.right : zeroBufferDesc.ByteWidth;
+    while (size) {
+        uint64_t blockSize = std::min(size, (uint64_t)zeroBufferDesc.ByteWidth);
+        box.right = (uint32_t)blockSize; // the source box must fit into the zero buffer
 
-        m_DeferredContext->CopySubresourceRegion(dst, 0, (uint32_t)offset, 0, 0, m_Device.GetZeroBuffer(), 0, &box);
+        m_DeferredContext->CopySubresourceRegion(dst, 0, (uint32_t)offset, 0, 0, zeroBuffer, 0, &box);
 
         offset += blockSize;
-        box.right -= blockSize;
+        size -= blockSize;
     }
 }
 
