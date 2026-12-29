@@ -213,9 +213,9 @@ Result PipelineD3D11::Create(const GraphicsPipelineDesc& pipelineDesc) {
         depthStencilState.FrontFace.StencilPassOp = GetD3D11StencilOpFromStencilOp(sa.front.passOp);
         depthStencilState.FrontFace.StencilFunc = GetD3D11ComparisonFuncFromCompareOp(sa.front.compareOp);
 
-        depthStencilState.BackFace.StencilFailOp = GetD3D11StencilOpFromStencilOp(sa.front.failOp);
-        depthStencilState.BackFace.StencilDepthFailOp = GetD3D11StencilOpFromStencilOp(sa.front.depthFailOp);
-        depthStencilState.BackFace.StencilPassOp = GetD3D11StencilOpFromStencilOp(sa.front.passOp);
+        depthStencilState.BackFace.StencilFailOp = GetD3D11StencilOpFromStencilOp(sa.back.failOp);
+        depthStencilState.BackFace.StencilDepthFailOp = GetD3D11StencilOpFromStencilOp(sa.back.depthFailOp);
+        depthStencilState.BackFace.StencilPassOp = GetD3D11StencilOpFromStencilOp(sa.back.passOp);
         depthStencilState.BackFace.StencilFunc = GetD3D11ComparisonFuncFromCompareOp(sa.back.compareOp);
 
         hr = m_Device->CreateDepthStencilState(&depthStencilState, &m_DepthStencilState);
