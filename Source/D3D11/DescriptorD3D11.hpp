@@ -251,7 +251,7 @@ Result DescriptorD3D11::Create(const BufferViewDesc& bufferViewDesc) {
     m_IsBufferView = true;
 
     Format patchedFormat = Format::UNKNOWN;
-    uint32_t structureStride = bufferViewDesc.structureStride ? bufferViewDesc.structureStride : bufferDesc.structureStride;
+    uint32_t structureStride = 0;
     bool isRaw = false;
 
     if (bufferViewDesc.type == BufferView::CONSTANT_BUFFER) {
@@ -264,7 +264,8 @@ Result DescriptorD3D11::Create(const BufferViewDesc& bufferViewDesc) {
             // D3D11 fixes the structured stride at creation. Raw views let one buffer use several strides
             patchedFormat = Format::R32_UINT;
             isRaw = true;
-        }
+        } else
+            structureStride = bufferViewDesc.structureStride ? bufferViewDesc.structureStride : bufferDesc.structureStride;
     } else if (bufferViewDesc.type == BufferView::BYTE_ADDRESS_BUFFER || bufferViewDesc.type == BufferView::STORAGE_BYTE_ADDRESS_BUFFER) {
         patchedFormat = Format::R32_UINT;
         isRaw = true;
