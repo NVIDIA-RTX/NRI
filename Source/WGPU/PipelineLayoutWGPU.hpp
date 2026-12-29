@@ -18,7 +18,8 @@ static inline void FillLayoutEntry(WGPUBindGroupLayoutEntry& entry, DescriptorTy
         case DescriptorType::TEXTURE:
         case DescriptorType::INPUT_ATTACHMENT:
             // TODO: NRI input attachments are not native WebGPU subpass inputs; keep "shaderFeatures.inputAttachments = false"
-            entry.texture.sampleType = textureSampleType;
+            // Multisampled textures can't be filtered
+            entry.texture.sampleType = (textureMultisampled && textureSampleType == WGPUTextureSampleType_Float) ? WGPUTextureSampleType_UnfilterableFloat : textureSampleType;
             entry.texture.viewDimension = textureViewDimension;
             entry.texture.multisampled = textureMultisampled;
             break;
