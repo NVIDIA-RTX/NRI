@@ -41,7 +41,7 @@ struct BufferD3D11 final : public DebugNameBase {
     ~BufferD3D11();
 
     void AddTextureReadback(TextureReadbackD3D11& textureReadback);
-    void AddQueryRange(const QueryPoolD3D11* queryPool, uint32_t offset, uint32_t num, uint64_t bufferOffset);
+    void AddQueryRange(const QueryRange& queryRange);
     Result Create(const BufferDesc& bufferDesc);
     Result Create(const BufferD3D11Desc& bufferD3D11Desc);
     Result Allocate(MemoryLocation memoryLocation, float priority);
