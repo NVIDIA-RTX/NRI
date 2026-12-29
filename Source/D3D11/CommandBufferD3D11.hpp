@@ -51,6 +51,8 @@ CommandBufferD3D11::CommandBufferD3D11(DeviceD3D11& device)
     : m_BindingState(device.GetStdAllocator())
     , m_PendingTextureReadbacks(device.GetStdAllocator())
     , m_PendingQueryRanges(device.GetStdAllocator())
+    , m_RootConstants(device.GetStdAllocator())
+    , m_RootConstantLayouts(device.GetStdAllocator())
     , m_Device(device)
     , m_DeferredContext(device.GetImmediateContext())
     , m_Version(device.GetImmediateContextVersion()) {
@@ -409,7 +411,29 @@ NRI_INLINE void CommandBufferD3D11::SetPipelineLayout(BindPoint bindPoint, const
     PipelineLayoutD3D11* pipelineLayoutD3D11 = (PipelineLayoutD3D11*)&pipelineLayout;
     pipelineLayoutD3D11->Bind(m_DeferredContext);
 
-    m_PipelineLayout = pipelineLayoutD3D11;
+    if (pipelineLayoutD3D11 != m_PipelineLayout) {
+        uint32_t totalSize = pipelineLayoutD3D11->GetRootConstantTotalSize();
+        if (totalSize) {
+            bool found = false;
+            for (const RootConstantLayoutD3D11& entry : m_RootConstantLayouts) {
+                if (entry.pipelineLayout == pipelineLayoutD3D11) {
+                    m_RootConstantOffset = entry.offset;
+                    found = true;
+                    break;
+                }
+            }
+
+            if (!found) {
+                m_RootConstantOffset = (uint32_t)m_RootConstants.size();
+                m_RootConstants.resize(m_RootConstantOffset + totalSize, 0);
+                m_RootConstantLayouts.push_back({pipelineLayoutD3D11, m_RootConstantOffset});
+            }
+        } else
+            m_RootConstantOffset = 0;
+
+        m_PipelineLayout = pipelineLayoutD3D11;
+    }
+
     m_PipelineBindPoint = bindPoint;
 }
 
@@ -431,7 +455,7 @@ NRI_INLINE void CommandBufferD3D11::SetDescriptorSet(const SetDescriptorSetDesc&
 }
 
 NRI_INLINE void CommandBufferD3D11::SetRootConstants(const SetRootConstantsDesc& setRootConstantsDesc) {
-    m_PipelineLayout->SetRootConstants(m_DeferredContext, setRootConstantsDesc);
+    m_PipelineLayout->SetRootConstants(m_DeferredContext, m_RootConstants.data() + m_RootConstantOffset, setRootConstantsDesc);
 }
 
 NRI_INLINE void CommandBufferD3D11::SetRootDescriptor(const SetRootDescriptorDesc& setRootDescriptorDesc) {
@@ -891,6 +915,9 @@ NRI_INLINE Result CommandBufferD3D11::Begin(const DescriptorPool* descriptorPool
 
     DiscardTextureReadbacks();
     m_PendingQueryRanges.clear();
+    m_RootConstants.clear();
+    m_RootConstantLayouts.clear();
+    m_RootConstantOffset = 0;
     ResetAttachments();
 
     // Dynamic state

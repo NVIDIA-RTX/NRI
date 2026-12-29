@@ -19,6 +19,11 @@ struct PendingQueryRangeD3D11 {
     QueryRange queryRange;
 };
 
+struct RootConstantLayoutD3D11 {
+    const PipelineLayoutD3D11* pipelineLayout;
+    uint32_t offset;
+};
+
 struct CommandBufferD3D11 final : public CommandBufferBase {
     inline DeviceD3D11& GetDevice() const {
         return m_Device;
@@ -105,6 +110,8 @@ private:
     SamplePositionsState m_SamplePositionsState = {};
     Vector<PendingTextureReadbackD3D11> m_PendingTextureReadbacks;
     Vector<PendingQueryRangeD3D11> m_PendingQueryRanges;
+    Vector<uint8_t> m_RootConstants;
+    Vector<RootConstantLayoutD3D11> m_RootConstantLayouts;
     Color32f m_BlendFactor = {};
     DeviceD3D11& m_Device;
     ComPtr<ID3D11DeviceContextBest> m_DeferredContext; // can be immediate to redirect data from emulation
@@ -115,6 +122,7 @@ private:
     PipelineD3D11* m_Pipeline = nullptr;
     float m_DepthBounds[2] = {0.0f, 1.0f};
     uint32_t m_RenderTargetNum = 0;
+    uint32_t m_RootConstantOffset = 0;
     BindPoint m_PipelineBindPoint = BindPoint::INHERIT;
     uint8_t m_StencilRef = 0;
     uint8_t m_Version = 0;
