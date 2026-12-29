@@ -1178,6 +1178,11 @@ void CommandBufferWGPU::ClearStorage(const ClearStorageDesc& clearStorageDesc) {
 
         constants.wordNum = (uint32_t)(clearSize / 4);
 
+        // Spread large clears evenly across rows to stay within the per-dimension dispatch limit
+        uint32_t workGroupNum = DivideUp(constants.wordNum, 64u);
+        uint32_t workGroupNumY = DivideUp(workGroupNum, m_Device.GetDesc().shaderStage.compute.dispatchMaxDim[0]);
+        uint32_t workGroupNumX = DivideUp(workGroupNum, workGroupNumY);
+
         WGPUBindGroupLayout bindGroupLayout = nullptr;
         WGPUComputePipeline pipeline = GetClearStorageBufferPipeline(bindGroupLayout);
         if (!pipeline)
@@ -1204,7 +1209,7 @@ void CommandBufferWGPU::ClearStorage(const ClearStorageDesc& clearStorageDesc) {
             wgpuComputePassEncoderSetPipeline(pass, pipeline);
             wgpuComputePassEncoderSetBindGroup(pass, 0, bindGroup, 0, nullptr);
             wgpuComputePassEncoderSetImmediates(pass, 0, &constants, sizeof(constants));
-            wgpuComputePassEncoderDispatchWorkgroups(pass, DivideUp(constants.wordNum, 64u), 1, 1);
+            wgpuComputePassEncoderDispatchWorkgroups(pass, workGroupNumX, workGroupNumY, 1);
             wgpuComputePassEncoderEnd(pass);
             wgpuComputePassEncoderRelease(pass);
         }
@@ -2051,8 +2056,8 @@ WGPUComputePipeline CommandBufferWGPU::GetClearStorageBufferPipeline(WGPUBindGro
         "var<immediate> c: ClearConstants;\n"
         "@group(0) @binding(0) var<storage, read_write> dst: array<u32>;\n"
         "@compute @workgroup_size(64)\n"
-        "fn main(@builtin(global_invocation_id) id: vec3<u32>) {\n"
-        "    let i = id.x;\n"
+        "fn main(@builtin(global_invocation_id) id: vec3<u32>, @builtin(num_workgroups) groups: vec3<u32>) {\n"
+        "    let i = id.y * groups.x * 64u + id.x;\n"
         "    if (i >= c.wordNum) {\n"
         "        return;\n"
         "    }\n"
