@@ -265,6 +265,7 @@ Result PipelineWGPU::Create(const GraphicsPipelineDesc& graphicsPipelineDesc) {
     primitive.topology = GetPrimitiveTopology(graphicsPipelineDesc.inputAssembly.topology);
     primitive.frontFace = GetFrontFace(graphicsPipelineDesc.rasterization.frontCounterClockwise);
     primitive.cullMode = GetCullMode(graphicsPipelineDesc.rasterization.cullMode);
+    primitive.unclippedDepth = (graphicsPipelineDesc.rasterization.depthClamp && wgpuDeviceHasFeature(m_Device, WGPUFeatureName_DepthClipControl) == WGPU_TRUE) ? WGPU_TRUE : WGPU_FALSE;
 
     bool isStrip = primitive.topology == WGPUPrimitiveTopology_LineStrip || primitive.topology == WGPUPrimitiveTopology_TriangleStrip;
     if (isStrip) {
