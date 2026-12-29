@@ -28,8 +28,10 @@ static uint8_t QueryLatestInterface(ComPtr<ID3D12Device>& in, ComPtr<ID3D12Devic
     uint8_t i = 0;
     for (; i < n; i++) {
         HRESULT hr = in->QueryInterface(versions[i], (void**)&out);
-        if (SUCCEEDED(hr))
+        if (SUCCEEDED(hr) && (i == (n - 1) || !IsUnwrappedByRenderDoc(in, out)))
             break;
+
+        out = nullptr;
     }
 
     NRI_CHECK(n > i, "Unexpected");
@@ -2252,7 +2254,13 @@ void DeviceD3D12::FillDesc(bool disableD3D12EnhancedBarrier) {
     m_Desc.features.resourceAliasing = true;
 
     ComPtr<ID3D12VideoDevice> videoDevice;
-    if (SUCCEEDED(m_Device->QueryInterface(IID_PPV_ARGS(&videoDevice)))) {
+    m_Device->QueryInterface(IID_PPV_ARGS(&videoDevice));
+
+    if (videoDevice && IsUnwrappedByRenderDoc(m_Device, videoDevice)) {
+        NRI_REPORT_WARNING(this, "Video is disabled, because RenderDoc doesn't support it");
+
+        m_Desc.features.video = false;
+    } else if (videoDevice) {
         m_Desc.videoFeatures.decode.H264 = IsVideoDecodeCodecSupported(videoDevice, VideoCodec::H264);
         m_Desc.videoFeatures.decode.H265 = IsVideoDecodeCodecSupported(videoDevice, VideoCodec::H265);
         m_Desc.videoFeatures.decode.AV1 = IsVideoDecodeCodecSupported(videoDevice, VideoCodec::AV1);
