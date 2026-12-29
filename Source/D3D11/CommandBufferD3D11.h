@@ -14,6 +14,11 @@ struct PendingTextureReadbackD3D11 {
     TextureReadbackD3D11 textureReadback;
 };
 
+struct PendingQueryRangeD3D11 {
+    BufferD3D11* dstBuffer;
+    QueryRange queryRange;
+};
+
 struct CommandBufferD3D11 final : public CommandBufferBase {
     inline DeviceD3D11& GetDevice() const {
         return m_Device;
@@ -99,6 +104,7 @@ private:
     std::array<AttachmentDescD3D11, D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT> m_RenderTargets = {};
     SamplePositionsState m_SamplePositionsState = {};
     Vector<PendingTextureReadbackD3D11> m_PendingTextureReadbacks;
+    Vector<PendingQueryRangeD3D11> m_PendingQueryRanges;
     Color32f m_BlendFactor = {};
     DeviceD3D11& m_Device;
     ComPtr<ID3D11DeviceContextBest> m_DeferredContext; // can be immediate to redirect data from emulation

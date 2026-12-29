@@ -50,6 +50,7 @@ static inline Result CreateTextureReadback(DeviceD3D11& device, const TextureD3D
 CommandBufferD3D11::CommandBufferD3D11(DeviceD3D11& device)
     : m_BindingState(device.GetStdAllocator())
     , m_PendingTextureReadbacks(device.GetStdAllocator())
+    , m_PendingQueryRanges(device.GetStdAllocator())
     , m_Device(device)
     , m_DeferredContext(device.GetImmediateContext())
     , m_Version(device.GetImmediateContextVersion()) {
@@ -85,6 +86,10 @@ void CommandBufferD3D11::Submit() {
     for (PendingTextureReadbackD3D11& pendingTextureReadback : m_PendingTextureReadbacks)
         pendingTextureReadback.dstBuffer->AddTextureReadback(pendingTextureReadback.textureReadback);
     m_PendingTextureReadbacks.clear();
+
+    for (const PendingQueryRangeD3D11& pendingQueryRange : m_PendingQueryRanges)
+        pendingQueryRange.dstBuffer->AddQueryRange(pendingQueryRange.queryRange);
+    m_PendingQueryRanges.clear();
 }
 
 Result CommandBufferD3D11::Create(ID3D11DeviceContext* precreatedContext) {
@@ -834,7 +839,21 @@ NRI_INLINE void CommandBufferD3D11::EndQuery(QueryPool& queryPool, uint32_t offs
 }
 
 NRI_INLINE void CommandBufferD3D11::CopyQueries(const QueryPool& queryPool, uint32_t offset, uint32_t num, Buffer& dstBuffer, uint64_t dstOffset) {
-    ((BufferD3D11&)dstBuffer).AssignQueryPoolRange((QueryPoolD3D11*)&queryPool, offset, num, dstOffset);
+    BufferD3D11& dst = (BufferD3D11&)dstBuffer;
+    const QueryPoolD3D11& pool = (QueryPoolD3D11&)queryPool;
+
+    QueryRange queryRange = {};
+    queryRange.pool = &pool;
+    queryRange.bufferOffset = dstOffset;
+    queryRange.bufferSize = (uint64_t)num * pool.GetQuerySize();
+    queryRange.offset = offset;
+    queryRange.num = num;
+
+    // On a deferred context the copy "happens" only if and when the command buffer is submitted
+    if (m_DeferredContext->GetType() == D3D11_DEVICE_CONTEXT_DEFERRED)
+        m_PendingQueryRanges.push_back({&dst, queryRange});
+    else
+        dst.AddQueryRange(queryRange);
 }
 
 NRI_INLINE void CommandBufferD3D11::BeginAnnotation(const char* name, uint32_t bgra) {
@@ -871,6 +890,7 @@ NRI_INLINE Result CommandBufferD3D11::Begin(const DescriptorPool* descriptorPool
     m_PipelineBindPoint = BindPoint::INHERIT;
 
     DiscardTextureReadbacks();
+    m_PendingQueryRanges.clear();
     ResetAttachments();
 
     // Dynamic state
