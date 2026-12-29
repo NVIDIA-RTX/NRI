@@ -240,7 +240,7 @@ if(NRI_ENABLE_VK_SUPPORT)
         DOWNLOAD_EXTRACT_TIMESTAMP 1
         DOWNLOAD_NO_PROGRESS 1
         SOURCE_SUBDIR "ignore CMakeLists.txt"
-        URL "https://github.com/KhronosGroup/Vulkan-Headers/archive/refs/tags/v1.4.371.zip"
+        URL "https://github.com/KhronosGroup/Vulkan-Headers/archive/refs/tags/v1.4.372.zip"
     )
     list(APPEND DEPS vulkan_headers)
 
@@ -374,7 +374,7 @@ if(NRI_ENABLE_SHADERMAKE AND NOT TARGET ShaderMake)
         shadermake
         DOWNLOAD_EXTRACT_TIMESTAMP 1
         DOWNLOAD_NO_PROGRESS 1
-        URL "https://github.com/NVIDIA-RTX/ShaderMake/archive/d7550f0fc69e724461eafbb0462467f2bec1b708.zip"
+        URL "https://github.com/NVIDIA-RTX/ShaderMake/archive/b3fc9f729c058df280c1b6ab6de04db58db51edd.zip"
     )
     list(APPEND DEPS shadermake)
 endif()
