@@ -591,6 +591,11 @@ static void ReflectTextures(DeviceWGPU& device, const ShaderDesc& shaderDesc, Te
                     type.multisampled = ms ? WGPU_TRUE : WGPU_FALSE;
                 }
             }
+        } else if ((op == 28 || op == 29) && count >= 3) {
+            uint32_t resultId = operands[0];
+            uint32_t elementTypeId = operands[1];
+            if (resultId < idBound && elementTypeId < idBound)
+                types[resultId] = types[elementTypeId];
         } else if (op == 32 && count >= 4) {
             uint32_t resultId = operands[0];
             uint32_t typeId = operands[2];
