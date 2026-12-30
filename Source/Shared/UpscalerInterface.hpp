@@ -267,6 +267,7 @@ static inline FfxApiSurfaceFormat FfxConvertFormat(Format format) {
         case Format::RG8_UINT:
             return FFX_API_SURFACE_FORMAT_R8G8_UINT;
         case Format::R32_SFLOAT:
+        case Format::D32_SFLOAT:
             return FFX_API_SURFACE_FORMAT_R32_FLOAT;
         case Format::R9_G9_B9_E5_UFLOAT:
             return FFX_API_SURFACE_FORMAT_R9G9B9E5_SHAREDEXP;
