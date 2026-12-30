@@ -295,17 +295,17 @@ static inline void FillBlendState(D3D12_BLEND_DESC& blendDesc, const GraphicsPip
     const OutputMergerDesc& om = graphicsPipelineDesc.outputMerger;
 
     blendDesc.AlphaToCoverageEnable = (graphicsPipelineDesc.multisample && graphicsPipelineDesc.multisample->alphaToCoverage) ? TRUE : FALSE;
-    blendDesc.IndependentBlendEnable = TRUE;
+    blendDesc.IndependentBlendEnable = (om.logicOp == LogicOp::NONE && om.colorNum > 1) ? TRUE : FALSE; // must be disabled for logic operations by D3D12 spec
 
     for (uint32_t i = 0; i < om.colorNum; i++) {
         const ColorAttachmentDesc& colorAttachmentDesc = om.colors[i];
 
         blendDesc.RenderTarget[i].RenderTargetWriteMask = GetRenderTargetWriteMask(colorAttachmentDesc.colorWriteMask);
         blendDesc.RenderTarget[i].BlendEnable = colorAttachmentDesc.blendEnabled;
+        blendDesc.RenderTarget[i].LogicOpEnable = om.logicOp != LogicOp::NONE ? TRUE : FALSE;
+        blendDesc.RenderTarget[i].LogicOp = GetLogicOp(om.logicOp);
 
         if (colorAttachmentDesc.blendEnabled) {
-            blendDesc.RenderTarget[i].LogicOp = GetLogicOp(om.logicOp);
-            blendDesc.RenderTarget[i].LogicOpEnable = om.logicOp != LogicOp::NONE ? TRUE : FALSE;
             blendDesc.RenderTarget[i].SrcBlend = GetBlend(colorAttachmentDesc.colorBlend.srcFactor, false);
             blendDesc.RenderTarget[i].DestBlend = GetBlend(colorAttachmentDesc.colorBlend.dstFactor, false);
             blendDesc.RenderTarget[i].BlendOp = GetBlendOp(colorAttachmentDesc.colorBlend.op);
