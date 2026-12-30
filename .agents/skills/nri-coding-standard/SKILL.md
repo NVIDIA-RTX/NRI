@@ -48,8 +48,9 @@ Start backend-specific notes with `GAPI: note`, using the NRI backend name. Grou
 - Order instance data by descending storage size, accounting for alignment to minimize padding and total `sizeof`. Preserve layout contracts and initialization/destruction dependencies; verify sizes before and after.
 - Mark debugger layout fields with `// .natvis` at the end of their declaration line. Keep them first in Validation data storage, preserve shared debug-signature slots, and keep `nri.natvis` offsets in sync. Document required last-member placement with "must be last", specifying declaration or destruction order.
 - Apply member ordering only to implementation types under `Source`; do not change public NRI API headers or function-table layouts.
-- Functions needing neither class state nor a member/interface contract are file-local `static inline` helpers near the top of the file.
-- Backend interface implementations called by wrappers in `Impl*.cpp` are not ordinary helpers: keep their GAPI suffixes and define them with `NRI_INLINE`.
+- Functions needing neither class state nor a member/interface contract are file-local helpers near the top of the file. Add `inline` only to clear candidates, such as small conversion functions or trivial value helpers; keep large functions, such as `UpdateAdaptersVK`, `static` without `inline`.
+- Do not add `inline` to callbacks.
+- All NRI API implementations must use `NRI_INLINE` so they can be inlined into the real bodies exposed through NRI interfaces, regardless of function size. Backend implementations called by wrappers in `Impl*.cpp` keep their GAPI suffixes. The ordinary `inline` rules for helpers and callbacks do not apply to `NRI_INLINE`.
 - Wrapper-interface entry points defined directly in `Impl*.cpp` also keep GAPI suffixes to match the corresponding wrapper API function-table members; keep them file-local with `static` and `NRI_CALL`.
 - Omit redundant GAPI suffixes from ordinary file-local helpers in single-GAPI files.
 - Keep GAPI suffixes in `Creation.cpp` and other multi-GAPI files where they disambiguate backend-specific helpers.
