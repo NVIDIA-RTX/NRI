@@ -70,19 +70,6 @@ typedef ID3D12InfoQueue ID3D12InfoQueueBest;
 #endif
 typedef IDXGISwapChain4 IDXGISwapChainBest;
 
-// RenderDoc returns the real object for an interface it doesn't know yet, bypassing its own hooks. COM requires the same "IUnknown"
-static inline bool IsUnwrappedByRenderDoc(IUnknown* in, IUnknown* out) {
-    if (!GetModuleHandleA("renderdoc.dll"))
-        return false;
-
-    ComPtr<IUnknown> inIdentity;
-    ComPtr<IUnknown> outIdentity;
-    in->QueryInterface(IID_PPV_ARGS(&inIdentity));
-    out->QueryInterface(IID_PPV_ARGS(&outIdentity));
-
-    return inIdentity.GetInterface() != outIdentity.GetInterface();
-}
-
 // Interfaces requested directly during creation: raising these versions raises the minimum runtime requirement (creation functions)
 #if NRI_ENABLE_AGILITY_SDK_SUPPORT
 typedef ID3D12Resource2 ID3D12ResourceBest;
@@ -238,6 +225,7 @@ HRESULT CreateDeviceFactory(const char* agilitySdkPath, ID3D12DeviceFactory** fa
 
 } // namespace nri
 
+// Extensions
 #if NRI_ENABLE_AMDAGS
 #    define AGS_GCC // Fixes Clang warning: 'dllexport' attribute only applies to functions, variables, classes, and Objective-C interfaces [-Werror,-Wignored-attributes]
 #    include "amd_ags.h"
@@ -301,6 +289,7 @@ struct PixExt {
     nri::Library* library;
 };
 
+// NRILoader
 #if NRI_ENABLE_LOADER_EXTENSION
 
 typedef HRESULT(WINAPI* DSTORAGE_GETFACTORY)(REFIID riid, _COM_Outptr_ void** ppv);
@@ -352,5 +341,24 @@ struct DirectStorageExt {
 };
 
 #endif
+
+// Capture tools
+static inline bool IsNsightGpuTraceLoaded() {
+    // GPU Trace currently exposes "ID3D12Device16" without supporting its methods
+    return GetModuleHandleA("WarpVizTarget.dll") != nullptr;
+}
+
+static inline bool IsUnwrappedByCaptureTool(IUnknown* in, IUnknown* out) {
+    // Capture tools can return the real object for an unknown interface, bypassing their hooks. COM requires the same "IUnknown"
+    if (!GetModuleHandleA("renderdoc.dll") && !IsNsightGpuTraceLoaded())
+        return false;
+
+    ComPtr<IUnknown> inIdentity;
+    ComPtr<IUnknown> outIdentity;
+    in->QueryInterface(IID_PPV_ARGS(&inIdentity));
+    out->QueryInterface(IID_PPV_ARGS(&outIdentity));
+
+    return inIdentity.GetInterface() != outIdentity.GetInterface();
+}
 
 #include "DeviceD3D12.h"

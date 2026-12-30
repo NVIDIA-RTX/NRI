@@ -27,8 +27,14 @@ static uint8_t QueryLatestInterface(ComPtr<ID3D12Device>& in, ComPtr<ID3D12Devic
 
     uint8_t i = 0;
     for (; i < n; i++) {
+#if NRI_ENABLE_AGILITY_SDK_SUPPORT
+        // Nsight GPU Trace does not support Device16 yet
+        if (versions[i] == __uuidof(ID3D12Device16) && IsNsightGpuTraceLoaded())
+            continue;
+#endif
+
         HRESULT hr = in->QueryInterface(versions[i], (void**)&out);
-        if (SUCCEEDED(hr) && (i == (n - 1) || !IsUnwrappedByRenderDoc(in, out)))
+        if (SUCCEEDED(hr) && (i == (n - 1) || !IsUnwrappedByCaptureTool(in, out)))
             break;
 
         out = nullptr;
@@ -2256,8 +2262,8 @@ void DeviceD3D12::FillDesc(bool disableD3D12EnhancedBarrier) {
     ComPtr<ID3D12VideoDevice> videoDevice;
     m_Device->QueryInterface(IID_PPV_ARGS(&videoDevice));
 
-    if (videoDevice && IsUnwrappedByRenderDoc(m_Device, videoDevice)) {
-        NRI_REPORT_WARNING(this, "Video is disabled, because RenderDoc doesn't support it");
+    if (videoDevice && IsUnwrappedByCaptureTool(m_Device, videoDevice)) {
+        NRI_REPORT_WARNING(this, "Video is disabled, because the capture tool doesn't support it");
 
         m_Desc.features.video = false;
     } else if (videoDevice) {
