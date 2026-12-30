@@ -24,8 +24,10 @@ static uint8_t QueryLatestInterface(ComPtr<ID3D12GraphicsCommandList>& in, ComPt
     uint8_t i = 0;
     for (; i < n; i++) {
         HRESULT hr = in->QueryInterface(versions[i], (void**)&out);
-        if (SUCCEEDED(hr))
+        if (SUCCEEDED(hr) && (i == (n - 1) || !IsUnwrappedByRenderDoc(in, out)))
             break;
+
+        out = nullptr;
     }
 
     NRI_CHECK(n > i, "Unexpected");

@@ -70,6 +70,19 @@ typedef ID3D12InfoQueue ID3D12InfoQueueBest;
 #endif
 typedef IDXGISwapChain4 IDXGISwapChainBest;
 
+// RenderDoc returns the real object for an interface it doesn't know yet, bypassing its own hooks. COM requires the same "IUnknown"
+static inline bool IsUnwrappedByRenderDoc(IUnknown* in, IUnknown* out) {
+    if (!GetModuleHandleA("renderdoc.dll"))
+        return false;
+
+    ComPtr<IUnknown> inIdentity;
+    ComPtr<IUnknown> outIdentity;
+    in->QueryInterface(IID_PPV_ARGS(&inIdentity));
+    out->QueryInterface(IID_PPV_ARGS(&outIdentity));
+
+    return inIdentity.GetInterface() != outIdentity.GetInterface();
+}
+
 // Interfaces requested directly during creation: raising these versions raises the minimum runtime requirement (creation functions)
 #if NRI_ENABLE_AGILITY_SDK_SUPPORT
 typedef ID3D12Resource2 ID3D12ResourceBest;
