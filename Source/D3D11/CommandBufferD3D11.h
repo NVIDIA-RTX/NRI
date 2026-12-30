@@ -21,6 +21,7 @@ struct PendingQueryRangeD3D11 {
 
 struct RootConstantLayoutD3D11 {
     const PipelineLayoutD3D11* pipelineLayout;
+    uint64_t dirtyMask;
     uint32_t offset;
 };
 
@@ -103,6 +104,7 @@ struct CommandBufferD3D11 final : public CommandBufferBase {
 
 private:
     void DiscardTextureReadbacks();
+    void FlushRootConstants();
 
 private:
     BindingState m_BindingState;
@@ -111,6 +113,7 @@ private:
     Vector<PendingTextureReadbackD3D11> m_PendingTextureReadbacks;
     Vector<PendingQueryRangeD3D11> m_PendingQueryRanges;
     Vector<uint8_t> m_RootConstants;
+    Vector<uint32_t> m_PendingRootConstants;
     Vector<RootConstantLayoutD3D11> m_RootConstantLayouts;
     Color32f m_BlendFactor = {};
     DeviceD3D11& m_Device;
@@ -123,6 +126,7 @@ private:
     float m_DepthBounds[2] = {0.0f, 1.0f};
     uint32_t m_RenderTargetNum = 0;
     uint32_t m_RootConstantOffset = 0;
+    uint32_t m_RootConstantLayoutIndex = UINT32_MAX;
     BindPoint m_PipelineBindPoint = BindPoint::INHERIT;
     uint8_t m_StencilRef = 0;
     uint8_t m_Version = 0;

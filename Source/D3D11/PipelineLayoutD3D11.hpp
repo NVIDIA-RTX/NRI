@@ -76,16 +76,6 @@ void PipelineLayoutD3D11::Bind(ID3D11DeviceContextBest* deferredContext) {
     }
 }
 
-void PipelineLayoutD3D11::SetRootConstants(ID3D11DeviceContextBest* deferredContext, uint8_t* rootConstants, const SetRootConstantsDesc& setRootConstantsDesc) const {
-    const ConstantBuffer& cb = m_ConstantBuffers[setRootConstantsDesc.rootConstantIndex];
-
-    uint8_t* dst = rootConstants + cb.offset;
-    uint32_t size = std::min(setRootConstantsDesc.size, cb.size);
-    memcpy(dst, setRootConstantsDesc.data, size);
-
-    deferredContext->UpdateSubresource(cb.buffer, 0, nullptr, dst, 0, 0);
-}
-
 void PipelineLayoutD3D11::SetDescriptorSet(BindPoint bindPoint, BindingState& currentBindingState, ID3D11DeviceContextBest* deferredContext, uint32_t setIndex, const DescriptorSetD3D11* descriptorSet, const DescriptorD3D11* descriptor, uint64_t bufferOffset) const {
     bool isGraphics = bindPoint == BindPoint::GRAPHICS;
     const BindingSet& bindingSet = m_BindingSets[setIndex];

@@ -49,6 +49,10 @@ struct PipelineLayoutD3D11 final : public DebugNameBase {
         return m_RootBindingOffset + rootDescriptorIndex;
     }
 
+    inline const ConstantBuffer& GetRootConstant(uint32_t index) const {
+        return m_ConstantBuffers[index];
+    }
+
     inline uint32_t GetRootConstantTotalSize() const {
         return m_RootConstantTotalSize;
     }
@@ -62,7 +66,6 @@ struct PipelineLayoutD3D11 final : public DebugNameBase {
     }
 
     void Bind(ID3D11DeviceContextBest* deferredContext);
-    void SetRootConstants(ID3D11DeviceContextBest* deferredContext, uint8_t* rootConstants, const SetRootConstantsDesc& setRootConstantsDesc) const;
     void SetDescriptorSet(BindPoint bindPoint, BindingState& currentBindingState, ID3D11DeviceContextBest* deferredContext, uint32_t setIndex, const DescriptorSetD3D11* descriptorSet, const DescriptorD3D11* descriptor, uint64_t bufferOffset) const;
     Result Create(const PipelineLayoutDesc& pipelineDesc);
 
