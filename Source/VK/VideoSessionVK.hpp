@@ -1,6 +1,6 @@
 // © 2026 NVIDIA Corporation
 
-static VkVideoCodecOperationFlagBitsKHR GetVideoCodecOperation(const VideoSessionDesc& videoSessionDesc) {
+static inline VkVideoCodecOperationFlagBitsKHR GetVideoCodecOperation(const VideoSessionDesc& videoSessionDesc) {
     if (videoSessionDesc.type == VideoSessionType::DECODE) {
         switch (videoSessionDesc.codec) {
             case VideoCodec::H264:
@@ -206,7 +206,7 @@ static inline void FillVideoEncodeFeedback(VideoEncodeFeedback& feedback, const 
         feedback.errorFlags = (uint64_t)status;
 }
 
-static Result GetVideoCapabilities(DeviceVK& deviceVK, const VideoSessionDesc& videoSessionDesc, VideoCapabilities& videoCapabilities) {
+NRI_INLINE Result GetVideoCapabilitiesVK(DeviceVK& deviceVK, const VideoSessionDesc& videoSessionDesc, VideoCapabilities& videoCapabilities) {
     VkVideoCodecOperationFlagBitsKHR operation = GetVideoCodecOperation(videoSessionDesc);
     if (!operation || !IsVideoCodecOperationSupported(deviceVK, videoSessionDesc, operation))
         return Result::UNSUPPORTED;
@@ -334,13 +334,13 @@ static Result GetVideoCapabilities(DeviceVK& deviceVK, const VideoSessionDesc& v
     return isExtentSupported ? Result::SUCCESS : Result::UNSUPPORTED;
 }
 
-static Result GetVideoAV1Capabilities(DeviceVK& deviceVK, const VideoSessionDesc& videoSessionDesc, VideoAV1Capabilities& videoAV1Capabilities) {
+NRI_INLINE Result GetVideoAV1CapabilitiesVK(DeviceVK& deviceVK, const VideoSessionDesc& videoSessionDesc, VideoAV1Capabilities& videoAV1Capabilities) {
     videoAV1Capabilities = {};
     if (videoSessionDesc.codec != VideoCodec::AV1)
         return Result::UNSUPPORTED;
 
     VideoCapabilities genericCapabilities = {};
-    Result genericResult = GetVideoCapabilities(deviceVK, videoSessionDesc, genericCapabilities);
+    Result genericResult = GetVideoCapabilitiesVK(deviceVK, videoSessionDesc, genericCapabilities);
     if (genericResult != Result::SUCCESS)
         return genericResult;
 

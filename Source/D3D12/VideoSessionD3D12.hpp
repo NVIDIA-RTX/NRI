@@ -22,7 +22,7 @@ static bool CanCreateVideoDecodeSession(ID3D12VideoDevice* videoDevice, const Vi
     return SUCCEEDED(hr);
 }
 
-static Result GetVideoCapabilities(DeviceD3D12& device, const VideoSessionDesc& videoSessionDesc, VideoCapabilities& videoCapabilities) {
+NRI_INLINE Result GetVideoCapabilitiesD3D12(DeviceD3D12& device, const VideoSessionDesc& videoSessionDesc, VideoCapabilities& videoCapabilities) {
     FillVideoCapabilities(videoCapabilities, videoSessionDesc);
 
     ComPtr<ID3D12VideoDevice> videoDevice;
@@ -81,7 +81,7 @@ static Result GetVideoCapabilities(DeviceD3D12& device, const VideoSessionDesc& 
     return Result::UNSUPPORTED;
 }
 
-static Result GetVideoAV1Capabilities(DeviceD3D12& device, const VideoSessionDesc& videoSessionDesc, VideoAV1Capabilities& videoAV1Capabilities) {
+NRI_INLINE Result GetVideoAV1CapabilitiesD3D12(DeviceD3D12& device, const VideoSessionDesc& videoSessionDesc, VideoAV1Capabilities& videoAV1Capabilities) {
     videoAV1Capabilities = {};
     if (videoSessionDesc.codec != VideoCodec::AV1)
         return Result::UNSUPPORTED;
@@ -92,7 +92,7 @@ static Result GetVideoAV1Capabilities(DeviceD3D12& device, const VideoSessionDes
 
     if (videoSessionDesc.type == VideoSessionType::DECODE) {
         VideoCapabilities videoCapabilities = {};
-        Result result = GetVideoCapabilities(device, videoSessionDesc, videoCapabilities);
+        Result result = GetVideoCapabilitiesD3D12(device, videoSessionDesc, videoCapabilities);
         if (result == Result::SUCCESS)
             FillVideoDecodeAV1Capabilities(videoAV1Capabilities);
 
@@ -107,7 +107,7 @@ static Result GetVideoAV1Capabilities(DeviceD3D12& device, const VideoSessionDes
     return Result::UNSUPPORTED;
 }
 
-static Result GetVideoEncodeFeedback(BufferD3D12& resolvedMetadataReadback, uint64_t resolvedMetadataOffset, VideoEncodeFeedback& feedback) {
+NRI_INLINE Result GetVideoEncodeFeedbackD3D12(BufferD3D12& resolvedMetadataReadback, uint64_t resolvedMetadataOffset, VideoEncodeFeedback& feedback) {
 #if NRI_ENABLE_AGILITY_SDK_SUPPORT
     NRI_CHECK(resolvedMetadataReadback.IsMapped(), "'resolvedMetadataReadback' must be CPU-visible");
 
@@ -135,7 +135,7 @@ static Result GetVideoEncodeFeedback(BufferD3D12& resolvedMetadataReadback, uint
 #endif
 }
 
-static Result GetVideoAV1EncodeDecodeInfo(const VideoSessionD3D12& session, BufferD3D12& resolvedMetadataReadback, uint64_t resolvedMetadataOffset, const VideoAV1EncodeDecodeInfoDesc& desc, VideoAV1EncodeDecodeInfo& info) {
+NRI_INLINE Result GetVideoAV1EncodeDecodeInfoD3D12(const VideoSessionD3D12& session, BufferD3D12& resolvedMetadataReadback, uint64_t resolvedMetadataOffset, const VideoAV1EncodeDecodeInfoDesc& desc, VideoAV1EncodeDecodeInfo& info) {
     info = {};
 #if NRI_ENABLE_AGILITY_SDK_SUPPORT
     NRI_CHECK(desc.feedback && desc.sequence, "'feedback' and 'sequence' must be valid");

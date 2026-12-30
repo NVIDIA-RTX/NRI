@@ -49,7 +49,7 @@ static inline void FillLayoutEntry(WGPUBindGroupLayoutEntry& entry, const Descri
     FillLayoutEntry(entry, range.descriptorType, GetShaderStageFlags(range.shaderStages), WGPUTextureSampleType_Float, WGPUTextureViewDimension_2D, WGPU_FALSE, WGPUTextureFormat_Undefined, WGPUTextureViewDimension_2D, WGPUStorageTextureAccess_WriteOnly, binding, extras);
 }
 
-static bool IsDynamicOffsetRootDescriptor(DescriptorType descriptorType) {
+static inline bool IsDynamicOffsetRootDescriptor(DescriptorType descriptorType) {
     return descriptorType == DescriptorType::CONSTANT_BUFFER
         || descriptorType == DescriptorType::BUFFER
         || descriptorType == DescriptorType::STORAGE_BUFFER
@@ -148,7 +148,7 @@ struct TextureBindingWGPU {
     WGPUStorageTextureAccess access = WGPUStorageTextureAccess_WriteOnly;
 };
 
-static WGPUTextureViewDimension GetTextureViewDimensionFromSpirv(uint32_t dim, uint32_t arrayed) {
+static inline WGPUTextureViewDimension GetTextureViewDimensionFromSpirv(uint32_t dim, uint32_t arrayed) {
     if (dim == 0)
         return WGPUTextureViewDimension_1D;
     if (dim == 2)
@@ -159,7 +159,7 @@ static WGPUTextureViewDimension GetTextureViewDimensionFromSpirv(uint32_t dim, u
     return arrayed ? WGPUTextureViewDimension_2DArray : WGPUTextureViewDimension_2D;
 }
 
-static WGPUTextureViewDimension GetStorageTextureViewDimensionFromSpirv(uint32_t dim, uint32_t arrayed) {
+static inline WGPUTextureViewDimension GetStorageTextureViewDimensionFromSpirv(uint32_t dim, uint32_t arrayed) {
     if (dim == 0)
         return WGPUTextureViewDimension_1D;
     if (dim == 2)
@@ -224,11 +224,11 @@ static bool ParseUintAttribute(const char* searchBegin, const char* searchEnd, c
     return true;
 }
 
-static bool IsWgslIdentifierChar(char c) {
+static inline bool IsWgslIdentifierChar(char c) {
     return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_';
 }
 
-static bool IsWgslToken(const char* begin, const char* end, const char* token) {
+static inline bool IsWgslToken(const char* begin, const char* end, const char* token) {
     size_t tokenLength = strlen(token);
     return end - begin == (ptrdiff_t)tokenLength && strncmp(begin, token, tokenLength) == 0;
 }
@@ -292,7 +292,7 @@ static WGPUTextureFormat GetStorageTextureFormatFromWgsl(const char* begin, cons
     return WGPUTextureFormat_Undefined;
 }
 
-static WGPUTextureViewDimension GetStorageTextureViewDimensionFromWgsl(const char* begin, const char* end) {
+static inline WGPUTextureViewDimension GetStorageTextureViewDimensionFromWgsl(const char* begin, const char* end) {
     if (IsWgslToken(begin, end, "1d"))
         return WGPUTextureViewDimension_1D;
     if (IsWgslToken(begin, end, "3d"))
@@ -303,7 +303,7 @@ static WGPUTextureViewDimension GetStorageTextureViewDimensionFromWgsl(const cha
     return WGPUTextureViewDimension_2D;
 }
 
-static WGPUStorageTextureAccess GetStorageTextureAccessFromWgsl(const char* begin, const char* end) {
+static inline WGPUStorageTextureAccess GetStorageTextureAccessFromWgsl(const char* begin, const char* end) {
     if (IsWgslToken(begin, end, "read"))
         return WGPUStorageTextureAccess_ReadOnly;
     if (IsWgslToken(begin, end, "read_write"))
@@ -312,7 +312,7 @@ static WGPUStorageTextureAccess GetStorageTextureAccessFromWgsl(const char* begi
     return WGPUStorageTextureAccess_WriteOnly;
 }
 
-static WGPUTextureSampleType GetTextureSampleTypeFromWgsl(const char* begin, const char* end) {
+static inline WGPUTextureSampleType GetTextureSampleTypeFromWgsl(const char* begin, const char* end) {
     if (IsWgslToken(begin, end, "i32"))
         return WGPUTextureSampleType_Sint;
     if (IsWgslToken(begin, end, "u32"))
@@ -321,7 +321,7 @@ static WGPUTextureSampleType GetTextureSampleTypeFromWgsl(const char* begin, con
     return WGPUTextureSampleType_Float;
 }
 
-static WGPUTextureViewDimension GetTextureViewDimensionFromWgsl(const char* begin, const char* end) {
+static inline WGPUTextureViewDimension GetTextureViewDimensionFromWgsl(const char* begin, const char* end) {
     if (IsWgslToken(begin, end, "1d"))
         return WGPUTextureViewDimension_1D;
     if (IsWgslToken(begin, end, "2d_array") || IsWgslToken(begin, end, "depth_2d_array"))
@@ -336,11 +336,11 @@ static WGPUTextureViewDimension GetTextureViewDimensionFromWgsl(const char* begi
     return WGPUTextureViewDimension_2D;
 }
 
-static bool IsDepthTextureTypeWgsl(const char* begin, const char* end) {
+static inline bool IsDepthTextureTypeWgsl(const char* begin, const char* end) {
     return end - begin > 6 && strncmp(begin, "depth_", 6) == 0;
 }
 
-static bool IsMultisampledTextureTypeWgsl(const char* begin, const char* end) {
+static inline bool IsMultisampledTextureTypeWgsl(const char* begin, const char* end) {
     return IsWgslToken(begin, end, "multisampled_2d") || IsWgslToken(begin, end, "depth_multisampled_2d");
 }
 
@@ -462,7 +462,7 @@ static void ReflectTexturesFromWgsl(const ShaderDesc& shaderDesc, TextureBinding
     }
 }
 
-static WGPUTextureSampleType GetTextureSampleTypeFromSpirv(const uint32_t* scalarTypes, uint32_t sampledType, uint32_t depth, uint32_t idBound) {
+static inline WGPUTextureSampleType GetTextureSampleTypeFromSpirv(const uint32_t* scalarTypes, uint32_t sampledType, uint32_t depth, uint32_t idBound) {
     if (depth == 1)
         return WGPUTextureSampleType_Depth;
 
@@ -477,7 +477,7 @@ static WGPUTextureSampleType GetTextureSampleTypeFromSpirv(const uint32_t* scala
     return WGPUTextureSampleType_Float;
 }
 
-static WGPUStorageTextureAccess GetStorageTextureAccessFromSpirv(uint32_t accessQualifier) {
+static inline WGPUStorageTextureAccess GetStorageTextureAccessFromSpirv(uint32_t accessQualifier) {
     if (accessQualifier == 0)
         return WGPUStorageTextureAccess_ReadOnly;
     if (accessQualifier == 2)

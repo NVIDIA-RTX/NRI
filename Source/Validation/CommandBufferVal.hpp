@@ -1020,8 +1020,8 @@ NRI_INLINE void CommandBufferVal::CopyBuffer(Buffer& dstBuffer, uint64_t dstOffs
         NRI_RETURN_ON_FAILURE(&m_Device, srcOffset == 0, ReturnVoid(), "'WHOLE_SIZE' is used but 'srcOffset' is not 0");
         NRI_RETURN_ON_FAILURE(&m_Device, dstDesc.size == srcDesc.size, ReturnVoid(), "'WHOLE_SIZE' is used but 'dstBuffer' and 'srcBuffer' have different sizes");
     } else {
-        NRI_RETURN_ON_FAILURE(&m_Device, srcOffset + size <= srcDesc.size, ReturnVoid(), "'srcOffset + size' > srcBuffer.size");
-        NRI_RETURN_ON_FAILURE(&m_Device, dstOffset + size <= dstDesc.size, ReturnVoid(), "'dstOffset + size' > dstBuffer.size");
+        NRI_RETURN_ON_FAILURE(&m_Device, srcOffset <= srcDesc.size && size <= (srcDesc.size - srcOffset), ReturnVoid(), "'srcOffset + size' > srcBuffer.size");
+        NRI_RETURN_ON_FAILURE(&m_Device, dstOffset <= dstDesc.size && size <= (dstDesc.size - dstOffset), ReturnVoid(), "'dstOffset + size' > dstBuffer.size");
     }
 
     Buffer* dstBufferImpl = NRI_GET_IMPL(Buffer, &dstBuffer);
@@ -1081,7 +1081,7 @@ NRI_INLINE void CommandBufferVal::ZeroBuffer(Buffer& buffer, uint64_t offset, ui
     if (size == WHOLE_SIZE) {
         NRI_RETURN_ON_FAILURE(&m_Device, offset == 0, ReturnVoid(), "'WHOLE_SIZE' is used but 'offset' is not 0");
     } else {
-        NRI_RETURN_ON_FAILURE(&m_Device, offset + size <= bufferDesc.size, ReturnVoid(), "'offset + size' > buffer.size");
+        NRI_RETURN_ON_FAILURE(&m_Device, offset <= bufferDesc.size && size <= (bufferDesc.size - offset), ReturnVoid(), "'offset + size' > buffer.size");
     }
 
     uint64_t resolvedSize = size == WHOLE_SIZE ? bufferDesc.size : size;
@@ -1252,7 +1252,7 @@ NRI_INLINE void CommandBufferVal::CopyQueries(const QueryPool& queryPool, uint32
         NRI_RETURN_ON_FAILURE(&m_Device, m_QueueType == QueueType::GRAPHICS || m_QueueType == QueueType::COMPUTE, ReturnVoid(), "the command buffer must belong to a 'GRAPHICS' or 'COMPUTE' queue");
 
     if (!queryPoolVal.IsImported())
-        NRI_RETURN_ON_FAILURE(&m_Device, offset + num <= queryPoolVal.GetQueryNum(), ReturnVoid(), "'offset + num = %u' is out of range", offset + num);
+        NRI_RETURN_ON_FAILURE(&m_Device, offset <= queryPoolVal.GetQueryNum() && num <= (queryPoolVal.GetQueryNum() - offset), ReturnVoid(), "'offset=%u' + 'num=%u' is out of range", offset, num);
 
     QueryPool* queryPoolImpl = NRI_GET_IMPL(QueryPool, &queryPool);
     Buffer* dstBufferImpl = NRI_GET_IMPL(Buffer, &dstBuffer);
@@ -1267,7 +1267,7 @@ NRI_INLINE void CommandBufferVal::ResetQueries(QueryPool& queryPool, uint32_t of
 
     QueryPoolVal& queryPoolVal = (QueryPoolVal&)queryPool;
     if (!queryPoolVal.IsImported())
-        NRI_RETURN_ON_FAILURE(&m_Device, offset + num <= queryPoolVal.GetQueryNum(), ReturnVoid(), "'offset + num = %u' is out of range", offset + num);
+        NRI_RETURN_ON_FAILURE(&m_Device, offset <= queryPoolVal.GetQueryNum() && num <= (queryPoolVal.GetQueryNum() - offset), ReturnVoid(), "'offset=%u' + 'num=%u' is out of range", offset, num);
 
     QueryPool* queryPoolImpl = NRI_GET_IMPL(QueryPool, &queryPool);
     GetCoreInterfaceImpl().CmdResetQueries(*GetImpl(), *queryPoolImpl, offset, num);

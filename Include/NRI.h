@@ -39,7 +39,7 @@ Implicit:
 #pragma once
 
 #define NRI_VERSION 193
-#define NRI_VERSION_DATE "17 December 2026"
+#define NRI_VERSION_DATE "30 December 2026"
 
 // Selects the C or C++ interface automatically. Define "NRI_FORCE_C" to use the C interface in C++
 #include "NRIDescs.h"

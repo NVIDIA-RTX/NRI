@@ -2,7 +2,7 @@
 
 static constexpr WGPUShaderStage GRAPHICS_SHADER_STAGE_MASK_WGPU = (WGPUShaderStage)(WGPUShaderStage_Vertex | WGPUShaderStage_Fragment);
 
-static bool IsSpirvBytecode(const ShaderDesc& shaderDesc) {
+static inline bool IsSpirvBytecode(const ShaderDesc& shaderDesc) {
     constexpr uint32_t SPIRV_MAGIC = 0x07230203;
 
     const uint32_t* spirv = (const uint32_t*)shaderDesc.bytecode;
@@ -132,7 +132,7 @@ static uint64_t GetVertexStreamStride(const VertexInputDesc& vertexInput, uint32
     return stride;
 }
 
-static void FillStencilFace(WGPUStencilFaceState& out, const StencilDesc& in) {
+static inline void FillStencilFace(WGPUStencilFaceState& out, const StencilDesc& in) {
     out.compare = in.compareOp == CompareOp::NONE ? WGPUCompareFunction_Always : GetCompareFunction(in.compareOp);
     out.failOp = GetStencilOperation(in.failOp);
     out.depthFailOp = GetStencilOperation(in.depthFailOp);

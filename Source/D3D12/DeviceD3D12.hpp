@@ -50,7 +50,7 @@ static inline uint64_t HashRootSignatureAndStride(ID3D12RootSignature* rootSigna
     return ((uint64_t)stride << 52ull) | ((uint64_t)rootSignature & ((1ull << 52) - 1));
 }
 
-static const char* GetDredDeviceStateName(D3D12_DRED_DEVICE_STATE state) {
+static inline const char* GetDredDeviceStateName(D3D12_DRED_DEVICE_STATE state) {
     switch (state) {
         case D3D12_DRED_DEVICE_STATE_UNKNOWN:
             return "Unknown";
@@ -256,7 +256,7 @@ static void __stdcall NvapiMessageCallback(void* context, NVAPI_D3D12_RAYTRACING
 
 #endif
 
-static D3D12_RESOURCE_FLAGS GetBufferFlags(BufferUsageBits bufferUsage) {
+static inline D3D12_RESOURCE_FLAGS GetBufferFlags(BufferUsageBits bufferUsage) {
     D3D12_RESOURCE_FLAGS flags = D3D12_RESOURCE_FLAG_NONE;
 
     if (bufferUsage & (BufferUsageBits::SHADER_RESOURCE_STORAGE | BufferUsageBits::SCRATCH))
@@ -273,7 +273,7 @@ static D3D12_RESOURCE_FLAGS GetBufferFlags(BufferUsageBits bufferUsage) {
     return flags;
 }
 
-static D3D12_RESOURCE_FLAGS GetTextureFlags(TextureUsageBits textureUsage) {
+static inline D3D12_RESOURCE_FLAGS GetTextureFlags(TextureUsageBits textureUsage) {
     D3D12_RESOURCE_FLAGS flags = D3D12_RESOURCE_FLAG_NONE;
 
     if (textureUsage & TextureUsageBits::SHADER_RESOURCE_STORAGE)

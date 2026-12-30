@@ -5,7 +5,7 @@ static inline uint64_t GetRootDescriptorBaseOffset(const RootDescriptorMappingWG
     return mapping.dynamicOffsetIndex == uint32_t(-1) ? offset : AlignDown(offset, uint64_t(1) << 32);
 }
 
-static uint32_t GetFormatComponentNum(Format format) {
+static inline uint32_t GetFormatComponentNum(Format format) {
     const FormatProps& props = GetFormatProps(format);
     uint32_t componentNum = 0;
     componentNum += props.redBits ? 1 : 0;
@@ -16,7 +16,7 @@ static uint32_t GetFormatComponentNum(Format format) {
     return std::max(componentNum, 1u);
 }
 
-static const char* GetFormatScalarType(Format format) {
+static inline const char* GetFormatScalarType(Format format) {
     const FormatProps& props = GetFormatProps(format);
     if (props.isInteger)
         return props.isSigned ? "i32" : "u32";
@@ -53,7 +53,7 @@ static std::string GetZeroShaderValue(Format format) {
     return type + "(0)";
 }
 
-static PlaneBits GetFormatPlanes(Format format) {
+static inline PlaneBits GetFormatPlanes(Format format) {
     const FormatProps& props = GetFormatProps(format);
     if (props.isDepth && props.isStencil)
         return PlaneBits::DEPTH | PlaneBits::STENCIL;
@@ -65,7 +65,7 @@ static PlaneBits GetFormatPlanes(Format format) {
     return PlaneBits::COLOR;
 }
 
-static PlaneBits NormalizeClearPlanes(PlaneBits planes, Format format) {
+static inline PlaneBits NormalizeClearPlanes(PlaneBits planes, Format format) {
     return planes == PlaneBits::ALL ? GetFormatPlanes(format) : planes;
 }
 
@@ -105,7 +105,7 @@ static WGPUShaderModule CreateShaderModule(DeviceWGPU& device, const std::string
     return wgpuDeviceCreateShaderModule(device, &desc);
 }
 
-static uint32_t DivideUp(uint32_t x, uint32_t y) {
+static inline uint32_t DivideUp(uint32_t x, uint32_t y) {
     return (x + y - 1) / y;
 }
 
@@ -150,7 +150,7 @@ static const char* GetStorageTextureFormatName(Format format) {
     }
 }
 
-static const char* GetStorageTextureDimensionName(WGPUTextureViewDimension dimension) {
+static inline const char* GetStorageTextureDimensionName(WGPUTextureViewDimension dimension) {
     switch (dimension) {
         case WGPUTextureViewDimension_1D:
             return "1d";
@@ -165,7 +165,7 @@ static const char* GetStorageTextureDimensionName(WGPUTextureViewDimension dimen
     }
 }
 
-static const char* GetStorageTextureValue(Format format) {
+static inline const char* GetStorageTextureValue(Format format) {
     const FormatProps& props = GetFormatProps(format);
     if (props.isInteger)
         return props.isSigned ? "c.i" : "c.u";
@@ -216,7 +216,7 @@ static void AppendStorageTextureStore(std::string& shaderSource, WGPUTextureView
     }
 }
 
-static TextureRegionDesc GetWholeTextureRegion(const TextureDesc& textureDesc) {
+static inline TextureRegionDesc GetWholeTextureRegion(const TextureDesc& textureDesc) {
     TextureRegionDesc region = {};
     region.width = WHOLE_SIZE;
     region.height = WHOLE_SIZE;
@@ -226,7 +226,7 @@ static TextureRegionDesc GetWholeTextureRegion(const TextureDesc& textureDesc) {
     return region;
 }
 
-static void FillTexelCopyTexture(WGPUTexelCopyTextureInfo& out, const TextureWGPU& texture, const TextureRegionDesc& region) {
+static inline void FillTexelCopyTexture(WGPUTexelCopyTextureInfo& out, const TextureWGPU& texture, const TextureRegionDesc& region) {
     out = WGPU_TEXEL_COPY_TEXTURE_INFO_INIT;
     out.texture = texture;
     out.mipLevel = region.mipOffset;
@@ -236,7 +236,7 @@ static void FillTexelCopyTexture(WGPUTexelCopyTextureInfo& out, const TextureWGP
     out.aspect = GetTextureAspect(region.planes);
 }
 
-static WGPUExtent3D GetCopySize(const TextureDesc& textureDesc, const TextureRegionDesc& region) {
+static inline WGPUExtent3D GetCopySize(const TextureDesc& textureDesc, const TextureRegionDesc& region) {
     WGPUExtent3D size = {};
     size.width = GetRegionDimension(GraphicsAPI::WGPU, textureDesc, region, 0);
     size.height = GetRegionDimension(GraphicsAPI::WGPU, textureDesc, region, 1);
@@ -248,7 +248,7 @@ static WGPUExtent3D GetCopySize(const TextureDesc& textureDesc, const TextureReg
     return size;
 }
 
-static uint32_t GetClearChannelBits(const FormatProps& props, uint32_t channelIndex) {
+static inline uint32_t GetClearChannelBits(const FormatProps& props, uint32_t channelIndex) {
     switch (channelIndex) {
         case 0:
             return props.redBits;
@@ -326,7 +326,7 @@ static bool FillClearPatternWords(std::array<uint32_t, 4>& words, uint32_t& peri
     return true;
 }
 
-static bool IsClearValueZero(const Color& value) {
+static inline bool IsClearValueZero(const Color& value) {
     return value.ui.x == 0 && value.ui.y == 0 && value.ui.z == 0 && value.ui.w == 0;
 }
 

@@ -383,7 +383,7 @@ static inline void UpdateAdaptersD3D(AdapterDesc* adapterDescs, uint32_t& adapte
 
 #if NRI_ENABLE_VK_SUPPORT
 
-static uint32_t GetVideoCodecNumVK(VkVideoCodecOperationFlagsKHR videoCodecOperations, bool decode) {
+static inline uint32_t GetVideoCodecNumVK(VkVideoCodecOperationFlagsKHR videoCodecOperations, bool decode) {
     constexpr VkVideoCodecOperationFlagsKHR VIDEO_DECODE_CODEC_OPERATION_MASK_CREATION = 0x0000FFFF;
     constexpr VkVideoCodecOperationFlagsKHR VIDEO_ENCODE_CODEC_OPERATION_MASK_CREATION = 0xFFFF0000;
 
@@ -616,7 +616,7 @@ CLEANUP:
 
 #if NRI_ENABLE_WGPU_SUPPORT
 
-static Architecture GetArchitecture(WGPUAdapterType adapterType) {
+static inline Architecture GetArchitecture(WGPUAdapterType adapterType) {
     switch (adapterType) {
         case WGPUAdapterType_DiscreteGPU:
             return Architecture::DISCRETE;
