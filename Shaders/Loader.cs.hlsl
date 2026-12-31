@@ -9,12 +9,36 @@ Data is split into 64 KB tiles. A tile is a sequence of DEFLATE blocks, but symb
 each lane of a thread group reads its own stream. Streams are interleaved: when a lane needs more bits, it takes the next unread 32-bit word of the tile,
 lanes are served in order. A length symbol is followed by its distance in the next round of the same lane. The longest match is 65538 bytes, not 258.
 
-The decoder is a state machine: a step has two phases, each ends with a barrier. Barriers are never inside of data-dependent control flow, because not all
-shader compilers accept this. All lanes compute the same shared state ("uniform" below) from the data published in the group shared memory.
+The decoder is a state machine: a step has two phases, each ends with a barrier. Symbols are read in a separate loop, which is responsible for almost all of
+the time. All lanes compute the same shared state ("uniform" below) from the data published in the group shared memory. Copies are independent of each other,
+if a source is not the output of a pending copy: most of them are done in parallel.
 */
 
+// "AllMemoryBarrierWithGroupSync" has the device scope in SPIRV, but only the group shares the output
+#ifdef __spirv__
+#    define SPIRV_SCOPE_WORKGROUP           2
+#    define SPIRV_SEMANTICS_ACQUIRE_RELEASE 0x8
+#    define SPIRV_SEMANTICS_UNIFORM_MEMORY  0x40
+#    define SPIRV_SEMANTICS_GROUP_MEMORY    0x100
+
+[[vk::ext_instruction(224)]] void OpControlBarrier(uint32_t executionScope, uint32_t memoryScope, uint32_t semantics);
+#endif
+
+// FXC accepts a barrier in a branch or a loop only if the condition is read from the group shared memory between barriers
+#ifdef __hlsl_dx_compiler
+#    define MAKE_UNIFORM(condition)
+#else
+#    define MAKE_UNIFORM(condition) \
+        GroupMemoryBarrierWithGroupSync(); \
+        if (lane == 0) \
+            g_Uniform = condition ? 1 : 0; \
+        GroupMemoryBarrierWithGroupSync(); \
+        condition = g_Uniform != 0; \
+        GroupMemoryBarrierWithGroupSync()
+#endif
+
 #define LANE_NUM            32
-#define ALL_LANES           0xFFFFFFFF
+#define ALL_LANES           0xFFFFFFFFu
 #define TILE_DESC_SIZE      16
 
 #define MAX_LITERAL_NUM     288
@@ -29,16 +53,15 @@ shader compilers accept this. All lanes compute the same shared state ("uniform"
 #define STATE_LENGTHS_INIT  3 // read lengths of the codes used to compress code lengths
 #define STATE_LENGTHS       4 // read code lengths
 #define STATE_SYMBOLS_INIT  5 // sort symbols by code length
-#define STATE_SYMBOLS       6 // read symbols, write literals
-#define STATE_COPY          7 // copy matches
-#define STATE_DONE          8
+#define STATE_SYMBOLS       6 // read symbols, write literals, copy matches
+#define STATE_DONE          7
 
 // Votes
 #define VOTE_REFILL         0 // a lane needs more bits
 #define VOTE_A              1
 #define VOTE_B              2
-#define VOTE_C              3
-#define VOTE_NUM            4
+#define VOTE_SIZES          4 // output size of each 4 lanes
+#define VOTE_NUM            12
 
 struct Constants {
     uint32_t tileDescOffset; // in "g_Input"
@@ -68,13 +91,22 @@ groupshared uint32_t g_Votes[2 * VOTE_NUM]; // for even and odd steps
 groupshared uint32_t g_Values[LANE_NUM];
 groupshared uint32_t g_CodeLengths[64];         // 4 bits per symbol
 groupshared uint32_t g_CodeNums[LANE_NUM];      // number of codes by length, "16+" is for distances
-groupshared uint32_t g_FirstCodes[LANE_NUM];    // first code by length (left-aligned)
-groupshared uint32_t g_FirstSymbols[LANE_NUM];  // symbol of the first code by length
+groupshared uint32_t g_Codes[LANE_NUM];         // by length: the first code (left-aligned) in the upper 16 bits, index of its symbol in the lower 16 bits
 groupshared uint32_t g_NextSymbols[LANE_NUM];
 groupshared uint32_t g_Symbols[MAX_SYMBOL_NUM]; // sorted by code
 groupshared uint32_t g_CopyOffsets[LANE_NUM];
 groupshared uint32_t g_CopyDistances[LANE_NUM];
 groupshared uint32_t g_CopySizes[LANE_NUM];
+groupshared uint32_t g_DoneLanes;
+groupshared uint32_t g_Uniform;
+
+void GroupBarrier() {
+#ifdef __spirv__
+    OpControlBarrier(SPIRV_SCOPE_WORKGROUP, SPIRV_SCOPE_WORKGROUP, SPIRV_SEMANTICS_ACQUIRE_RELEASE | SPIRV_SEMANTICS_UNIFORM_MEMORY | SPIRV_SEMANTICS_GROUP_MEMORY);
+#else
+    AllMemoryBarrierWithGroupSync();
+#endif
+}
 
 uint32_t GetMask(uint32_t bitNum) { // [0; 31]
     return (1u << bitNum) - 1u;
@@ -116,19 +148,24 @@ void SetCodeLengths(uint32_t symbol, uint32_t num, uint32_t codeLength) { // "nu
 }
 
 uint32_t DecodeSymbol(uint32_t bits, uint32_t table, out uint32_t codeLength) { // "table" is 0 or 16
-    uint32_t code = reversebits(bits) & 0xFFFF0000;
+    uint32_t code = reversebits(bits) & 0xFFFE0000; // up to 15 bits
+    uint32_t key = code | 0xFFFF;
 
     // The last length with the first code not greater than the code
     uint32_t i = table;
-    i += code >= g_FirstCodes[i + 8] ? 8 : 0;
-    i += code >= g_FirstCodes[i + 4] ? 4 : 0;
-    i += code >= g_FirstCodes[i + 2] ? 2 : 0;
-    i += code >= g_FirstCodes[i + 1] ? 1 : 0;
+    uint3 next = uint3(g_Codes[i + 4], g_Codes[i + 8], g_Codes[i + 12]);
+    i += (key >= next.x ? 4 : 0) + (key >= next.y ? 4 : 0) + (key >= next.z ? 4 : 0);
 
-    codeLength = max(i - table, 1);
-    i = table + codeLength;
+    uint4 last = uint4(g_Codes[i], g_Codes[i + 1], g_Codes[i + 2], g_Codes[i + 3]);
+    i += (key >= last.y ? 1 : 0) + (key >= last.z ? 1 : 0) + (key >= last.w ? 1 : 0);
 
-    uint32_t index = g_FirstSymbols[i] + ((code - g_FirstCodes[i]) >> (32 - codeLength));
+    uint32_t first = key >= last.y ? last.y : last.x;
+    first = key >= last.z ? last.z : first;
+    first = key >= last.w ? last.w : first;
+
+    codeLength = i - table; // at least 1
+
+    uint32_t index = (first & 0xFFFF) + ((code - (first & 0xFFFF0000)) >> (32 - codeLength));
     index = min(index, MAX_SYMBOL_NUM - 1);
 
     // Clamping is needed only for corrupted data
@@ -142,48 +179,78 @@ void WriteByte(uint32_t offset, uint32_t value) {
     g_Output.InterlockedOr(offset & ~3u, value << ((offset & 3) * 8), unused);
 }
 
-uint32_t ReadByte(uint32_t offset) {
-    return (g_Output.Load(offset & ~3u) >> ((offset & 3) * 8)) & 0xFF;
+uint32_t ReadUnaligned(uint32_t offset) { // 4 bytes
+    uint32_t shift = (offset & 3) * 8;
+    uint2 data = g_Output.Load2(offset & ~3u);
+
+    return (data.x >> shift) | ((data.y << 1) << (31 - shift));
 }
 
-// Writes each "stride"-th word of a match. Reads only the data preceding the match, i.e. words are independent
-void CopyMatch(uint32_t offset, uint32_t distance, uint32_t size, uint32_t firstWord, uint32_t stride) {
+// Writes 4 words clamped to "[begin; end)"
+void Write4(uint32_t word, uint4 data, uint32_t begin, uint32_t end) {
+    int4 byteNum = clamp((int32_t)(end - word) - int4(0, 4, 8, 12), 1, 4);
+    data &= 0xFFFFFFFFu >> (uint4)(32 - byteNum * 8);
+    data.x &= 0xFFFFFFFFu << ((max(begin, word) - word) * 8);
+
+    uint32_t unused;
+    g_Output.InterlockedOr(word, data.x, unused);
+
+    if (word + 4 < end)
+        g_Output.InterlockedOr(word + 4, data.y, unused);
+
+    if (word + 8 < end)
+        g_Output.InterlockedOr(word + 8, data.z, unused);
+
+    if (word + 12 < end)
+        g_Output.InterlockedOr(word + 12, data.w, unused);
+}
+
+// Copies each "stride"-th 16 bytes of a match. Reads only the data preceding the match, i.e. all parts are independent
+void CopyMatch(uint32_t offset, uint32_t distance, uint32_t size, uint32_t first, uint32_t stride) {
     uint32_t end = offset + size;
     uint32_t src = offset - distance;
-    uint32_t wordNum = ((offset & 3) + size + 3) / 4;
+    uint32_t word = (offset & ~3u) + first * 16;
 
-    [loop]
-    for (uint32_t w = firstWord; w < wordNum; w += stride) {
-        uint32_t word = (offset & ~3u) + w * 4;
-        uint32_t wordBegin = max(word, offset);
-        uint32_t byteNum = min(word + 4, end) - wordBegin;
-        uint32_t i = wordBegin - offset;
-        uint32_t data = 0;
+    if (size <= distance) {
+        uint32_t shift = ((0 - distance) & 3) * 8;
 
-        if (size > distance)
-            i %= distance;
+        [loop]
+        for (; word < end; word += stride * 16) {
+            uint32_t from = (word - distance) & ~3u; // the first word can start before the buffer
+            uint32_t head = g_Output.Load(from < word ? from : 0);
+            uint4 tail = g_Output.Load4(from + 4);
 
-        if (i + byteNum <= distance) {
-            uint32_t from = src + i;
-            uint32_t shift = (from & 3) * 8;
-
-            data = g_Output.Load(from & ~3u) >> shift;
-
-            if (shift + byteNum * 8 > 32)
-                data |= g_Output.Load((from & ~3u) + 4) << (32 - shift);
-        } else {
-            [loop]
-            for (uint32_t n = 0; n < byteNum; n++) {
-                data |= ReadByte(src + i) << (n * 8);
-                i = i + 1 == distance ? 0 : i + 1;
-            }
+            Write4(word, (uint4(head, tail.xyz) >> shift) | ((tail << 1) << (31 - shift)), offset, end);
+        }
+    } else {
+        // The match overlaps itself, i.e. repeats "distance" bytes
+        uint2 pattern = 0;
+        if (distance < 4) {
+            pattern.x = ReadUnaligned(src) & GetMask(distance * 8);
+            pattern.x |= pattern.x << (distance * 8);
+            pattern.x |= distance == 1 ? pattern.x << 16 : 0;
+            pattern.y = distance == 3 ? (pattern.x >> 8) | (pattern.x << 16) : pattern.x;
         }
 
-        if (byteNum == 4)
-            g_Output.Store(word, data);
-        else {
-            uint32_t unused;
-            g_Output.InterlockedOr(word, (data & GetMask(byteNum * 8)) << ((wordBegin & 3) * 8), unused);
+        [loop]
+        for (; word < end; word += stride * 16) {
+            uint4 data;
+
+            [unroll]
+            for (uint32_t i = 0; i < 4; i++) {
+                uint32_t n = (word + i * 4 + distance - offset) % distance; // the first word can start before the match
+                if (distance < 4)
+                    data[i] = (pattern.x >> (n * 8)) | ((pattern.y << 1) << (31 - n * 8));
+                else {
+                    data[i] = ReadUnaligned(src + n);
+
+                    uint32_t byteNum = distance - n;
+                    if (byteNum < 4)
+                        data[i] = (data[i] & GetMask(byteNum * 8)) | (ReadUnaligned(src) << (byteNum * 8));
+                }
+            }
+
+            Write4(word, data, offset, end);
         }
     }
 }
@@ -206,7 +273,7 @@ void main(uint32_t lane : SV_GroupIndex) {
     uint32_t position = 0;      // in a multi-step state
     uint32_t lastCodeLength = 0;
     uint32_t copyLanes = 0;     // read distances in this round
-    uint32_t pendingLanes = 0;  // have not copied yet
+    uint32_t pendingLanes = 0;  // have not finished copying
     bool isLastBlock = false;
     bool isBlockEnd = false;    // only distances are left
 
@@ -215,26 +282,288 @@ void main(uint32_t lane : SV_GroupIndex) {
     uint32_t bitNum = 0;
     uint32_t symbol = 0;
     uint32_t value = 0;
+    uint32_t lengthOffset = 0;  // the next copy, waits for the distance
+    uint32_t length = 0;
     uint32_t copyOffset = 0;
+    uint32_t copyDistance = 0;
     uint32_t copySize = 0;
+    uint32_t sourceLanes = 0;   // pending copies writing the source of this one
     uint32_t nextSymbolIndex = 0;
     uint32_t nextSymbolAdd = 0;
 
     if (lane < 2 * VOTE_NUM)
         g_Votes[lane] = 0;
 
-    if (lane == 0)
+    if (lane == 0) {
         g_IsDone = 0;
+        g_DoneLanes = 0;
+    }
 
     GroupMemoryBarrierWithGroupSync();
 
+    // Still zeros, but FXC fails if it knows that some loops have nothing to do for the first time
+    pendingLanes = g_DoneLanes;
+    copyDistance = g_DoneLanes;
+    copySize = g_DoneLanes;
+
     [loop]
     for (uint32_t step = 0;; step++) {
+        bool isCorrupted = false;
+
+        // Symbols take most of the time, i.e. this loop is what matters for performance. A step is a round
+        bool isSymbols = state == STATE_SYMBOLS;
+        MAKE_UNIFORM(isSymbols);
+
+        if (isSymbols) {
+            [loop]
+            while (isSymbols) {
+                const uint32_t roundVotes = (step & 1) * VOTE_NUM;
+                step++;
+
+                //======================================================================================================
+                // Decode a symbol
+                //======================================================================================================
+
+                bool isCopy = (copyLanes & laneBit) != 0;
+                bool isLength = false;
+                bool isEnd = false;
+                uint32_t size = 0; // in the output
+
+                bitNum = 0;
+
+                if (isCopy || !isBlockEnd) {
+                    symbol = DecodeSymbol(stream.bits.x, isCopy ? 16 : 0, bitNum);
+
+                    uint32_t extraBitNum = 0;
+                    if (isCopy) {
+                        // Distance
+                        value = 1 + symbol;
+
+                        if (symbol >= 4) {
+                            extraBitNum = (symbol >> 1) - 1;
+                            value = 1 + ((2 + (symbol & 1)) << extraBitNum);
+                        }
+                    } else if (symbol > END_OF_BLOCK) {
+                        // Length
+                        uint32_t i = symbol - END_OF_BLOCK - 1;
+                        value = 3 + i;
+
+                        if (i >= 28) {
+                            extraBitNum = 16;
+                            value = 3;
+                        } else if (i >= 8) {
+                            extraBitNum = (i >> 2) - 1;
+                            value = 3 + ((4 + (i & 3)) << extraBitNum);
+                        }
+
+                        isLength = true;
+                    } else {
+                        isEnd = symbol == END_OF_BLOCK;
+                        size = isEnd ? 0 : 1;
+                    }
+
+                    value += (stream.bits.x >> bitNum) & GetMask(extraBitNum);
+                    bitNum += extraBitNum;
+                    size = isLength ? value : size;
+                }
+
+                g_Values[lane] = size;
+
+                if (size != 0)
+                    InterlockedAdd(g_Votes[roundVotes + VOTE_SIZES + lane / 4], size);
+                if (isLength)
+                    InterlockedOr(g_Votes[roundVotes + VOTE_A], laneBit);
+                if (isEnd)
+                    InterlockedOr(g_Votes[roundVotes + VOTE_B], laneBit);
+                if ((stream.bitNum - bitNum) < 32 && bitNum != 0)
+                    InterlockedOr(g_Votes[roundVotes + VOTE_REFILL], laneBit);
+
+                GroupMemoryBarrierWithGroupSync();
+
+                //======================================================================================================
+                // Update shared state, write literals
+                //======================================================================================================
+
+                uint32_t lengthLanes = g_Votes[roundVotes + VOTE_A];
+                uint32_t endLanes = g_Votes[roundVotes + VOTE_B];
+                uint32_t refillLanes = g_Votes[roundVotes + VOTE_REFILL];
+
+                uint32_t validLanes = ALL_LANES;
+                if (endLanes != 0)
+                    validLanes = (2u << firstbitlow(endLanes)) - 1u;
+
+                uint32_t readLanes = copyLanes | validLanes; // lanes which really read bits
+                lengthLanes &= validLanes;
+                refillLanes &= readLanes;
+
+                // Output offset
+                uint32_t offset = outputOffset;
+                uint32_t roundSize = 0;
+                if (endLanes == 0) {
+                    [unroll]
+                    for (uint32_t i = 0; i < LANE_NUM / 4; i++) {
+                        uint32_t otherSize = g_Votes[roundVotes + VOTE_SIZES + i];
+                        offset += i < lane / 4 ? otherSize : 0;
+                        roundSize += otherSize;
+                    }
+
+                    [unroll]
+                    for (uint32_t j = 0; j < 3; j++)
+                        offset += j < (lane & 3) ? g_Values[(lane & ~3u) + j] : 0;
+                } else {
+                    [loop]
+                    for (uint32_t i = 0; i < LANE_NUM; i++) {
+                        uint32_t otherSize = (validLanes & (1u << i)) ? g_Values[i] : 0;
+                        offset += i < lane ? otherSize : 0;
+                        roundSize += otherSize;
+                    }
+                }
+
+                // Read more bits
+                if (readLanes & laneBit) {
+                    SkipBits(stream, bitNum);
+
+                    if (refillLanes & laneBit)
+                        AddBits(stream, g_Input.Load(inputOffset + countbits(refillLanes & lanesBelow) * 4));
+                }
+
+                inputOffset += countbits(refillLanes) * 4;
+                tileStepNum++;
+
+                isCorrupted = roundSize > tileOutputEnd - outputOffset;
+                isCorrupted = isCorrupted || tileStepNum > g_Constants.tileStepMaxNum;
+                isCorrupted = isCorrupted || inputOffset > tile.inputOffset + tile.inputSize + LANE_NUM * 4;
+
+                // The loop can't be left here, write nothing instead
+                if (isCorrupted) {
+                    offset = outputOffset;
+                    roundSize = 0;
+                    size = 0;
+                }
+
+                if (size == 1 && (validLanes & laneBit))
+                    WriteByte(offset, symbol);
+
+                // The length was in the previous round
+                if (isCopy) {
+                    copyOffset = lengthOffset;
+                    copyDistance = min(value, copyOffset - tile.outputOffset); // prevent reading before the tile
+                    copySize = copyDistance ? length : 0;
+
+                    g_CopyOffsets[lane] = copyOffset;
+                    g_CopyDistances[lane] = copyDistance;
+                    g_CopySizes[lane] = copySize;
+                }
+
+                lengthOffset = offset;
+                length = size;
+
+                outputOffset += roundSize;
+                isBlockEnd = isBlockEnd || endLanes != 0;
+
+                // Lanes with older copies can start new ones in the next round, i.e. these copies must be finished in this round
+                const uint32_t olderLanes = pendingLanes;
+                const uint32_t finishedLanes = (isBlockEnd && lengthLanes == 0) ? ALL_LANES : olderLanes;
+
+                pendingLanes |= copyLanes;
+                copyLanes = lengthLanes;
+
+                const uint32_t startLanes = pendingLanes;
+
+                if (lane == 0)
+                    g_DoneLanes = 0;
+
+                // Clear votes for the next step
+                if (lane < VOTE_NUM)
+                    g_Votes[(VOTE_NUM - roundVotes) + lane] = 0;
+
+                GroupBarrier();
+
+                //======================================================================================================
+                // Copy matches
+                //======================================================================================================
+
+                bool isPending = pendingLanes != 0;
+                MAKE_UNIFORM(isPending);
+
+                if (isPending) {
+                    // Find pending copies writing the source of a new one
+                    if (isCopy)
+                        sourceLanes = 0;
+
+                    uint32_t sourceBegin = copyOffset - copyDistance;
+                    uint32_t sourceEnd = sourceBegin + min(copyDistance, copySize);
+
+                    [loop]
+                    for (uint32_t lanes = pendingLanes; lanes != 0;) {
+                        // "31" if nothing is left, it's harmless: not pending lanes are ignored below
+                        uint4 l;
+                        [unroll]
+                        for (uint32_t i = 0; i < 4; i++) {
+                            l[i] = firstbitlow(lanes) & 31;
+                            lanes &= lanes - 1;
+                        }
+
+                        uint4 begins = uint4(g_CopyOffsets[l.x], g_CopyOffsets[l.y], g_CopyOffsets[l.z], g_CopyOffsets[l.w]);
+                        uint4 ends = begins + uint4(g_CopySizes[l.x], g_CopySizes[l.y], g_CopySizes[l.z], g_CopySizes[l.w]);
+
+                        if (isCopy) {
+                            [unroll]
+                            for (uint32_t j = 0; j < 4; j++)
+                                sourceLanes |= (begins[j] < sourceEnd && sourceBegin < ends[j]) ? 1u << l[j] : 0;
+                        }
+                    }
+
+                    [loop]
+                    while (isPending) {
+                        // The oldest copy doesn't depend on others, i.e. there is always something to do
+                        uint32_t first = firstbitlow((pendingLanes & olderLanes) ? (pendingLanes & olderLanes) : pendingLanes);
+                        uint32_t firstSize = g_CopySizes[first];
+                        bool isReady = false;
+
+                        if (firstSize > LONG_COPY_SIZE) {
+                            CopyMatch(g_CopyOffsets[first], g_CopyDistances[first], firstSize, lane, LANE_NUM);
+                            isReady = lane == first;
+                        } else {
+                            isReady = (pendingLanes & laneBit) != 0 && (pendingLanes & sourceLanes) == 0 && copySize <= LONG_COPY_SIZE;
+                            if (isReady)
+                                CopyMatch(copyOffset, copyDistance, copySize, 0, 1);
+                        }
+
+                        if (isReady)
+                            InterlockedOr(g_DoneLanes, laneBit);
+
+                        GroupBarrier();
+
+                        // Copies of this round can be finished in the next one, together with new ones
+                        pendingLanes = startLanes & ~g_DoneLanes;
+                        GroupMemoryBarrierWithGroupSync(); // the next iteration writes "g_DoneLanes"
+                        isPending = (pendingLanes & finishedLanes) != 0;
+                        MAKE_UNIFORM(isPending);
+                    }
+
+                    sourceLanes &= pendingLanes;
+                }
+
+                isSymbols = !isCorrupted && (copyLanes != 0 || !isBlockEnd);
+                MAKE_UNIFORM(isSymbols);
+            }
+
+            // Next block or tile
+            state = (isCorrupted || isLastBlock) ? STATE_TILE : STATE_BLOCK;
+            isCorrupted = isCorrupted || (isLastBlock && outputOffset != tileOutputEnd);
+
+            if (isCorrupted && lane == 0) {
+                uint32_t unused;
+                g_Status.InterlockedOr(4 + (tileIndex >> 5) * 4, 1u << (tileIndex & 31), unused);
+            }
+        }
+
         const uint32_t votes = (step & 1) * VOTE_NUM;
         uint32_t n = 0;
 
         //==============================================================================================================
-        // Phase 1: read shared state, publish votes and values
+        // Other states, phase 1: read shared state, publish votes and values
         //==============================================================================================================
 
         bitNum = 0;
@@ -290,8 +619,7 @@ void main(uint32_t lane : SV_GroupIndex) {
                 }
 
                 bool isUnused = firstCode == 0 && firstSymbol != (table ? MAX_LITERAL_NUM : 0);
-                g_FirstCodes[lane] = isUnused ? 0xFFFFFFFF : firstCode;
-                g_FirstSymbols[lane] = firstSymbol;
+                g_Codes[lane] = (isUnused ? 0xFFFF0000 : firstCode) | firstSymbol;
                 g_NextSymbols[lane] = firstSymbol;
             } else if (nextSymbolAdd != 0)
                 g_NextSymbols[nextSymbolIndex] += nextSymbolAdd;
@@ -308,65 +636,9 @@ void main(uint32_t lane : SV_GroupIndex) {
 
             nextSymbolIndex = codeLength;
             g_Values[lane] = codeLength;
-        } else if (state == STATE_SYMBOLS) {
-            bool isCopy = (copyLanes & laneBit) != 0;
-
-            if (isCopy || !isBlockEnd) {
-                symbol = DecodeSymbol(stream.bits.x, isCopy ? 16 : 0, bitNum);
-
-                uint32_t extraBitNum = 0;
-                if (isCopy) {
-                    // Distance
-                    value = 1 + symbol;
-
-                    if (symbol >= 4) {
-                        extraBitNum = (symbol >> 1) - 1;
-                        value = 1 + ((2 + (symbol & 1)) << extraBitNum);
-                    }
-                } else if (symbol > END_OF_BLOCK) {
-                    // Length
-                    n = symbol - END_OF_BLOCK - 1;
-                    value = 3 + n;
-
-                    if (n >= 28) {
-                        extraBitNum = 16;
-                        value = 3;
-                    } else if (n >= 8) {
-                        extraBitNum = (n >> 2) - 1;
-                        value = 3 + ((4 + (n & 3)) << extraBitNum);
-                    }
-
-                    InterlockedOr(g_Votes[votes + VOTE_B], laneBit);
-                } else if (symbol == END_OF_BLOCK)
-                    InterlockedOr(g_Votes[votes + VOTE_C], laneBit);
-                else
-                    InterlockedOr(g_Votes[votes + VOTE_A], laneBit);
-
-                value += (stream.bits.x >> bitNum) & GetMask(extraBitNum);
-                bitNum += extraBitNum;
-                g_Values[lane] = value;
-            }
-        } else if (state == STATE_COPY) {
-            // A copy can start if it doesn't read the output of the unfinished ones, i.e. the first one always can
-            uint32_t first = firstbitlow(pendingLanes);
-            uint32_t firstOffset = g_CopyOffsets[first];
-            bool isLong = g_CopySizes[first] > LONG_COPY_SIZE;
-            bool isReady = lane == first || (copySize <= LONG_COPY_SIZE && copyOffset - value + min(value, copySize) <= firstOffset);
-            isReady = isReady && (pendingLanes & laneBit) != 0;
-
-            if (isLong || isReady) {
-                uint32_t offset = isLong ? firstOffset : copyOffset;
-                uint32_t distance = isLong ? g_CopyDistances[first] : value;
-                uint32_t size = isLong ? g_CopySizes[first] : copySize;
-
-                CopyMatch(offset, distance, size, isLong ? lane : 0, isLong ? LANE_NUM : 1);
-            }
-
-            if (isLong ? lane == first : isReady)
-                InterlockedOr(g_Votes[votes + VOTE_A], laneBit);
         }
 
-        if (stream.bitNum - bitNum < 32 && bitNum != 0)
+        if ((stream.bitNum - bitNum) < 32 && bitNum != 0)
             InterlockedOr(g_Votes[votes + VOTE_REFILL], laneBit);
 
         // FXC accepts leaving the loop only if there is a barrier after reading a shared value
@@ -378,13 +650,13 @@ void main(uint32_t lane : SV_GroupIndex) {
             break;
 
         //==============================================================================================================
-        // Phase 2: read votes and values, update shared state
+        // Other states, phase 2: read votes and values, update shared state
         //==============================================================================================================
 
         uint32_t readLanes = ALL_LANES; // lanes which really read bits
         uint32_t voteA = g_Votes[votes + VOTE_A];
         bool isBlockDone = false;
-        bool isCorrupted = false;
+        isCorrupted = false;
 
         if (state == STATE_TILE) {
             tileIndex = g_Values[0];
@@ -419,6 +691,8 @@ void main(uint32_t lane : SV_GroupIndex) {
             isLastBlock = (header & 1) != 0;
             isBlockEnd = false;
             copyLanes = 0;
+            pendingLanes = 0;
+            sourceLanes = 0;
 
             if (type == 0) {
                 state = STATE_STORED;
@@ -471,8 +745,7 @@ void main(uint32_t lane : SV_GroupIndex) {
             }
 
             if (lane < 16) {
-                g_FirstCodes[lane] = (firstCode == 0 && firstSymbol != 0) ? 0xFFFFFFFF : firstCode;
-                g_FirstSymbols[lane] = firstSymbol;
+                g_Codes[lane] = ((firstCode == 0 && firstSymbol != 0) ? 0xFFFF0000 : firstCode) | firstSymbol;
             }
 
             if (codeLength != 0)
@@ -545,66 +818,6 @@ void main(uint32_t lane : SV_GroupIndex) {
 
             position += LANE_NUM;
             state = position > MAX_LITERAL_NUM ? STATE_SYMBOLS : STATE_SYMBOLS_INIT;
-        } else if (state == STATE_SYMBOLS) {
-            uint32_t endLanes = g_Votes[votes + VOTE_C];
-            uint32_t validLanes = ALL_LANES;
-            if (endLanes != 0)
-                validLanes = (2u << firstbitlow(endLanes)) - 1u;
-
-            uint32_t literalLanes = voteA & validLanes;
-            uint32_t lengthLanes = g_Votes[votes + VOTE_B] & validLanes;
-            uint32_t offset = outputOffset + countbits(literalLanes & lanesBelow);
-            uint32_t size = countbits(literalLanes);
-
-            [loop]
-            for (n = lengthLanes; n != 0; n &= n - 1) {
-                uint32_t otherLane = firstbitlow(n);
-                uint32_t otherSize = g_Values[otherLane];
-                offset += otherLane < lane ? otherSize : 0;
-                size += otherSize;
-            }
-
-            readLanes = copyLanes | validLanes;
-            isCorrupted = size > tileOutputEnd - outputOffset;
-
-            if ((literalLanes & laneBit) && !isCorrupted)
-                WriteByte(offset, symbol);
-
-            if (copyLanes & laneBit) {
-                // Prevent reading before the tile
-                value = min(value, copyOffset - tile.outputOffset);
-
-                g_CopyOffsets[lane] = copyOffset;
-                g_CopyDistances[lane] = value;
-                g_CopySizes[lane] = value ? copySize : 0;
-                copySize = value ? copySize : 0;
-            }
-
-            // The distance is in the next round, "copyOffset" and "copySize" are used only in the current one
-            nextSymbolIndex = offset;
-            nextSymbolAdd = (lengthLanes & laneBit) ? value : 0;
-
-            pendingLanes = copyLanes;
-            copyLanes = lengthLanes;
-            outputOffset += size;
-            isBlockDone = isBlockEnd || (endLanes != 0 && lengthLanes == 0);
-            isBlockEnd = isBlockEnd || endLanes != 0;
-
-            if (pendingLanes != 0 && !isCorrupted)
-                state = STATE_COPY;
-            else {
-                copyOffset = nextSymbolIndex;
-                copySize = nextSymbolAdd;
-            }
-        } else if (state == STATE_COPY) {
-            pendingLanes &= ~voteA;
-
-            if (pendingLanes == 0) {
-                state = STATE_SYMBOLS;
-                isBlockDone = isBlockEnd && copyLanes == 0;
-                copyOffset = nextSymbolIndex;
-                copySize = nextSymbolAdd;
-            }
         }
 
         // Read more bits
@@ -627,7 +840,7 @@ void main(uint32_t lane : SV_GroupIndex) {
         }
 
         // Next block or tile
-        if (isBlockDone && state != STATE_COPY) {
+        if (isBlockDone) {
             state = isLastBlock ? STATE_TILE : STATE_BLOCK;
             isCorrupted = isCorrupted || (isLastBlock && outputOffset != tileOutputEnd);
         }
@@ -648,6 +861,6 @@ void main(uint32_t lane : SV_GroupIndex) {
         if (lane < VOTE_NUM)
             g_Votes[(VOTE_NUM - votes) + lane] = 0;
 
-        AllMemoryBarrierWithGroupSync();
+        GroupBarrier();
     }
 }

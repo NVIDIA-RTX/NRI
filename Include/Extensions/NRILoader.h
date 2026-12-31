@@ -25,6 +25,8 @@ Usage:
 - use "enableManualDecompression" and "DecompressLoaderRequest" to move CPU decompression to application threads
 - synchronize GPU use with "signalFences" and check "GetLoaderBatchResult": fences also signal for failed requests
 - do not wait for "signalFences" on the thread needed to advance the loader
+- VK, D3D11, WGPU: do not submit waits for "signalFences" to "LoaderDesc::queue" before batch completion: the batch can be submitted later, i.e. behind the waiting work
+- VK, D3D11, WGPU: batches without "signalFences" are merged into bigger submissions while the GPU is busy, if "UpdateLoader" is called often. It's faster for many small batches
 
 Order:
 - requests follow submission order. An unreached "waitFence" blocks later requests, so it must not depend on them. Use separate loaders for independent streams

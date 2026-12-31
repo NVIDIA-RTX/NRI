@@ -23,12 +23,14 @@ namespace nri {
 constexpr uint32_t LOADER_REQUEST_MAX_NUM = 4032;
 constexpr uint32_t LOADER_SIGNAL_FENCE_MAX_NUM = 64;
 constexpr uint32_t LOADER_SUBMISSION_MAX_NUM = 4;
+constexpr uint32_t LOADER_MERGE_UPDATE_MIN_NUM = 8; // evenly distributed "Update" calls during a submission
 constexpr uint32_t LOADER_FENCE_SEARCH_MAX_NUM = 16;
 constexpr uint32_t LOADER_TILE_SIZE = 65536;           // "GDEFLATE"
 constexpr uint32_t LOADER_READ_ALIGNMENT = 4096;       // unbuffered reads
 constexpr uint32_t LOADER_READ_MAX_SIZE = 1024 * 1024; // of merged requests
 constexpr uint32_t LOADER_READ_RESERVE = 64;           // 1/64 of the staging buffer size, "GDEFLATE" adds ~0.2% if data can't be compressed
 constexpr uint32_t LOADER_DISPATCH_MAX_NUM = 1024;     // thread groups
+constexpr uint32_t LOADER_OUTPUT_PADDING = 32;         // the shader reads 16 bytes at once, i.e. can touch bytes after the last tile
 constexpr uint32_t LOADER_TILE_STEP_MAX_NUM = 1 << 16; // valid tiles need less than 25K, limits the time spent on corrupted data
 constexpr uint32_t LOADER_STAGING_BUFFER_SIZE = 32 * 1024 * 1024;
 constexpr uint32_t LOADER_STAGING_BUFFER_MAX_SIZE = 1u << 30; // Linux: a read is limited to "INT32_MAX" bytes
@@ -205,6 +207,8 @@ struct LoaderSubmission {
     Buffer* statusReadbackBuffer = nullptr;
     uint64_t requestEnd = 0;
     uint64_t stagingEnd = 0; // 0 - unused
+    uint64_t time = 0;
+    uint64_t updateInterval = 0; // the longest one
     uint32_t tileNum = 0;
 };
 
@@ -324,6 +328,7 @@ private:
     void FailDecompression(LoaderRequest& request, Result result);
     void FailRequest(LoaderRequest& request, const char* reason, int32_t error = 0);
     bool CompleteOnHost();
+    bool CanMerge() const;
     bool AllocateHostMemory();
     bool CompleteRead(uint64_t requestNum);
     bool IsWaitFenceReached(const LoaderRequest& request) const;
@@ -388,9 +393,15 @@ private:
     uint64_t m_CompletedSubmissionNum = 0;
     uint64_t m_StagingEnd = 0; // of the current submission
     uint64_t m_OutputEnd = 0;  // of the current submission
-    uint64_t m_UpdateSize = 0; // written by the host in the current "Update"
+    uint64_t m_UpdateSize = 0; // written by the host in the current "Update" (or submission, if it can't be submitted yet)
+    uint64_t m_UpdateTime = 0;
+    uint64_t m_UpdateInterval = 0; // the longest one during recently completed submissions
+    uint64_t m_CompletionTime = 0; // of the last completed submission
+    uint64_t m_ExecutionTime = 0;  // of the last completed submission
     Result m_Result = Result::SUCCESS; // a failed submission can't be repeated
-    Lock m_Lock;                       // manual decompression
+    bool m_IsSubmissionFull = false;
+    bool m_HasSignalFences = false; // in the current submission
+    Lock m_Lock;                    // manual decompression
 };
 
 #pragma endregion
