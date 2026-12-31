@@ -449,6 +449,11 @@ static inline T AlignDown(T x, uint64_t alignment) {
     return (T)(uint64_t(x) & ~(alignment - 1));
 }
 
+template <typename T>
+static inline T AlignAny(T x, uint64_t alignment) {
+    return (T)(((uint64_t(x) + alignment - 1) / alignment) * alignment);
+}
+
 // FNV-1a
 constexpr uint64_t FNV_INIT = 0xCBF29CE484222325ull;
 constexpr uint64_t FNV_PRIME = 0x100000001B3ull;
@@ -734,6 +739,27 @@ static inline void GetTextureRegionRowLayout(GraphicsAPI api, const TextureDesc&
     uint32_t height = (region.height == WHOLE_SIZE ? GetDimension(api, textureDesc, 1, region.mipOffset) : region.height) / planeDivisor;
     rowPitch = uint64_t((width + blockWidth - 1) / blockWidth) * stride;
     rowNum = (height + blockHeight - 1) / blockHeight;
+}
+
+static inline uint32_t GetTextureUploadRowAlignment(const DeviceDesc& deviceDesc, Format format, PlaneBits planes) {
+    uint32_t stride = 0;
+    uint32_t blockWidth = 0;
+    uint32_t blockHeight = 0;
+    GetPlaneLayout(format, planes, stride, blockWidth, blockHeight);
+
+    return std::lcm(std::max(deviceDesc.memoryAlignment.uploadBufferTextureRow, 1u), std::max(stride, 1u));
+}
+
+static inline uint32_t GetTextureUploadOffsetAlignment(const DeviceDesc& deviceDesc, Format format, PlaneBits planes) {
+    uint32_t stride = 0;
+    uint32_t blockWidth = 0;
+    uint32_t blockHeight = 0;
+    GetPlaneLayout(format, planes, stride, blockWidth, blockHeight);
+
+    const FormatProps& formatProps = GetFormatProps(format);
+    uint32_t formatAlignment = (formatProps.isDepth || formatProps.isStencil) ? std::lcm(4u, std::max(stride, 1u)) : std::max(stride, 1u);
+
+    return std::lcm(std::max(deviceDesc.memoryAlignment.uploadBufferTextureSlice, 1u), formatAlignment);
 }
 
 static inline bool IsDepthBiasEnabled(const DepthBiasDesc& depthBiasDesc) {

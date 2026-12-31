@@ -131,16 +131,19 @@ Result HelperDataUpload::Create(const TextureUploadDesc* textureUploadDescs, uin
             const TextureUploadDesc& textureUploadDesc = textureUploadDescs[i];
             if (textureUploadDesc.subresources) {
                 const TextureDesc& textureDesc = m_iCore.GetTextureDesc(*textureUploadDesc.texture);
+                uint32_t rowAlignment = GetTextureUploadRowAlignment(deviceDesc, textureDesc.format, textureUploadDesc.planes);
+                uint32_t offsetAlignment = GetTextureUploadOffsetAlignment(deviceDesc, textureDesc.format, textureUploadDesc.planes);
                 uint32_t subresourceNum = uint32_t(textureDesc.layerNum) * textureDesc.mipNum;
 
                 // Source padding can make a smaller mip require more staging memory than mip 0
                 for (uint32_t j = 0; j < subresourceNum; j++) {
                     const TextureSubresourceUploadDesc& subresource = textureUploadDesc.subresources[j];
                     uint32_t sliceRowNum = subresource.slicePitch / subresource.rowPitch;
-                    uint64_t alignedRowPitch = Align(uint64_t(subresource.rowPitch), deviceDesc.memoryAlignment.uploadBufferTextureRow);
-                    uint64_t alignedSlicePitch = Align(sliceRowNum * alignedRowPitch, deviceDesc.memoryAlignment.uploadBufferTextureSlice);
+                    uint64_t alignedRowPitch = AlignAny(uint64_t(subresource.rowPitch), rowAlignment);
+                    uint64_t alignedSlicePitch = AlignAny(sliceRowNum * alignedRowPitch, offsetAlignment);
                     uint64_t alignedSize = alignedSlicePitch * subresource.sliceNum;
 
+                    totalSize = AlignAny(totalSize, offsetAlignment);
                     maxSubresourceSize = std::max(maxSubresourceSize, alignedSize);
                     totalSize += alignedSize;
                 }
@@ -330,18 +333,22 @@ Result HelperDataUpload::CopyTextureContent(const TextureUploadDesc& textureUplo
 
     const DeviceDesc& deviceDesc = m_iCore.GetDeviceDesc(m_Device);
     const TextureDesc& textureDesc = m_iCore.GetTextureDesc(*textureUploadDesc.texture);
+    uint32_t rowAlignment = GetTextureUploadRowAlignment(deviceDesc, textureDesc.format, textureUploadDesc.planes);
+    uint32_t offsetAlignment = GetTextureUploadOffsetAlignment(deviceDesc, textureDesc.format, textureUploadDesc.planes);
     for (; layerOffset < textureDesc.layerNum; layerOffset++) {
         for (; mipOffset < textureDesc.mipNum; mipOffset++) {
             const auto& subresource = textureUploadDesc.subresources[layerOffset * textureDesc.mipNum + mipOffset];
             uint32_t sliceRowNum = subresource.slicePitch / subresource.rowPitch;
-            uint64_t alignedRowPitch = Align(uint64_t(subresource.rowPitch), deviceDesc.memoryAlignment.uploadBufferTextureRow);
-            uint64_t alignedSlicePitch = Align(sliceRowNum * alignedRowPitch, deviceDesc.memoryAlignment.uploadBufferTextureSlice);
+            uint64_t alignedRowPitch = AlignAny(uint64_t(subresource.rowPitch), rowAlignment);
+            uint64_t alignedSlicePitch = AlignAny(sliceRowNum * alignedRowPitch, offsetAlignment);
             uint64_t alignedSize = alignedSlicePitch * subresource.sliceNum;
-            uint64_t freeSpace = m_UploadBufferSize - m_UploadBufferOffset;
-            if (alignedSize > freeSpace) {
+            uint64_t alignedOffset = AlignAny(m_UploadBufferOffset, offsetAlignment);
+            if (alignedOffset > m_UploadBufferSize || alignedSize > (m_UploadBufferSize - alignedOffset)) {
                 NRI_CHECK(alignedSize <= m_UploadBufferSize, "Unexpected");
                 return Result::SUCCESS;
             }
+
+            m_UploadBufferOffset = alignedOffset;
 
             // Upload data (D3D11 does not allow to use upload buffer while it's mapped)
             uint8_t* slices = (uint8_t*)m_iCore.MapBuffer(*m_UploadBuffer, m_UploadBufferOffset, alignedSize);

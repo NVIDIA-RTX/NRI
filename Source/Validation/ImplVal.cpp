@@ -1463,6 +1463,8 @@ static bool ValidateTextureUploadDesc(DeviceVal& device, uint32_t i, const Textu
         return false;
 
     const DeviceDesc& deviceDesc = device.GetDesc();
+    uint32_t rowAlignment = GetTextureUploadRowAlignment(deviceDesc, textureDesc.format, textureUploadDesc.planes);
+    uint32_t offsetAlignment = GetTextureUploadOffsetAlignment(deviceDesc, textureDesc.format, textureUploadDesc.planes);
     uint32_t subresourceNum = (uint32_t)textureDesc.layerNum * (uint32_t)textureDesc.mipNum;
     for (uint32_t j = 0; j < subresourceNum; j++) {
         const TextureSubresourceUploadDesc& subresource = textureUploadDesc.subresources[j];
@@ -1472,8 +1474,8 @@ static bool ValidateTextureUploadDesc(DeviceVal& device, uint32_t i, const Textu
         NRI_RETURN_ON_FAILURE(&device, subresource.rowPitch != 0, false, "'textureUploadDescs[%u].subresources[%u].rowPitch' is 0", i, j);
         NRI_RETURN_ON_FAILURE(&device, subresource.slicePitch != 0, false, "'textureUploadDescs[%u].subresources[%u].slicePitch' is 0", i, j);
 
-        uint64_t alignedRowPitch = Align(uint64_t(subresource.rowPitch), deviceDesc.memoryAlignment.uploadBufferTextureRow);
-        uint64_t alignedSlicePitch = Align((subresource.slicePitch / subresource.rowPitch) * alignedRowPitch, deviceDesc.memoryAlignment.uploadBufferTextureSlice);
+        uint64_t alignedRowPitch = AlignAny(uint64_t(subresource.rowPitch), rowAlignment);
+        uint64_t alignedSlicePitch = AlignAny((subresource.slicePitch / subresource.rowPitch) * alignedRowPitch, offsetAlignment);
         NRI_RETURN_ON_FAILURE(&device, alignedRowPitch <= UINT32_MAX && alignedSlicePitch <= UINT32_MAX, false, "'textureUploadDescs[%u].subresources[%u]' staging pitches exceed UINT32_MAX", i, j);
     }
 
@@ -2469,8 +2471,11 @@ static BufferOffset NRI_CALL StreamTextureData(Streamer& streamer, const StreamT
     uint32_t rowNum = 0;
     GetTextureRegionRowLayout(deviceDesc.graphicsAPI, textureDesc, region, rowPitch, rowNum);
 
-    uint64_t alignedRowPitch = Align(rowPitch, deviceDesc.memoryAlignment.uploadBufferTextureRow);
-    uint64_t alignedSlicePitch = Align(alignedRowPitch * rowNum, deviceDesc.memoryAlignment.uploadBufferTextureSlice);
+    uint32_t rowAlignment = GetTextureUploadRowAlignment(deviceDesc, textureDesc.format, region.planes);
+    uint32_t offsetAlignment = GetTextureUploadOffsetAlignment(deviceDesc, textureDesc.format, region.planes);
+
+    uint64_t alignedRowPitch = AlignAny(rowPitch, rowAlignment);
+    uint64_t alignedSlicePitch = AlignAny(alignedRowPitch * rowNum, offsetAlignment);
     NRI_RETURN_ON_FAILURE(&deviceVal, alignedRowPitch <= UINT32_MAX && alignedSlicePitch <= UINT32_MAX, {}, "single-slice staging pitch exceeds UINT32_MAX; split the upload into smaller regions");
 
     return streamerImpl->StreamTextureData(streamTextureDataDesc);
