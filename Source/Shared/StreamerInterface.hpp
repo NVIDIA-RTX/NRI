@@ -2,6 +2,12 @@
 
 constexpr uint64_t CHUNK_SIZE = 65536;
 
+static inline uint64_t AlignOffset(uint64_t offset, uint64_t alignment) {
+    uint64_t remainder = offset % alignment;
+
+    return remainder ? offset + (alignment - remainder) : offset;
+}
+
 static inline StreamerCopyBatch PackStreamerCopyBatch(uint32_t index, uint32_t generation) {
     return (uint64_t(generation) << 32) | uint64_t(index + 1);
 }
@@ -41,14 +47,8 @@ Result StreamerImpl::Create(const StreamerDesc& desc) {
     m_Desc.queuedFrameNum++;
 
     // Pre-allocate the dynamic buffer if an initial per-frame size is requested (otherwise it grows on demand)
-    if (desc.dynamicBufferDesc.size) {
-        m_DynamicBufferOffset = desc.dynamicBufferDesc.size;
-
-        if (!Grow())
-            return Result::FAILURE;
-
-        m_DynamicBufferOffset = 0;
-    }
+    if (desc.dynamicBufferDesc.size && !Grow(desc.dynamicBufferDesc.size))
+        return Result::FAILURE;
 
     return Result::SUCCESS;
 }
@@ -182,20 +182,9 @@ BufferOffset StreamerImpl::StreamBufferData(const StreamBufferDataDesc& streamBu
     for (uint32_t i = 0; i < streamBufferDataDesc.dataChunkNum; i++)
         dataSize += streamBufferDataDesc.dataChunks[i].size;
 
-    uint32_t alignment = std::max(streamBufferDataDesc.placementAlignment, 1u);
-    m_DynamicBufferOffset = Align(m_DynamicBufferOffset, alignment);
-
-    uint64_t offset = m_DynamicBufferOffset;
-
-    // Increment head
-    m_DynamicBufferOffset += dataSize;
-
-    // Grow
-    if (!Grow(alignment))
+    uint64_t offset = 0;
+    if (!AllocateDynamicBuffer(dataSize, streamBufferDataDesc.placementAlignment, offset))
         return {};
-
-    // "Grow" may change the per-frame size
-    offset += m_FrameIndex * m_DynamicBufferSizePerFrame;
 
     // Copy
     if (dataSize) {
@@ -250,19 +239,9 @@ BufferOffset StreamerImpl::StreamTextureData(const StreamTextureDataDesc& stream
     uint64_t alignedSlicePitch = Align(alignedRowPitch * rowNum, deviceDesc.memoryAlignment.uploadBufferTextureSlice);
     uint64_t dataSize = alignedSlicePitch * d;
 
-    m_DynamicBufferOffset = Align(m_DynamicBufferOffset, deviceDesc.memoryAlignment.uploadBufferTextureSlice);
-
-    uint64_t offset = m_DynamicBufferOffset;
-
-    // Increment head
-    m_DynamicBufferOffset += dataSize;
-
-    // Grow
-    if (!Grow(deviceDesc.memoryAlignment.uploadBufferTextureSlice))
+    uint64_t offset = 0;
+    if (!AllocateDynamicBuffer(dataSize, deviceDesc.memoryAlignment.uploadBufferTextureSlice, offset))
         return {};
-
-    // "Grow" may change the per-frame size
-    offset += m_FrameIndex * m_DynamicBufferSizePerFrame;
 
     // Copy
     if (dataSize) {
@@ -318,11 +297,37 @@ StreamerCopyBatch StreamerImpl::BeginCopyBatch() {
     return PackStreamerCopyBatch(index, copyBatchState.generation);
 }
 
-bool StreamerImpl::Grow(uint32_t alignment) {
-    if (m_DynamicBufferOffset <= m_DynamicBufferSizePerFrame && m_DynamicBufferSizePerFrame % alignment == 0)
+bool StreamerImpl::AllocateDynamicBuffer(uint64_t size, uint32_t alignment, uint64_t& offset) {
+    uint64_t align = std::max(alignment, 1u);
+    uint64_t frameBase = m_FrameIndex * m_DynamicBufferSizePerFrame;
+    uint64_t alignedOffset = AlignOffset(frameBase + m_DynamicBufferOffset, align) - frameBase;
+
+    if (alignedOffset + size > m_DynamicBufferSizePerFrame) {
+        uint64_t minSize = Align(std::max(AlignOffset(m_DynamicBufferOffset, align) + size, m_DynamicBufferSizePerFrame), CHUNK_SIZE);
+        uint64_t newFrameBase = m_FrameIndex * minSize;
+        uint64_t newAlignedOffset = AlignOffset(newFrameBase + m_DynamicBufferOffset, align) - newFrameBase;
+
+        if (newAlignedOffset + size > minSize)
+            minSize = Align(std::max(m_DynamicBufferOffset + (align - 1) + size, m_DynamicBufferSizePerFrame), CHUNK_SIZE);
+
+        if (!Grow(minSize))
+            return false;
+
+        frameBase = m_FrameIndex * m_DynamicBufferSizePerFrame;
+        alignedOffset = AlignOffset(frameBase + m_DynamicBufferOffset, align) - frameBase;
+    }
+
+    offset = frameBase + alignedOffset;
+    m_DynamicBufferOffset = alignedOffset + size;
+
+    return true;
+}
+
+bool StreamerImpl::Grow(uint64_t minSize) {
+    if (minSize <= m_DynamicBufferSizePerFrame)
         return true;
 
-    uint64_t newSize = Align(std::max(m_DynamicBufferOffset, m_DynamicBufferSizePerFrame), std::max(CHUNK_SIZE, uint64_t(alignment)));
+    uint64_t newSize = Align(minSize, CHUNK_SIZE);
 
     // Allocate before retiring the current buffer so a failed growth leaves it usable
     BufferDesc bufferDesc = m_Desc.dynamicBufferDesc;

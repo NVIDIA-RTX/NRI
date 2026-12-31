@@ -75,7 +75,8 @@ struct StreamerImpl final : public DebugNameBase {
     StreamerCopyBatch BeginCopyBatch();
 
 private:
-    bool Grow(uint32_t alignment = 1);
+    bool AllocateDynamicBuffer(uint64_t size, uint32_t alignment, uint64_t& offset);
+    bool Grow(uint64_t minSize);
 
 private:
     StreamerDesc m_Desc = {};
