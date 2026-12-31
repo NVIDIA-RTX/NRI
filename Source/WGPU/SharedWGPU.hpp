@@ -218,8 +218,10 @@ WGPUTextureFormat nri::GetTextureFormat(Format format) {
     }
 }
 
-WGPUTextureSampleType nri::GetTextureSampleType(Format format) {
+WGPUTextureSampleType nri::GetTextureSampleType(Format format, PlaneBits planes) {
     const FormatProps& props = GetFormatProps(format);
+    if (props.isStencil && (!props.isDepth || GetTextureAspect(planes) == WGPUTextureAspect_StencilOnly))
+        return WGPUTextureSampleType_Uint;
     if (props.isDepth)
         return WGPUTextureSampleType_Depth;
     if (props.isInteger)

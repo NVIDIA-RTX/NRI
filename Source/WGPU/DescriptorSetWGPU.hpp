@@ -8,7 +8,7 @@ static bool IsDescriptorCompatibleWithRange(const DescriptorRangeMappingWGPU& ra
 
     WGPUTextureViewDimension viewDimension = GetTextureViewDimension(descriptor.GetTextureViewDesc().type, *textureDesc);
     if (range.type == DescriptorType::TEXTURE || range.type == DescriptorType::INPUT_ATTACHMENT) {
-        WGPUTextureSampleType sampleType = GetTextureSampleType(descriptor.GetFormat());
+        WGPUTextureSampleType sampleType = GetTextureSampleType(descriptor.GetFormat(), descriptor.GetTextureViewDesc().planes);
         bool isSampleTypeCompatible = sampleType == range.textureSampleType
             || (sampleType == WGPUTextureSampleType_Float && range.textureSampleType == WGPUTextureSampleType_UnfilterableFloat);
 
