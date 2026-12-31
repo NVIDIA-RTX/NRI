@@ -2566,9 +2566,11 @@ HostCopyLayoutD3D12 DeviceD3D12::GetHostCopyLayout(const TextureD3D12& texture, 
     uint32_t rowBlockNum = (width + formatProps.blockWidth - 1) / formatProps.blockWidth;
     uint32_t rowNum = (height + formatProps.blockHeight - 1) / formatProps.blockHeight;
     uint32_t rowSize = rowBlockNum * formatProps.stride;
-    uint32_t rowPitch = Align(rowSize, GetDesc().memoryAlignment.uploadBufferTextureRow);
+    uint32_t rowAlignment = GetTextureUploadRowAlignment(GetDesc(), textureDesc.format, region.planes);
+    uint32_t offsetAlignment = GetTextureUploadOffsetAlignment(GetDesc(), textureDesc.format, region.planes);
+    uint32_t rowPitch = AlignAny(rowSize, rowAlignment);
 
-    offset = Align(offset, (uint64_t)GetDesc().memoryAlignment.uploadBufferTextureSlice);
+    offset = AlignAny(offset, offsetAlignment);
 
     HostCopyLayoutD3D12 layout = {};
     layout.dataLayout.offset = offset;

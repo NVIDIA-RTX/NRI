@@ -244,13 +244,16 @@ BufferOffset StreamerImpl::StreamTextureData(const StreamTextureDataDesc& stream
     uint32_t rowNum = 0;
     GetTextureRegionRowLayout(deviceDesc.graphicsAPI, textureDesc, streamTextureDataDesc.dstRegion, rowPitch, rowNum);
 
+    uint32_t rowAlignment = GetTextureUploadRowAlignment(deviceDesc, textureDesc.format, streamTextureDataDesc.dstRegion.planes);
+    uint32_t offsetAlignment = GetTextureUploadOffsetAlignment(deviceDesc, textureDesc.format, streamTextureDataDesc.dstRegion.planes);
+
     uint64_t dataRowPitch = streamTextureDataDesc.dataRowPitch ? streamTextureDataDesc.dataRowPitch : rowPitch;
     uint64_t dataSlicePitch = streamTextureDataDesc.dataSlicePitch ? streamTextureDataDesc.dataSlicePitch : dataRowPitch * rowNum;
-    uint64_t alignedRowPitch = Align(rowPitch, deviceDesc.memoryAlignment.uploadBufferTextureRow);
-    uint64_t alignedSlicePitch = Align(alignedRowPitch * rowNum, deviceDesc.memoryAlignment.uploadBufferTextureSlice);
+    uint64_t alignedRowPitch = AlignAny(rowPitch, rowAlignment);
+    uint64_t alignedSlicePitch = AlignAny(alignedRowPitch * rowNum, offsetAlignment);
     uint64_t dataSize = alignedSlicePitch * d;
 
-    m_DynamicBufferOffset = Align(m_DynamicBufferOffset, deviceDesc.memoryAlignment.uploadBufferTextureSlice);
+    m_DynamicBufferOffset = AlignAny(m_DynamicBufferOffset, offsetAlignment);
 
     uint64_t offset = m_DynamicBufferOffset;
 
@@ -258,7 +261,7 @@ BufferOffset StreamerImpl::StreamTextureData(const StreamTextureDataDesc& stream
     m_DynamicBufferOffset += dataSize;
 
     // Grow
-    if (!Grow(deviceDesc.memoryAlignment.uploadBufferTextureSlice))
+    if (!Grow(offsetAlignment))
         return {};
 
     // "Grow" may change the per-frame size
@@ -322,7 +325,8 @@ bool StreamerImpl::Grow(uint32_t alignment) {
     if (m_DynamicBufferOffset <= m_DynamicBufferSizePerFrame && m_DynamicBufferSizePerFrame % alignment == 0)
         return true;
 
-    uint64_t newSize = Align(std::max(m_DynamicBufferOffset, m_DynamicBufferSizePerFrame), std::max(CHUNK_SIZE, uint64_t(alignment)));
+    uint64_t step = std::lcm(CHUNK_SIZE, uint64_t(alignment));
+    uint64_t newSize = AlignAny(std::max(m_DynamicBufferOffset, m_DynamicBufferSizePerFrame), step);
 
     // Allocate before retiring the current buffer so a failed growth leaves it usable
     BufferDesc bufferDesc = m_Desc.dynamicBufferDesc;
