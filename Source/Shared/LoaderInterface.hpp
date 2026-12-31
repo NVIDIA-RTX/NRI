@@ -687,7 +687,7 @@ Result LoaderImpl::CreateDecompressionBuffers() {
     if (result != Result::SUCCESS)
         return result;
 
-    result = CreateBuffer(MemoryLocation::DEVICE, m_Desc.stagingBufferSize, BufferUsageBits::SHADER_RESOURCE_STORAGE, m_OutputBuffer);
+    result = CreateBuffer(MemoryLocation::DEVICE, m_Desc.stagingBufferSize + LOADER_OUTPUT_PADDING, BufferUsageBits::SHADER_RESOURCE_STORAGE, m_OutputBuffer);
     if (result != Result::SUCCESS)
         return result;
 
