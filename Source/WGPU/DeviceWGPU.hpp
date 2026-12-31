@@ -407,7 +407,7 @@ FormatSupportBits DeviceWGPU::GetFormatSupport(Format format) const {
     if (IsASTCFormat(format) && !m_Desc.features.textureCompressionASTC)
         return FormatSupportBits::UNSUPPORTED;
     if (Is16BitNormFormat(format) && wgpuDeviceHasFeature(m_Device, (WGPUFeatureName)WGPUNativeFeature_TextureFormat16bitNorm) != WGPU_TRUE)
-        return FormatSupportBits::UNSUPPORTED;
+        return FormatSupportBits::VERTEX_BUFFER;
     if (format == Format::D32_SFLOAT_S8_UINT && wgpuDeviceHasFeature(m_Device, WGPUFeatureName_Depth32FloatStencil8) != WGPU_TRUE)
         return FormatSupportBits::UNSUPPORTED;
 

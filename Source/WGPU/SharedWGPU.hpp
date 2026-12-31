@@ -618,22 +618,23 @@ WGPUComponentSwizzle nri::GetComponentSwizzle(ComponentSwizzle componentSwizzle)
 static bool IsColorRenderable(Format format) {
     switch (format) {
         case Format::R8_UNORM:
+        case Format::R8_UINT:
+        case Format::R8_SINT:
         case Format::RG8_UNORM:
+        case Format::RG8_UINT:
+        case Format::RG8_SINT:
         case Format::BGRA8_UNORM:
         case Format::BGRA8_SRGB:
         case Format::RGBA8_UNORM:
         case Format::RGBA8_SRGB:
         case Format::RGBA8_UINT:
         case Format::RGBA8_SINT:
-        case Format::R16_UNORM:
         case Format::R16_UINT:
         case Format::R16_SINT:
         case Format::R16_SFLOAT:
-        case Format::RG16_UNORM:
         case Format::RG16_UINT:
         case Format::RG16_SINT:
         case Format::RG16_SFLOAT:
-        case Format::RGBA16_UNORM:
         case Format::RGBA16_UINT:
         case Format::RGBA16_SINT:
         case Format::RGBA16_SFLOAT:
@@ -655,6 +656,62 @@ static bool IsColorRenderable(Format format) {
     }
 }
 
+static bool IsMultisampleSupported(Format format) {
+    switch (format) {
+        case Format::R8_UNORM:
+        case Format::R8_UINT:
+        case Format::R8_SINT:
+        case Format::RG8_UNORM:
+        case Format::RG8_UINT:
+        case Format::RG8_SINT:
+        case Format::BGRA8_UNORM:
+        case Format::BGRA8_SRGB:
+        case Format::RGBA8_UNORM:
+        case Format::RGBA8_SRGB:
+        case Format::RGBA8_UINT:
+        case Format::RGBA8_SINT:
+        case Format::R16_UINT:
+        case Format::R16_SINT:
+        case Format::R16_SFLOAT:
+        case Format::RG16_UINT:
+        case Format::RG16_SINT:
+        case Format::RG16_SFLOAT:
+        case Format::RGBA16_UINT:
+        case Format::RGBA16_SINT:
+        case Format::RGBA16_SFLOAT:
+        case Format::R32_SFLOAT:
+        case Format::R10_G10_B10_A2_UINT:
+        case Format::R10_G10_B10_A2_UNORM:
+        case Format::R11_G11_B10_UFLOAT:
+        case Format::D16_UNORM:
+        case Format::D32_SFLOAT:
+        case Format::D24_UNORM_S8_UINT:
+        case Format::D32_SFLOAT_S8_UINT:
+            return true;
+        default:
+            return false;
+    }
+}
+
+static bool IsMultisampleResolveSupported(Format format) {
+    switch (format) {
+        case Format::R8_UNORM:
+        case Format::RG8_UNORM:
+        case Format::BGRA8_UNORM:
+        case Format::BGRA8_SRGB:
+        case Format::RGBA8_UNORM:
+        case Format::RGBA8_SRGB:
+        case Format::R16_SFLOAT:
+        case Format::RG16_SFLOAT:
+        case Format::RGBA16_SFLOAT:
+        case Format::R10_G10_B10_A2_UNORM:
+        case Format::R11_G11_B10_UFLOAT:
+            return true;
+        default:
+            return false;
+    }
+}
+
 static bool IsBlendSupported(Format format) {
     switch (format) {
         case Format::R8_UNORM:
@@ -663,12 +720,10 @@ static bool IsBlendSupported(Format format) {
         case Format::BGRA8_SRGB:
         case Format::RGBA8_UNORM:
         case Format::RGBA8_SRGB:
-        case Format::R16_UNORM:
         case Format::R16_SFLOAT:
-        case Format::RG16_UNORM:
         case Format::RG16_SFLOAT:
-        case Format::RGBA16_UNORM:
         case Format::RGBA16_SFLOAT:
+        case Format::R10_G10_B10_A2_UNORM:
         case Format::R11_G11_B10_UFLOAT:
             return true;
         default:
@@ -682,6 +737,12 @@ static bool IsStorageTextureSupported(Format format) {
         case Format::RGBA8_SNORM:
         case Format::RGBA8_UINT:
         case Format::RGBA8_SINT:
+        case Format::R16_UNORM:
+        case Format::R16_SNORM:
+        case Format::RG16_UNORM:
+        case Format::RG16_SNORM:
+        case Format::RGBA16_UNORM:
+        case Format::RGBA16_SNORM:
         case Format::RGBA16_UINT:
         case Format::RGBA16_SINT:
         case Format::RGBA16_SFLOAT:
@@ -701,24 +762,31 @@ static bool IsStorageTextureSupported(Format format) {
 }
 
 FormatSupportBits nri::GetFormatSupportWGPU(Format format) {
-    if (GetTextureFormat(format) == WGPUTextureFormat_Undefined)
-        return FormatSupportBits::UNSUPPORTED;
-
     const FormatProps& props = GetFormatProps(format);
-    FormatSupportBits support = FormatSupportBits::TEXTURE;
+    FormatSupportBits support = FormatSupportBits::UNSUPPORTED;
+
+    if (!props.isCompressed && !props.isDepth && !props.isStencil) {
+        if (GetVertexFormat(format) != WGPUVertexFormat_Force32)
+            support |= FormatSupportBits::VERTEX_BUFFER;
+    }
+
+    if (GetTextureFormat(format) == WGPUTextureFormat_Undefined)
+        return support;
+
+    support |= FormatSupportBits::TEXTURE;
 
     if (!props.isDepth && !props.isStencil)
         support |= FormatSupportBits::HOST_COPY;
 
     if (IsStorageTextureSupported(format))
         support |= FormatSupportBits::STORAGE_TEXTURE;
-    if (!props.isCompressed && !props.isDepth && !props.isStencil) {
-        if (GetVertexFormat(format) != WGPUVertexFormat_Force32)
-            support |= FormatSupportBits::VERTEX_BUFFER;
-    }
 
     if (IsColorRenderable(format))
-        support |= FormatSupportBits::COLOR_ATTACHMENT | FormatSupportBits::MULTISAMPLE_4X | FormatSupportBits::MULTISAMPLE_RESOLVE;
+        support |= FormatSupportBits::COLOR_ATTACHMENT;
+    if (IsMultisampleSupported(format))
+        support |= FormatSupportBits::MULTISAMPLE_4X;
+    if (IsMultisampleResolveSupported(format))
+        support |= FormatSupportBits::MULTISAMPLE_RESOLVE;
     if (IsBlendSupported(format))
         support |= FormatSupportBits::BLEND;
     if (props.isDepth || props.isStencil)
