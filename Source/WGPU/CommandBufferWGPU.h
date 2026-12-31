@@ -158,6 +158,7 @@ private:
     bool BindDescriptorSets(BindPoint bindPoint);
     void ReleaseTransientObjects();
     bool CheckTextureCopyLayout(Format format, const TextureDataLayoutDesc& layout);
+    void ReleaseRootBindGroup(BindPoint bindPoint);
     void ReleaseRootBindGroups();
     void MarkDescriptorSetDirty(BindPoint bindPoint, uint32_t bindGroupIndex);
     void MarkDescriptorSetsDirty(BindPoint bindPoint);
@@ -173,6 +174,7 @@ private:
     WGPUComputePipeline GetClearStorageTexturePipeline(Format format, WGPUTextureViewDimension dimension, WGPUBindGroupLayout& bindGroupLayout);
     RootConstantStateWGPU& GetRootConstantState(BindPoint bindPoint);
     RootDescriptorStateWGPU& GetRootDescriptorState(BindPoint bindPoint);
+    const PipelineLayoutWGPU* GetPipelineLayout(BindPoint bindPoint) const;
 
 private:
     RootDescriptorStateWGPU m_GraphicsRootDescriptors;
@@ -199,7 +201,8 @@ private:
     WGPUTextureView m_RenderDepthStencilView = nullptr;
     WGPUBindGroup m_GraphicsRootBindGroup = nullptr;
     WGPUBindGroup m_ComputeRootBindGroup = nullptr;
-    const PipelineLayoutWGPU* m_PipelineLayout = nullptr;
+    const PipelineLayoutWGPU* m_GraphicsPipelineLayout = nullptr;
+    const PipelineLayoutWGPU* m_ComputePipelineLayout = nullptr;
     const PipelineWGPU* m_GraphicsPipelineWGPU = nullptr;
     const PipelineWGPU* m_ComputePipelineWGPU = nullptr;
     WGPURenderPipeline m_RenderPipeline = nullptr;

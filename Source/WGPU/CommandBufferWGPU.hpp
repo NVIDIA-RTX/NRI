@@ -429,27 +429,27 @@ void CommandBufferWGPU::SetScissors(const Rect* rects, uint32_t rectNum) {
 }
 
 void CommandBufferWGPU::SetPipelineLayout(BindPoint bindPoint, const PipelineLayout& pipelineLayout) {
-    m_PipelineLayout = (PipelineLayoutWGPU*)&pipelineLayout;
+    const PipelineLayoutWGPU* pipelineLayoutWGPU = (const PipelineLayoutWGPU*)&pipelineLayout;
     m_BindPoint = bindPoint == BindPoint::INHERIT ? m_BindPoint : bindPoint;
-    ReleaseRootBindGroups();
-    m_GraphicsRootDescriptors.bindings.resize(m_PipelineLayout->GetRootDescriptors().size());
-    m_GraphicsRootDescriptors.dynamicOffsets.resize(m_PipelineLayout->GetRootDynamicOffsetNum());
-    m_ComputeRootDescriptors.bindings.resize(m_PipelineLayout->GetRootDescriptors().size());
-    m_ComputeRootDescriptors.dynamicOffsets.resize(m_PipelineLayout->GetRootDynamicOffsetNum());
-    m_GraphicsRootConstants.data.resize(m_PipelineLayout->GetImmediateDataSize());
-    m_GraphicsRootConstants.mask.resize(m_PipelineLayout->GetImmediateDataSize());
-    m_ComputeRootConstants.data.resize(m_PipelineLayout->GetImmediateDataSize());
-    m_ComputeRootConstants.mask.resize(m_PipelineLayout->GetImmediateDataSize());
 
-    if (!m_GraphicsRootConstants.data.empty()) {
-        memset(m_GraphicsRootConstants.data.data(), 0, m_GraphicsRootConstants.data.size());
-        memset(m_GraphicsRootConstants.mask.data(), 0, m_GraphicsRootConstants.mask.size());
-        memset(m_ComputeRootConstants.data.data(), 0, m_ComputeRootConstants.data.size());
-        memset(m_ComputeRootConstants.mask.data(), 0, m_ComputeRootConstants.mask.size());
+    if (m_BindPoint == BindPoint::COMPUTE) {
+        m_ComputePipelineLayout = pipelineLayoutWGPU;
+        m_ComputeRootGroupDirty = true;
+    } else {
+        m_GraphicsPipelineLayout = pipelineLayoutWGPU;
+        m_GraphicsRootGroupDirty = true;
     }
 
-    m_GraphicsRootGroupDirty = true;
-    m_ComputeRootGroupDirty = true;
+    ReleaseRootBindGroup(m_BindPoint);
+
+    RootDescriptorStateWGPU& rootDescriptors = GetRootDescriptorState(m_BindPoint);
+    rootDescriptors.bindings.assign(pipelineLayoutWGPU->GetRootDescriptors().size(), {});
+    rootDescriptors.dynamicOffsets.assign(pipelineLayoutWGPU->GetRootDynamicOffsetNum(), 0);
+
+    RootConstantStateWGPU& rootConstants = GetRootConstantState(m_BindPoint);
+    rootConstants.data.assign(pipelineLayoutWGPU->GetImmediateDataSize(), 0);
+    rootConstants.mask.assign(pipelineLayoutWGPU->GetImmediateDataSize(), 0);
+
     MarkDescriptorSetsDirty(m_BindPoint);
 }
 
@@ -491,7 +491,8 @@ void CommandBufferWGPU::SetPipeline(const Pipeline& pipeline) {
 void CommandBufferWGPU::SetDescriptorSet(const SetDescriptorSetDesc& setDescriptorSetDesc) {
     DescriptorSetWGPU& descriptorSet = *(DescriptorSetWGPU*)setDescriptorSetDesc.descriptorSet;
     BindPoint bindPoint = setDescriptorSetDesc.bindPoint == BindPoint::INHERIT ? m_BindPoint : setDescriptorSetDesc.bindPoint;
-    uint32_t bindGroupIndex = m_PipelineLayout ? m_PipelineLayout->GetDescriptorSetMapping(setDescriptorSetDesc.setIndex).bindGroupIndex : setDescriptorSetDesc.setIndex;
+    const PipelineLayoutWGPU* pipelineLayout = GetPipelineLayout(bindPoint);
+    uint32_t bindGroupIndex = pipelineLayout ? pipelineLayout->GetDescriptorSetMapping(setDescriptorSetDesc.setIndex).bindGroupIndex : setDescriptorSetDesc.setIndex;
     Vector<DescriptorSetWGPU*>& descriptorSets = bindPoint == BindPoint::COMPUTE ? m_ComputeDescriptorSets : m_GraphicsDescriptorSets;
     Vector<uint64_t>& descriptorSetVersions = bindPoint == BindPoint::COMPUTE ? m_ComputeDescriptorSetVersions : m_GraphicsDescriptorSetVersions;
 
@@ -515,8 +516,9 @@ void CommandBufferWGPU::SetDescriptorSet(const SetDescriptorSetDesc& setDescript
 
 void CommandBufferWGPU::SetRootConstants(const SetRootConstantsDesc& setRootConstantsDesc) {
     BindPoint bindPoint = setRootConstantsDesc.bindPoint == BindPoint::INHERIT ? m_BindPoint : setRootConstantsDesc.bindPoint;
+    const PipelineLayoutWGPU* pipelineLayout = GetPipelineLayout(bindPoint);
     RootConstantStateWGPU& state = GetRootConstantState(bindPoint);
-    uint32_t offset = (uint32_t)((m_PipelineLayout ? m_PipelineLayout->GetRootConstantOffset(setRootConstantsDesc.rootConstantIndex) : 0) + setRootConstantsDesc.offset);
+    uint32_t offset = (uint32_t)((pipelineLayout ? pipelineLayout->GetRootConstantOffset(setRootConstantsDesc.rootConstantIndex) : 0) + setRootConstantsDesc.offset);
     if (setRootConstantsDesc.size) {
         uint32_t end = offset + setRootConstantsDesc.size;
         if (end > state.data.size()) {
@@ -536,17 +538,18 @@ void CommandBufferWGPU::SetRootConstants(const SetRootConstantsDesc& setRootCons
 }
 
 void CommandBufferWGPU::SetRootDescriptor(const SetRootDescriptorDesc& setRootDescriptorDesc) {
-    if (!m_PipelineLayout)
+    BindPoint bindPoint = setRootDescriptorDesc.bindPoint == BindPoint::INHERIT ? m_BindPoint : setRootDescriptorDesc.bindPoint;
+    const PipelineLayoutWGPU* pipelineLayout = GetPipelineLayout(bindPoint);
+    if (!pipelineLayout)
         return;
 
-    BindPoint bindPoint = setRootDescriptorDesc.bindPoint == BindPoint::INHERIT ? m_BindPoint : setRootDescriptorDesc.bindPoint;
     RootDescriptorStateWGPU& state = GetRootDescriptorState(bindPoint);
 
     if (setRootDescriptorDesc.rootDescriptorIndex >= state.bindings.size())
         return;
 
     RootDescriptorBindingWGPU& rootBinding = state.bindings[setRootDescriptorDesc.rootDescriptorIndex];
-    const RootDescriptorMappingWGPU& rootDescriptor = m_PipelineLayout->GetRootDescriptorMapping(setRootDescriptorDesc.rootDescriptorIndex);
+    const RootDescriptorMappingWGPU& rootDescriptor = pipelineLayout->GetRootDescriptorMapping(setRootDescriptorDesc.rootDescriptorIndex);
     const DescriptorWGPU& descriptor = *(DescriptorWGPU*)setRootDescriptorDesc.descriptor;
     bool descriptorChanged = rootBinding.buffer != descriptor.GetBuffer() || rootBinding.bufferOffset != descriptor.GetOffset() || rootBinding.bufferSize != descriptor.GetSize();
     bool recreateBindGroup = descriptorChanged || GetRootDescriptorBaseOffset(rootDescriptor, rootBinding.offset) != GetRootDescriptorBaseOffset(rootDescriptor, setRootDescriptorDesc.offset);
@@ -559,14 +562,8 @@ void CommandBufferWGPU::SetRootDescriptor(const SetRootDescriptorDesc& setRootDe
     if (rootDescriptor.dynamicOffsetIndex != uint32_t(-1))
         state.dynamicOffsets[rootDescriptor.dynamicOffsetIndex] = (uint32_t)setRootDescriptorDesc.offset;
 
-    if (recreateBindGroup) {
-        WGPUBindGroup& bindGroup = bindPoint == BindPoint::COMPUTE ? m_ComputeRootBindGroup : m_GraphicsRootBindGroup;
-
-        if (bindGroup)
-            wgpuBindGroupRelease(bindGroup);
-
-        bindGroup = nullptr;
-    }
+    if (recreateBindGroup)
+        ReleaseRootBindGroup(bindPoint);
 
     if (bindPoint == BindPoint::COMPUTE)
         m_ComputeRootGroupDirty = true;
@@ -1439,7 +1436,8 @@ Result CommandBufferWGPU::Begin(const DescriptorPool* descriptorPool) {
     WGPUCommandEncoderDescriptor desc = WGPU_COMMAND_ENCODER_DESCRIPTOR_INIT;
     m_CommandEncoder = wgpuDeviceCreateCommandEncoder(m_Device, &desc);
     m_Result = Result::SUCCESS;
-    m_PipelineLayout = nullptr;
+    m_GraphicsPipelineLayout = nullptr;
+    m_ComputePipelineLayout = nullptr;
     m_GraphicsPipelineWGPU = nullptr;
     m_RenderPipeline = nullptr;
     m_ComputePipeline = nullptr;
@@ -1688,16 +1686,17 @@ bool CommandBufferWGPU::CheckTextureCopyLayout(Format format, const TextureDataL
     return true;
 }
 
-void CommandBufferWGPU::ReleaseRootBindGroups() {
-    if (m_GraphicsRootBindGroup) {
-        wgpuBindGroupRelease(m_GraphicsRootBindGroup);
-        m_GraphicsRootBindGroup = nullptr;
+void CommandBufferWGPU::ReleaseRootBindGroup(BindPoint bindPoint) {
+    WGPUBindGroup& bindGroup = bindPoint == BindPoint::COMPUTE ? m_ComputeRootBindGroup : m_GraphicsRootBindGroup;
+    if (bindGroup) {
+        wgpuBindGroupRelease(bindGroup);
+        bindGroup = nullptr;
     }
+}
 
-    if (m_ComputeRootBindGroup) {
-        wgpuBindGroupRelease(m_ComputeRootBindGroup);
-        m_ComputeRootBindGroup = nullptr;
-    }
+void CommandBufferWGPU::ReleaseRootBindGroups() {
+    ReleaseRootBindGroup(BindPoint::GRAPHICS);
+    ReleaseRootBindGroup(BindPoint::COMPUTE);
 }
 
 void CommandBufferWGPU::MarkDescriptorSetDirty(BindPoint bindPoint, uint32_t bindGroupIndex) {
@@ -1726,10 +1725,11 @@ void CommandBufferWGPU::MarkDescriptorSetsDirty(BindPoint bindPoint) {
 }
 
 void CommandBufferWGPU::BindRootGroup(BindPoint bindPoint) {
-    if (!m_PipelineLayout || !m_PipelineLayout->GetRootBindGroupLayout())
+    BindPoint resolvedBindPoint = bindPoint == BindPoint::INHERIT ? m_BindPoint : bindPoint;
+    const PipelineLayoutWGPU* pipelineLayout = GetPipelineLayout(resolvedBindPoint);
+    if (!pipelineLayout || !pipelineLayout->GetRootBindGroupLayout())
         return;
 
-    BindPoint resolvedBindPoint = bindPoint == BindPoint::INHERIT ? m_BindPoint : bindPoint;
     bool& dirty = resolvedBindPoint == BindPoint::COMPUTE ? m_ComputeRootGroupDirty : m_GraphicsRootGroupDirty;
     if (!dirty)
         return;
@@ -1740,14 +1740,14 @@ void CommandBufferWGPU::BindRootGroup(BindPoint bindPoint) {
     if (!bindGroup)
         return;
 
-    uint32_t dynamicOffsetNum = m_PipelineLayout->GetRootDynamicOffsetNum();
+    uint32_t dynamicOffsetNum = pipelineLayout->GetRootDynamicOffsetNum();
     const RootDescriptorStateWGPU& state = GetRootDescriptorState(resolvedBindPoint);
     const uint32_t* dynamicOffsets = dynamicOffsetNum ? state.dynamicOffsets.data() : nullptr;
     if (resolvedBindPoint == BindPoint::COMPUTE) {
         if (m_ComputePass)
-            wgpuComputePassEncoderSetBindGroup(m_ComputePass, m_PipelineLayout->GetRootSamplerGroupIndex(), bindGroup, dynamicOffsetNum, dynamicOffsets);
+            wgpuComputePassEncoderSetBindGroup(m_ComputePass, pipelineLayout->GetRootSamplerGroupIndex(), bindGroup, dynamicOffsetNum, dynamicOffsets);
     } else if (m_RenderPass)
-        wgpuRenderPassEncoderSetBindGroup(m_RenderPass, m_PipelineLayout->GetRootSamplerGroupIndex(), bindGroup, dynamicOffsetNum, dynamicOffsets);
+        wgpuRenderPassEncoderSetBindGroup(m_RenderPass, pipelineLayout->GetRootSamplerGroupIndex(), bindGroup, dynamicOffsetNum, dynamicOffsets);
 
     dirty = false;
 }
@@ -1830,23 +1830,24 @@ WGPUBuffer CommandBufferWGPU::CreateTemporaryBuffer(uint64_t size, WGPUBufferUsa
 }
 
 WGPUBindGroup CommandBufferWGPU::CreateRootBindGroup(BindPoint bindPoint) {
-    if (!m_PipelineLayout || !m_PipelineLayout->GetRootBindGroupLayout())
+    const PipelineLayoutWGPU* pipelineLayout = GetPipelineLayout(bindPoint);
+    if (!pipelineLayout || !pipelineLayout->GetRootBindGroupLayout())
         return nullptr;
 
-    if (m_PipelineLayout->GetRootSamplerBindGroup())
-        return m_PipelineLayout->GetRootSamplerBindGroup();
+    if (pipelineLayout->GetRootSamplerBindGroup())
+        return pipelineLayout->GetRootSamplerBindGroup();
 
     const RootDescriptorStateWGPU& state = GetRootDescriptorState(bindPoint);
-    const Vector<RootDescriptorMappingWGPU>& rootDescriptors = m_PipelineLayout->GetRootDescriptors();
+    const Vector<RootDescriptorMappingWGPU>& rootDescriptors = pipelineLayout->GetRootDescriptors();
     for (uint32_t i = 0; i < (uint32_t)rootDescriptors.size(); i++) {
         if (!state.bindings[i].buffer)
             return nullptr;
     }
 
-    Scratch<WGPUBindGroupEntry> entries = NRI_ALLOCATE_SCRATCH(m_Device, WGPUBindGroupEntry, m_PipelineLayout->GetRootSamplers().size() + rootDescriptors.size());
+    Scratch<WGPUBindGroupEntry> entries = NRI_ALLOCATE_SCRATCH(m_Device, WGPUBindGroupEntry, pipelineLayout->GetRootSamplers().size() + rootDescriptors.size());
     uint32_t entryNum = 0;
 
-    for (const RootSamplerMappingWGPU& rootSampler : m_PipelineLayout->GetRootSamplers()) {
+    for (const RootSamplerMappingWGPU& rootSampler : pipelineLayout->GetRootSamplers()) {
         WGPUBindGroupEntry& entry = entries[entryNum++];
         entry = WGPU_BIND_GROUP_ENTRY_INIT;
         entry.binding = rootSampler.binding;
@@ -1866,7 +1867,7 @@ WGPUBindGroup CommandBufferWGPU::CreateRootBindGroup(BindPoint bindPoint) {
     }
 
     WGPUBindGroupDescriptor desc = WGPU_BIND_GROUP_DESCRIPTOR_INIT;
-    desc.layout = m_PipelineLayout->GetRootBindGroupLayout();
+    desc.layout = pipelineLayout->GetRootBindGroupLayout();
     desc.entryCount = entryNum;
     desc.entries = entries;
 
@@ -2232,4 +2233,8 @@ RootConstantStateWGPU& CommandBufferWGPU::GetRootConstantState(BindPoint bindPoi
 
 RootDescriptorStateWGPU& CommandBufferWGPU::GetRootDescriptorState(BindPoint bindPoint) {
     return bindPoint == BindPoint::COMPUTE ? m_ComputeRootDescriptors : m_GraphicsRootDescriptors;
+}
+
+const PipelineLayoutWGPU* CommandBufferWGPU::GetPipelineLayout(BindPoint bindPoint) const {
+    return bindPoint == BindPoint::COMPUTE ? m_ComputePipelineLayout : m_GraphicsPipelineLayout;
 }
