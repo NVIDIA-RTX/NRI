@@ -94,6 +94,10 @@ struct DescriptorVal final : public ObjectVal {
         return m_RootDescriptorOffsetMax;
     }
 
+    inline bool IsPartial3DSliceView() const {
+        return m_IsPartial3DSliceView;
+    }
+
     DescriptorVal(DeviceVal& device, Descriptor* descriptor, DescriptorType type);
     DescriptorVal(DeviceVal& device, Descriptor* descriptor, const BufferViewDesc& bufferViewDesc);
     DescriptorVal(DeviceVal& device, Descriptor* descriptor, const TextureViewDesc& textureViewDesc);
@@ -105,6 +109,7 @@ private:
     Layout m_Layout = Layout::UNDEFINED;
     Sample_t m_SampleNum = 0;
     SharingMode m_SharingMode = SharingMode::EXCLUSIVE;
+    bool m_IsPartial3DSliceView = false;
 };
 
 } // namespace nri

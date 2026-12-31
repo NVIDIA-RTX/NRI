@@ -669,6 +669,7 @@ NRI_INLINE void CommandBufferVal::ClearStorage(const ClearStorageDesc& clearStor
 
     const DescriptorVal& descriptorVal = *(DescriptorVal*)clearStorageDesc.descriptor;
     NRI_RETURN_ON_FAILURE(&m_Device, descriptorVal.IsShaderResourceStorage(), ReturnVoid(), "'.storage' is not a 'SHADER_RESOURCE_STORAGE' descriptor");
+    NRI_RETURN_ON_FAILURE(&m_Device, m_Device.GetDesc().graphicsAPI != GraphicsAPI::VK || !descriptorVal.IsPartial3DSliceView(), ReturnVoid(), "VK: 'CmdClearStorage' does not support partial 3D texture slice views");
     NRI_RETURN_ON_FAILURE(&m_Device, clearStorageDesc.setIndex < m_DescriptorSets.size(), ReturnVoid(), "'setIndex=%u' is out of bounds", clearStorageDesc.setIndex);
     NRI_RETURN_ON_FAILURE(&m_Device, m_DescriptorSets[clearStorageDesc.setIndex], ReturnVoid(), "descriptor set %u is not bound", clearStorageDesc.setIndex);
 
