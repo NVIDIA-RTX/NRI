@@ -8,6 +8,8 @@
 
 #    include "libdeflate.h"
 
+#    include <chrono>
+
 //============================================================================================================================================================================================
 #pragma region[  Files  ]
 
@@ -486,6 +488,10 @@ bool LoaderRing::Allocate(uint64_t allocationSize, uint64_t& offset) {
 
 //============================================================================================================================================================================================
 #pragma region[  Loader  ]
+
+static inline uint64_t GetLoaderTime() {
+    return std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
+}
 
 // Fence operations in a submission are unordered, thus only the last value can be used for each fence. Usually there are only a few fences, i.e. searching is limited and "MergeLoaderFences" does the rest
 static inline void AddLoaderFence(Vector<FenceSubmitDesc>& fences, const FenceSubmitDesc& fenceSubmitDesc) {
@@ -1093,13 +1099,19 @@ bool LoaderImpl::ProcessRequest(LoaderRequest& request) {
                 size = 0; // already in place
 
             // Otherwise "Update" doesn't return while new data arrives
-            if (m_UpdateSize && m_UpdateSize + size > m_Desc.stagingBufferSize)
+            if (m_UpdateSize && m_UpdateSize + size > m_Desc.stagingBufferSize) {
+                m_IsSubmissionFull = true;
+
                 return false;
+            }
 
             if (!isStaged)
                 CopyOnHost(request);
-            else if (!Stage(request))
+            else if (!Stage(request)) {
+                m_IsSubmissionFull = true;
+
                 return false;
+            }
 
             m_UpdateSize += size;
         }
@@ -1110,6 +1122,9 @@ bool LoaderImpl::ProcessRequest(LoaderRequest& request) {
 
     if (request.decompressedEnd)
         m_HostRing.Free(request.decompressedEnd);
+
+    if (!m_Batches[request.batch % m_Batches.size()].signalFences.empty())
+        m_HasSignalFences = true;
 
     return true;
 }
@@ -1224,7 +1239,16 @@ bool LoaderImpl::Stage(LoaderRequest& request) {
 }
 
 Result LoaderImpl::Update() {
-    m_UpdateSize = 0;
+    if (m_ProcessedRequestNum == m_RecordedRequestNum)
+        m_UpdateSize = 0;
+
+    uint64_t time = GetLoaderTime();
+    for (uint64_t i = m_CompletedSubmissionNum; i < m_SubmissionNum; i++) {
+        LoaderSubmission& submission = m_Submissions[i % m_Submissions.size()];
+        submission.updateInterval = std::max(submission.updateInterval, time - std::max(m_UpdateTime, submission.time));
+    }
+
+    m_UpdateTime = time;
 
     while (true) {
         Result result = CompleteSubmissions();
@@ -1237,6 +1261,8 @@ Result LoaderImpl::Update() {
         if (m_SubmissionNum - m_CompletedSubmissionNum == LOADER_SUBMISSION_MAX_NUM)
             break;
 
+        m_IsSubmissionFull = false;
+
         while (m_ProcessedRequestNum < m_SubmittedRequestNum && ProcessRequest(m_Requests[m_ProcessedRequestNum % m_Requests.size()]))
             m_ProcessedRequestNum++;
 
@@ -1248,12 +1274,30 @@ Result LoaderImpl::Update() {
         if (CompleteOnHost())
             continue;
 
+        if (CanMerge())
+            break;
+
         m_Result = Submit();
         if (m_Result != Result::SUCCESS)
             return m_Result;
     }
 
     return Result::SUCCESS;
+}
+
+// The GPU executed submissions one after another, even without barriers (2026-12-31, NVIDIA and AMD): while it's busy, it's faster to collect requests for a bigger one.
+// It must not delay requests: "Update" must be called soon after the completion, i.e. not once per frame. Batches with "signalFences" are always submitted, because GPU work
+// waiting for them can be submitted to the same queue next
+bool LoaderImpl::CanMerge() const {
+    bool isBusy = m_CompletedSubmissionNum != m_SubmissionNum;
+    bool isDecompressedOnDevice = !m_Tiles.empty();
+    if (!isBusy || !isDecompressedOnDevice || m_IsSubmissionFull || m_HasSignalFences)
+        return false;
+
+    const LoaderSubmission& submission = m_Submissions[m_CompletedSubmissionNum % m_Submissions.size()];
+    uint64_t updateInterval = std::max(m_UpdateInterval, submission.updateInterval);
+
+    return updateInterval * LOADER_MERGE_UPDATE_MIN_NUM < m_ExecutionTime;
 }
 
 // The queue is not needed for host destinations if there is nothing to wait for and to signal
@@ -1290,6 +1334,8 @@ Result LoaderImpl::Submit() {
     submission.requestEnd = m_ProcessedRequestNum;
     submission.stagingEnd = m_StagingEnd;
     submission.tileNum = (uint32_t)m_Tiles.size();
+    submission.time = GetLoaderTime();
+    submission.updateInterval = 0;
 
     bool hasCommands = false;
     for (uint64_t i = m_RecordedRequestNum; i < m_ProcessedRequestNum && !hasCommands; i++)
@@ -1318,6 +1364,7 @@ Result LoaderImpl::Submit() {
     m_RecordedRequestNum = m_ProcessedRequestNum;
     m_StagingEnd = 0;
     m_OutputEnd = 0;
+    m_HasSignalFences = false;
     m_Tiles.clear();
 
     Result result = m_iCore.QueueSubmit(*m_Desc.queue, queueSubmitDesc);
@@ -1415,6 +1462,12 @@ Result LoaderImpl::CompleteSubmissions() {
 
         if (submission.stagingEnd)
             m_StagingRing.Free(submission.stagingEnd);
+
+        uint64_t time = GetLoaderTime();
+        uint64_t updateInterval = std::max(submission.updateInterval, time - std::max(m_UpdateTime, submission.time));
+        m_UpdateInterval = std::max(updateInterval, m_UpdateInterval / 2);    // not only the last one, because "Update" can be called only during a part of a frame
+        m_ExecutionTime = time - std::max(submission.time, m_CompletionTime); // without waiting for the previous submission
+        m_CompletionTime = time;
 
         m_CompletedRequestNum = submission.requestEnd;
         m_CompletedSubmissionNum++;

@@ -23,6 +23,7 @@ namespace nri {
 constexpr uint32_t LOADER_REQUEST_MAX_NUM = 4032;
 constexpr uint32_t LOADER_SIGNAL_FENCE_MAX_NUM = 64;
 constexpr uint32_t LOADER_SUBMISSION_MAX_NUM = 4;
+constexpr uint32_t LOADER_MERGE_UPDATE_MIN_NUM = 8; // evenly distributed "Update" calls during a submission
 constexpr uint32_t LOADER_FENCE_SEARCH_MAX_NUM = 16;
 constexpr uint32_t LOADER_TILE_SIZE = 65536;           // "GDEFLATE"
 constexpr uint32_t LOADER_READ_ALIGNMENT = 4096;       // unbuffered reads
@@ -206,6 +207,8 @@ struct LoaderSubmission {
     Buffer* statusReadbackBuffer = nullptr;
     uint64_t requestEnd = 0;
     uint64_t stagingEnd = 0; // 0 - unused
+    uint64_t time = 0;
+    uint64_t updateInterval = 0; // the longest one
     uint32_t tileNum = 0;
 };
 
@@ -325,6 +328,7 @@ private:
     void FailDecompression(LoaderRequest& request, Result result);
     void FailRequest(LoaderRequest& request, const char* reason, int32_t error = 0);
     bool CompleteOnHost();
+    bool CanMerge() const;
     bool AllocateHostMemory();
     bool CompleteRead(uint64_t requestNum);
     bool IsWaitFenceReached(const LoaderRequest& request) const;
@@ -389,9 +393,15 @@ private:
     uint64_t m_CompletedSubmissionNum = 0;
     uint64_t m_StagingEnd = 0; // of the current submission
     uint64_t m_OutputEnd = 0;  // of the current submission
-    uint64_t m_UpdateSize = 0; // written by the host in the current "Update"
+    uint64_t m_UpdateSize = 0; // written by the host in the current "Update" (or submission, if it can't be submitted yet)
+    uint64_t m_UpdateTime = 0;
+    uint64_t m_UpdateInterval = 0; // the longest one during recently completed submissions
+    uint64_t m_CompletionTime = 0; // of the last completed submission
+    uint64_t m_ExecutionTime = 0;  // of the last completed submission
     Result m_Result = Result::SUCCESS; // a failed submission can't be repeated
-    Lock m_Lock;                       // manual decompression
+    bool m_IsSubmissionFull = false;
+    bool m_HasSignalFences = false; // in the current submission
+    Lock m_Lock;                    // manual decompression
 };
 
 #pragma endregion
