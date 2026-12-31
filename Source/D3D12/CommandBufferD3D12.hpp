@@ -1755,13 +1755,28 @@ NRI_INLINE void CommandBufferD3D12::ResolveTexture(Texture& dstTexture, const Te
     const TextureDesc& dstDesc = dst.GetDesc();
     const TextureDesc& srcDesc = src.GetDesc();
     const DxgiFormat& dstFormat = GetDxgiFormat(dstDesc.format);
+    const FormatProps& formatProps = GetFormatProps(dstDesc.format);
+    D3D12_RESOLVE_MODE resolveMode = GetResolveOp(resolveOp);
 
-    bool isWholeResource = !dstRegion && !srcRegion && resolveOp == ResolveOp::AVERAGE; // old API supports only AVERAGE
+    PlaneBits planeList[2];
+    uint32_t planeNum = 0;
+    if (formatProps.isDepth && formatProps.isStencil) {
+        PlaneBits planes = dstRegion ? dstRegion->planes : (srcRegion ? srcRegion->planes : PlaneBits::ALL);
+        if (planes == PlaneBits::ALL || (planes & PlaneBits::DEPTH))
+            planeList[planeNum++] = PlaneBits::DEPTH;
+        if (planes == PlaneBits::ALL || (planes & PlaneBits::STENCIL))
+            planeList[planeNum++] = PlaneBits::STENCIL;
+    } else
+        planeList[planeNum++] = PlaneBits::ALL;
+
+    bool isWholeResource = !dstRegion && !srcRegion;
     if (isWholeResource) {
-        for (Dim_t layer = 0; layer < dstDesc.layerNum; layer++) {
-            for (Dim_t mip = 0; mip < dstDesc.mipNum; mip++) {
-                uint32_t subresource = GetSubresourceIndex(layer, dstDesc.layerNum, mip, dstDesc.mipNum, PlaneBits::ALL);
-                GetGraphicsCommandList()->ResolveSubresource(dst, subresource, src, subresource, dstFormat.typed);
+        for (uint32_t plane = 0; plane < planeNum; plane++) {
+            for (Dim_t layer = 0; layer < dstDesc.layerNum; layer++) {
+                for (Dim_t mip = 0; mip < dstDesc.mipNum; mip++) {
+                    uint32_t subresource = GetSubresourceIndex(layer, dstDesc.layerNum, mip, dstDesc.mipNum, planeList[plane]);
+                    GetGraphicsCommandList()->ResolveSubresourceRegion(dst, subresource, 0, 0, src, subresource, nullptr, dstFormat.typed, resolveMode);
+                }
             }
         }
     } else {
@@ -1771,8 +1786,6 @@ NRI_INLINE void CommandBufferD3D12::ResolveTexture(Texture& dstTexture, const Te
         if (!dstRegion)
             dstRegion = &wholeResource;
 
-        uint32_t dstSubresource = GetSubresourceIndex(dstRegion->layerOffset, dstDesc.layerNum, dstRegion->mipOffset, dstDesc.mipNum, dstRegion->planes);
-        uint32_t srcSubresource = GetSubresourceIndex(srcRegion->layerOffset, srcDesc.layerNum, srcRegion->mipOffset, srcDesc.mipNum, srcRegion->planes);
         Dim_t w = srcRegion->width == WHOLE_SIZE ? src.GetSize(0, srcRegion->mipOffset) : srcRegion->width;
         Dim_t h = srcRegion->height == WHOLE_SIZE ? src.GetSize(1, srcRegion->mipOffset) : srcRegion->height;
 
@@ -1783,9 +1796,11 @@ NRI_INLINE void CommandBufferD3D12::ResolveTexture(Texture& dstTexture, const Te
             srcRegion->y + h,
         };
 
-        D3D12_RESOLVE_MODE resolveMode = GetResolveOp(resolveOp);
-
-        GetGraphicsCommandList()->ResolveSubresourceRegion(dst, dstSubresource, dstRegion->x, dstRegion->y, src, srcSubresource, &srcRect, dstFormat.typed, resolveMode);
+        for (uint32_t plane = 0; plane < planeNum; plane++) {
+            uint32_t dstSubresource = GetSubresourceIndex(dstRegion->layerOffset, dstDesc.layerNum, dstRegion->mipOffset, dstDesc.mipNum, planeList[plane]);
+            uint32_t srcSubresource = GetSubresourceIndex(srcRegion->layerOffset, srcDesc.layerNum, srcRegion->mipOffset, srcDesc.mipNum, planeList[plane]);
+            GetGraphicsCommandList()->ResolveSubresourceRegion(dst, dstSubresource, dstRegion->x, dstRegion->y, src, srcSubresource, &srcRect, dstFormat.typed, resolveMode);
+        }
     }
 }
 
