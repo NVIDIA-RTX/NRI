@@ -1375,6 +1375,8 @@ NRI_INLINE Result CommandBufferMetal::Begin(const DescriptorPool* pool) {
     m_Compute.rootAddress = 0;
     m_BindPoint = BindPoint::GRAPHICS;
     m_ViewportNum = m_ScissorNum = 0;
+    m_FrontStencil = m_BackStencil = 0;
+    m_BlendColor = {};
     m_HasDepthBias = false;
     m_DepthMin = 0.0f;
     m_DepthMax = 1.0f;
