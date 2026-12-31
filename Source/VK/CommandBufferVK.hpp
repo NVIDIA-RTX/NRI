@@ -1199,14 +1199,20 @@ NRI_INLINE void CommandBufferVK::ClearStorage(const ClearStorageDesc& clearStora
 
             const VkClearColorValue* value = (VkClearColorValue*)&clearStorageDesc.value;
             const TexViewDescVK& texViewDesc = descriptorVK.GetTexViewDesc();
-            VkImage image = texViewDesc.texture->GetHandle();
+            const TextureVK& textureVK = *texViewDesc.texture;
+            if (textureVK.GetDesc().type == TextureType::TEXTURE_3D) {
+                Dim_t mipDepth = textureVK.GetSize(2, texViewDesc.mipOffset);
+                if (texViewDesc.layerOrSliceOffset != 0 || texViewDesc.layerOrSliceNum != mipDepth) {
+                    NRI_REPORT_ERROR(&m_Device, "VK: 'CmdClearStorage' does not support partial 3D texture slice views (sliceOffset=%u, sliceNum=%u, mipDepth=%u)",
+                        texViewDesc.layerOrSliceOffset, texViewDesc.layerOrSliceNum, mipDepth);
+                    return;
+                }
+            }
 
-            VkImageSubresourceRange subresourceRange = {};
+            VkImage image = textureVK.GetHandle();
+
+            VkImageSubresourceRange subresourceRange = GetSubresourceRange(descriptorVK);
             subresourceRange.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT; // TODO: looks like other aspects are unsupported for storage
-            subresourceRange.baseMipLevel = texViewDesc.mipOffset;
-            subresourceRange.levelCount = texViewDesc.mipNum;
-            subresourceRange.baseArrayLayer = texViewDesc.layerOrSliceOffset;
-            subresourceRange.layerCount = texViewDesc.layerOrSliceNum;
 
             vk.CmdClearColorImage(m_Handle, image, VK_IMAGE_LAYOUT_GENERAL, value, 1, &subresourceRange);
         } break;

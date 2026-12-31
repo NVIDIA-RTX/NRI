@@ -43,6 +43,12 @@ DescriptorVal::DescriptorVal(DeviceVal& device, Descriptor* descriptor, const Te
     m_SampleNum = textureDesc.sampleNum;
     m_SharingMode = textureDesc.sharingMode;
 
+    if (textureDesc.type == TextureType::TEXTURE_3D) {
+        Dim_t depth = GetDimension(device.GetDesc().graphicsAPI, textureDesc, 2, textureViewDesc.mipOffset);
+        Dim_t sliceNum = textureViewDesc.sliceNum == REMAINING ? (depth - textureViewDesc.sliceOffset) : textureViewDesc.sliceNum;
+        m_IsPartial3DSliceView = textureViewDesc.sliceOffset != 0 || sliceNum != depth;
+    }
+
     switch (textureViewDesc.type) {
         case TextureView::TEXTURE:
         case TextureView::TEXTURE_ARRAY:

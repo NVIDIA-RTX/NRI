@@ -991,7 +991,7 @@ NriStruct(TextureViewDesc) {
     Nri(Dim_t) layerOffset;                 // 0 for "TEXTURE_3D" (D3D11: must be 0 for "STORAGE_TEXTURE")
     Nri(Dim_t) layerNum;                    // can be "REMAINING"; array views may expose 1 layer (6 for cube arrays)
     Nri(Dim_t) sliceOffset;
-    Nri(Dim_t) sliceNum;                    // can be "REMAINING" at "mipOffset" (METAL/WGPU: shader views expose the whole mip depth; "CmdClearStorage" honors this range)
+    Nri(Dim_t) sliceNum;                    // can be "REMAINING" at "mipOffset" (METAL/WGPU: shader views expose the whole mip depth, "CmdClearStorage" honors this range; VK: "CmdClearStorage" requires full mip depth)
     Nri(PlaneBits) planes;                  // accessible planes (missing planes are read-only for "DEPTH_STENCIL_ATTACHMENT" if "layout" is not provided, i.e. "UNDEFINED")
     Nri(ComponentMapping) components;
 
@@ -1944,6 +1944,8 @@ NriStruct(ClearStorageDesc) {
     //    to the corresponding channel, where "N" is the number of bits in the "channel" of the resource format
     // For textures with non-integer formats:
     //  - Clears a storage descriptor with float values with format conversion from "FLOAT" to "UNORM/SNORM" where appropriate
+    // For textures:
+    //  - VK: partial 3D texture slice views are unsupported (must cover the full mip depth)
     // For buffers:
     //  - To avoid discrepancies in behavior between GAPIs use "R32f/ui/i" formats for views
     //  - D3D: structured buffers are unsupported!
