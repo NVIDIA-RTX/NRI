@@ -44,7 +44,7 @@ inline Dim_t GetCountOrOne(Dim_t value) {
 
 WGPUShaderStage GetShaderStageFlags(StageBits stageBits);
 WGPUTextureFormat GetTextureFormat(Format format);
-WGPUTextureSampleType GetTextureSampleType(Format format);
+WGPUTextureSampleType GetTextureSampleType(Format format, PlaneBits planes);
 WGPUTextureFormat GetSwapChainTextureFormat(SwapChainFormat format);
 Format GetNRIFormat(WGPUTextureFormat format);
 WGPUTextureUsage GetTextureUsage(TextureUsageBits usage);
