@@ -148,7 +148,7 @@ Result SwapChainD3D11::Create(const SwapChainDesc& swapChainDesc) {
     // Finalize
     m_Hwnd = swapChainDesc.window.windows.hwnd;
     m_Flags = swapChainDesc.flags;
-    if (!m_Device.HasNvExt())
+    if (!m_Device.GetDesc().features.lowLatency)
         m_Flags &= ~SwapChainBits::ALLOW_LOW_LATENCY;
     if (!allowTearing)
         m_Flags &= ~SwapChainBits::ALLOW_TEARING;
@@ -173,7 +173,7 @@ Result SwapChainD3D11::Create(const SwapChainD3D11Desc& swapChainDesc) {
     m_Hwnd = desc.OutputWindow;
     m_Flags = swapChainDesc.flags;
 
-    if (!m_Device.HasNvExt())
+    if (!m_Device.GetDesc().features.lowLatency)
         m_Flags &= ~SwapChainBits::ALLOW_LOW_LATENCY;
 
     if (!desc.Windowed || !(desc.Flags & DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING))
@@ -238,6 +238,12 @@ NRI_INLINE Result SwapChainD3D11::Present(uint64_t presentId) {
 }
 
 NRI_INLINE Result SwapChainD3D11::SetLatencySleepMode(const LatencySleepMode& latencySleepMode) {
+    if (m_Device.HasAntiLag()) {
+        m_Device.SetLatencySleepMode(latencySleepMode); // applied in "LatencySleep"
+
+        return Result::SUCCESS;
+    }
+
 #if NRI_ENABLE_NVAPI
     NV_SET_SLEEP_MODE_PARAMS params = {NV_SET_SLEEP_MODE_PARAMS_VER};
     params.bLowLatencyMode = latencySleepMode.lowLatencyMode;
@@ -257,6 +263,9 @@ NRI_INLINE Result SwapChainD3D11::SetLatencySleepMode(const LatencySleepMode& la
 }
 
 NRI_INLINE Result SwapChainD3D11::SetLatencyMarker(uint64_t presentId, LatencyMarker latencyMarker) {
+    if (m_Device.HasAntiLag())
+        return Result::SUCCESS;
+
 #if NRI_ENABLE_NVAPI
     NV_LATENCY_MARKER_PARAMS params = {NV_LATENCY_MARKER_PARAMS_VER};
     params.frameID = presentId;
@@ -277,6 +286,17 @@ NRI_INLINE Result SwapChainD3D11::SetLatencyMarker(uint64_t presentId, LatencyMa
 NRI_INLINE Result SwapChainD3D11::LatencySleep(uint64_t presentId) {
     MaybeUnused(presentId);
 
+#if NRI_ENABLE_ANTILAG
+    if (m_Device.HasAntiLag()) {
+        LatencySleepMode latencySleepMode = m_Device.GetLatencySleepMode();
+
+        HRESULT hr = AMD::AntiLag2DX11::Update(&m_Device.GetAntiLag(), latencySleepMode.lowLatencyMode, GetMaxFrameRate(latencySleepMode));
+        NRI_RETURN_ON_EXT_FAILURE(&m_Device, hr == S_OK, Result::EXT_ERROR, "AMD::AntiLag2DX11::Update() failed, result = 0x%08X", (uint32_t)hr);
+
+        return Result::SUCCESS;
+    }
+#endif
+
 #if NRI_ENABLE_NVAPI
     NvAPI_Status status = NvAPI_D3D_Sleep(m_Device.GetNativeObject());
     NRI_RETURN_ON_EXT_FAILURE(&m_Device, status == NVAPI_OK, Result::EXT_ERROR, "NvAPI_D3D_Sleep() failed, result = %d", (int32_t)status);
@@ -289,6 +309,10 @@ NRI_INLINE Result SwapChainD3D11::LatencySleep(uint64_t presentId) {
 
 NRI_INLINE Result SwapChainD3D11::GetLatencyReport(LatencyReport& latencyReport) {
     latencyReport = {};
+
+    if (!m_Device.GetDesc().features.latencyReport)
+        return Result::UNSUPPORTED;
+
 #if NRI_ENABLE_NVAPI
     NV_LATENCY_RESULT_PARAMS params = {NV_LATENCY_RESULT_PARAMS_VER};
     NvAPI_Status status = NvAPI_D3D_GetLatency(m_Device.GetNativeObject(), &params);

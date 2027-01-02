@@ -279,6 +279,8 @@ struct DispatchTable {
     VK_FUNC(CmdEndVideoCodingKHR);                        // - | +
     VK_FUNC(CmdDecodeVideoKHR);                           // - | +
     VK_FUNC(CmdEncodeVideoKHR);                           // - | +
+                                                          // VK_AMD_anti_lag
+    VK_FUNC(AntiLagUpdateAMD);                            // + | +
                                                           // VK_NV_low_latency2
     VK_FUNC(GetLatencyTimingsNV);                         // + | +
     VK_FUNC(LatencySleepNV);                              // + | +

@@ -285,6 +285,10 @@ struct AmdExtD3D11 {
 
 #endif
 
+#if NRI_ENABLE_ANTILAG
+#    include "ffx_antilag2_dx11.h"
+#endif
+
 #if NRI_ENABLE_NVAPI
 #    include "nvShaderExtnEnums.h"
 #    include "nvapi.h"

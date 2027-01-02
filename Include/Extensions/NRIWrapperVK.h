@@ -89,7 +89,8 @@ NriStruct(TextureVKDesc) {
 // The wrapper borrows native objects. Release NRI views and the wrapper before replacing those objects.
 // WAITABLE requires presentId2, presentWait2, surface support, "VK_SWAPCHAIN_CREATE_PRESENT_ID_2_BIT_KHR" and
 // "VK_SWAPCHAIN_CREATE_PRESENT_WAIT_2_BIT_KHR".
-// ALLOW_LOW_LATENCY requires presentId2, surface support, "VK_SWAPCHAIN_CREATE_PRESENT_ID_2_BIT_KHR" and latencyModeEnable at creation.
+// ALLOW_LOW_LATENCY requires presentId2, surface support, "VK_SWAPCHAIN_CREATE_PRESENT_ID_2_BIT_KHR" and latencyModeEnable at creation
+// (nothing with "VK_AMD_anti_lag").
 // PRESENT_TIMING is unsupported for wrapped swap chains
 NriStruct(SwapChainVKDesc) {
     VKNonDispatchableHandle vkSwapChain;

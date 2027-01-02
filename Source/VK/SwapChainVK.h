@@ -45,6 +45,7 @@ struct SwapChainVK final : public DisplayDescHelper, DebugNameBase {
     Texture* const* GetTextures(uint32_t& textureNum) const;
 
 private:
+    void UpdateAntiLag(VkAntiLagStageAMD stage, uint64_t presentId);
     Result CreateTextures(VkFormat format, VkImageUsageFlags usage, Dim_t width, Dim_t height, Dim_t layerNum);
     Result UpdatePresentTimingDomain(uint64_t preferredDomainId = 0);
 
@@ -58,6 +59,7 @@ private:
     QueueVK* m_Queue = nullptr;
     uint64_t m_PresentTimingDomainId = 0;
     uint64_t m_PresentTimingDomainsCounter = 0;
+    std::atomic<LatencySleepMode> m_LatencySleepMode = LatencySleepMode{}; // "VK_AMD_anti_lag"
     uint32_t m_PresentTimingPendingNum = 0; // includes incomplete reports
     uint32_t m_TextureIndex = 0;
     SwapChainBits m_Flags = SwapChainBits::NONE;

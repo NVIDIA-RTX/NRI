@@ -251,6 +251,10 @@ struct AmdExtD3D12 {
 
 #endif
 
+#if NRI_ENABLE_ANTILAG
+#    include "ffx_antilag2_dx12.h"
+#endif
+
 #if NRI_ENABLE_NVAPI
 #    include "nvShaderExtnEnums.h"
 #    include "nvapi.h"

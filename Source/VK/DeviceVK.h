@@ -168,6 +168,10 @@ struct DeviceVK final : public DeviceBase {
         return m_CalibratedTimestampCPUTimeDomain;
     }
 
+    inline bool HasAntiLag() const {
+        return m_Desc.features.lowLatency && !m_Desc.features.latencyReport; // "VK_NV_low_latency2" is preferred
+    }
+
     inline const DispatchTable& GetDispatchTable() const {
         return m_VK;
     }

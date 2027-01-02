@@ -130,6 +130,7 @@ cmake_dependent_option(NRI_ENABLE_METAL_SUPPORT "Enable Metal 4 backend" ${NRI_M
 cmake_dependent_option(NRI_ENABLE_METAL_SHADER_CONVERTER "Enable DXIL conversion in the Metal backend" ${NRI_METAL_SHADER_CONVERTER_DEFAULT} "NRI_ENABLE_METAL_SUPPORT; NRI_METAL_SHADER_CONVERTER_SUPPORTED" OFF)
 cmake_dependent_option(NRI_METAL_CPP_PRIVATE_IMPLEMENTATION "Compile metal-cpp implementation into NRI (static NRI: turn OFF if the app provides it)" ON "NRI_ENABLE_METAL_SUPPORT; NRI_STATIC_LIBRARY" ${NRI_ENABLE_METAL_SUPPORT})
 cmake_dependent_option(NRI_ENABLE_AMDAGS "Enable AMD AGS library for D3D" ON "(NRI_ENABLE_D3D11_SUPPORT OR NRI_ENABLE_D3D12_SUPPORT); NOT IS_ARM64" OFF)
+cmake_dependent_option(NRI_ENABLE_ANTILAG "Enable AMD Anti-Lag 2 library for D3D" ON "(NRI_ENABLE_D3D11_SUPPORT OR NRI_ENABLE_D3D12_SUPPORT); NOT IS_ARM64; CMAKE_SIZEOF_VOID_P EQUAL 8" OFF)
 cmake_dependent_option(NRI_ENABLE_NVAPI "Enable NVAPI library for D3D" ON "(NRI_ENABLE_D3D11_SUPPORT OR NRI_ENABLE_D3D12_SUPPORT)" OFF)
 cmake_dependent_option(NRI_ENABLE_AGILITY_SDK_SUPPORT "Enable Agility SDK support to unlock access to latest D3D12 features" ON "NRI_ENABLE_D3D12_SUPPORT" OFF)
 cmake_dependent_option(NRI_ENABLE_XLIB_SUPPORT "Enable X11 support" ON "XLIB_HEADERS" OFF)
@@ -180,6 +181,7 @@ foreach(opt IN ITEMS
     NRI_ENABLE_D3D12_SUPPORT
     NRI_ENABLE_NVAPI
     NRI_ENABLE_AMDAGS
+    NRI_ENABLE_ANTILAG
     NRI_ENABLE_AGILITY_SDK_SUPPORT
     NRI_ENABLE_XLIB_SUPPORT
     NRI_ENABLE_WAYLAND_SUPPORT
@@ -373,6 +375,18 @@ if(NRI_ENABLE_AMDAGS)
         URL "https://github.com/GPUOpen-LibrariesAndSDKs/AGS_SDK/archive/refs/tags/v6.3.1.zip"
     )
     list(APPEND DEPS amdags)
+endif()
+
+if(NRI_ENABLE_ANTILAG)
+    # AMD Anti-Lag 2 (headers only)
+    fetchcontent_declare(
+        antilag2
+        DOWNLOAD_EXTRACT_TIMESTAMP 1
+        DOWNLOAD_NO_PROGRESS 1
+        SOURCE_SUBDIR "ignore CMakeLists.txt"
+        URL "https://github.com/GPUOpen-LibrariesAndSDKs/AntiLag2-SDK/archive/refs/tags/v2.0.0a.zip"
+    )
+    list(APPEND DEPS antilag2)
 endif()
 
 if(NRI_ENABLE_NVAPI)
@@ -705,6 +719,12 @@ if(NRI_ENABLE_D3D11_SUPPORT)
                 "${amdags_SOURCE_DIR}/ags_lib/inc"
             >
     )
+    target_include_directories(NRI_D3D11 SYSTEM
+        PRIVATE
+            $<$<BOOL:${NRI_ENABLE_ANTILAG}>:
+                "${antilag2_SOURCE_DIR}"
+            >
+    )
     target_link_libraries(NRI_D3D11
         PRIVATE
             NRI_Shared
@@ -819,6 +839,12 @@ if(NRI_ENABLE_D3D12_SUPPORT)
     target_compile_definitions(NRI_D3D12
         PRIVATE
             NRI_AGILITY_SDK_VERSION_MAJOR=$<IF:$<BOOL:${NRI_ENABLE_AGILITY_SDK_SUPPORT}>,${NRI_AGILITY_SDK_VERSION_MAJOR},D3D12_SDK_VERSION>
+    )
+    target_include_directories(NRI_D3D12 SYSTEM
+        PRIVATE
+            $<$<BOOL:${NRI_ENABLE_ANTILAG}>:
+                "${antilag2_SOURCE_DIR}"
+            >
     )
     target_link_libraries(NRI_D3D12
         PRIVATE

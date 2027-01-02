@@ -100,7 +100,7 @@ NRI_INLINE Result SwapChainVal::GetLatencyReport(LatencyReport& latencyReport) {
     NRI_RETURN_ON_FAILURE(&m_Device, m_SwapChainDesc.flags & SwapChainBits::ALLOW_LOW_LATENCY, Result::FAILURE, "Swap chain has not been created with 'ALLOW_LOW_LATENCY' flag");
 
     const DeviceDesc& deviceDesc = m_Device.GetDesc();
-    NRI_RETURN_ON_FAILURE(&m_Device, deviceDesc.features.lowLatency, Result::FAILURE, "'features.lowLatency' is false");
+    NRI_RETURN_ON_FAILURE(&m_Device, deviceDesc.features.latencyReport, Result::UNSUPPORTED, "'features.latencyReport' is false");
 
     return GetLowLatencyInterfaceImpl().GetLatencyReport(*GetImpl(), latencyReport);
 }
