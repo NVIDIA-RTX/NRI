@@ -640,6 +640,14 @@ uint32_t NRIFormatToVKFormat(Format format);
 // Misc
 Result GetResultFromHRESULT(long result);
 
+static inline uint32_t GetMaxFrameRate(const LatencySleepMode& latencySleepMode) {
+    uint32_t minIntervalUs = latencySleepMode.minIntervalUs;
+    if (minIntervalUs == 0)
+        return 0;
+
+    return std::max((1000000 + minIntervalUs / 2) / minIntervalUs, 1u); // 0 means "no limit"
+}
+
 static inline Vendor GetVendorFromID(uint32_t vendorID) {
     switch (vendorID) {
         case 0x10DE:

@@ -55,7 +55,7 @@ Available interfaces:
 - `NRIImgui.h` - a lightweight *ImGui* renderer (no *ImGui* dependency)
 - `NRILegacy.h` - compatibility workflows, including resource creation and memory binding for Vulkan without `maintenance4`
 - `NRILoader.h` - loading optionally compressed data from files or host memory into resources (*DirectStorage*-like)
-- `NRILowLatency.h` - low latency support (aka *NVIDIA REFLEX*)
+- `NRILowLatency.h` - low latency support (*NVIDIA Reflex*, *AMD Anti-Lag 2*)
 - `NRIMeshShader.h` - mesh shaders
 - `NRIRayTracing.h` - ray tracing
 - `NRISparse.h` - sparse resources
@@ -136,6 +136,7 @@ Notes:
 - `NRI_ENABLE_D3D11_SUPPORT` - Enable *D3D11* backend
 - `NRI_ENABLE_D3D12_SUPPORT` - Enable *D3D12* backend
 - `NRI_ENABLE_AMDAGS` - Enable *AMD AGS* library for D3D
+- `NRI_ENABLE_ANTILAG` - Enable *AMD Anti-Lag 2* library for D3D
 - `NRI_ENABLE_NVAPI` - Enable NVAPI library for D3D
 - `NRI_ENABLE_AGILITY_SDK_SUPPORT` - Enable *Agility SDK* support to unlock access to latest *D3D12* features
 - `NRI_ENABLE_XLIB_SUPPORT` - Enable X11 support
@@ -171,7 +172,7 @@ Supported (instance):
 Supported:
 - _VK_KHR_external_memory_win32_, _VK_KHR_external_semaphore_win32_, _VK_KHR_external_memory_fd_, _VK_KHR_external_semaphore_fd_, _VK_KHR_copy_commands2_, _VK_KHR_dynamic_rendering_, _VK_KHR_format_feature_flags2_, _VK_KHR_swapchain_, _VK_KHR_present_id2_, _VK_KHR_present_wait2_, _VK_KHR_swapchain_mutable_format_, _VK_KHR_push_descriptor_, _VK_KHR_maintenance4_, _VK_KHR_maintenance5_, _VK_KHR_maintenance6_, _VK_KHR_maintenance7_, _VK_KHR_maintenance8_, _VK_KHR_maintenance9_, _VK_KHR_maintenance10_, _VK_KHR_extended_flags_, _VK_KHR_line_rasterization_, _VK_KHR_vertex_attribute_divisor_, _VK_KHR_fragment_shading_rate_, _VK_KHR_pipeline_library_, _VK_KHR_ray_tracing_pipeline_, _VK_KHR_acceleration_structure_ (depends on _VK_KHR_deferred_host_operations_), _VK_KHR_ray_query_, _VK_KHR_ray_tracing_position_fetch_, _VK_KHR_ray_tracing_maintenance1_, _VK_KHR_fragment_shader_barycentric_, _VK_KHR_shader_clock_, _VK_KHR_compute_shader_derivatives_, _VK_KHR_unified_image_layouts_, _VK_KHR_shader_integer_dot_product_, _VK_KHR_shader_untyped_pointers_, _VK_KHR_sampler_ycbcr_conversion_, _VK_KHR_load_store_op_none_, _VK_KHR_dynamic_rendering_local_read_, _VK_KHR_calibrated_timestamps_, _VK_KHR_video_queue_, _VK_KHR_video_decode_queue_, _VK_KHR_video_encode_queue_, _VK_KHR_video_decode_h264_, _VK_KHR_video_decode_h265_, _VK_KHR_video_decode_av1_, _VK_KHR_video_encode_h264_, _VK_KHR_video_encode_h265_, _VK_KHR_video_encode_av1_, _VK_KHR_video_maintenance1_, _VK_KHR_video_maintenance2_
 - _VK_EXT_extended_dynamic_state_, _VK_EXT_calibrated_timestamps_, _VK_EXT_pipeline_creation_cache_control_, _VK_EXT_pipeline_robustness_, _VK_EXT_host_image_copy_, _VK_EXT_hdr_metadata_, _VK_EXT_load_store_op_none_, _VK_EXT_image_robustness_, _VK_EXT_subgroup_size_control_, _VK_EXT_mutable_descriptor_type_, _VK_EXT_descriptor_heap_, _VK_EXT_swapchain_maintenance1_, _VK_EXT_present_mode_fifo_latest_ready_, _VK_EXT_present_timing_, _VK_EXT_opacity_micromap_, _VK_EXT_ray_tracing_invocation_reorder_, _VK_EXT_sample_locations_, _VK_EXT_conservative_rasterization_, _VK_EXT_mesh_shader_, _VK_EXT_shader_atomic_float_, _VK_EXT_shader_atomic_float2_, _VK_EXT_memory_budget_, _VK_EXT_memory_decompression_, _VK_EXT_memory_priority_, _VK_EXT_image_sliced_view_of_3d_, _VK_EXT_custom_border_color_, _VK_EXT_robustness2_, _VK_EXT_fragment_shader_interlock_, _VK_EXT_zero_initialize_device_memory_, _VK_EXT_device_fault_
-- _VK_GOOGLE_display_timing_, _VK_NV_low_latency2_, _VK_NVX_binary_import_, _VK_NVX_image_view_handle_
+- _VK_GOOGLE_display_timing_, _VK_AMD_anti_lag_, _VK_NV_low_latency2_, _VK_NVX_binary_import_, _VK_NVX_image_view_handle_
 
 Presentation IDs and waits use _VK_KHR_present_id2_ and _VK_KHR_present_wait2_ exclusively, with support queried for each surface. The original extensions are not used as a fallback.
 

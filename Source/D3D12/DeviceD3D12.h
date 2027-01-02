@@ -86,9 +86,31 @@ struct DeviceD3D12 final : public DeviceBase {
 #endif
     }
 
+    inline bool HasAntiLag() const {
+#if NRI_ENABLE_ANTILAG
+        return m_AntiLag.m_pAntiLagAPI != nullptr;
+#else
+        return false;
+#endif
+    }
+
+    inline LatencySleepMode GetLatencySleepMode() const {
+        return m_LatencySleepMode;
+    }
+
+    inline void SetLatencySleepMode(const LatencySleepMode& latencySleepMode) {
+        m_LatencySleepMode = latencySleepMode;
+    }
+
 #if NRI_ENABLE_AMDAGS
     inline const AmdExtD3D12& GetAmdExt() const {
         return m_AmdExt;
+    }
+#endif
+
+#if NRI_ENABLE_ANTILAG
+    inline AMD::AntiLag2DX12::Context& GetAntiLag() {
+        return m_AntiLag;
     }
 #endif
 
@@ -180,6 +202,7 @@ private:
     void FillDesc(bool disableD3D12EnhancedBarrier);
     void InitializeNvExt(bool disableNVAPIInitialization, bool isImported);
     void InitializeAmdExt(AGSContext* agsContext, bool isImported);
+    void InitializeAntiLag();
     void InitializePixExt();
     void InitializeDirectStorageExt();
     Result AcquireTransferContext(QueueD3D12& queue, TransferContextD3D12*& context);
@@ -203,6 +226,10 @@ private:
 
 #if NRI_ENABLE_AMDAGS
     AmdExtD3D12 m_AmdExt = {};
+#endif
+
+#if NRI_ENABLE_ANTILAG
+    AMD::AntiLag2DX12::Context m_AntiLag = {};
 #endif
 
     ComPtr<ID3D12DeviceBest> m_Device;
@@ -229,6 +256,7 @@ private:
     bool m_AreDebugMessagesConfigured = false;
     uint8_t m_TightAlignmentTier = 0;
     uint8_t m_Version = 0;
+    std::atomic<LatencySleepMode> m_LatencySleepMode = LatencySleepMode{}; // Anti-Lag 2
     bool m_IsWrapped = false;
     bool m_IsAgsDevice = false;
     bool m_IsMemoryZeroInitializationEnabled = false;

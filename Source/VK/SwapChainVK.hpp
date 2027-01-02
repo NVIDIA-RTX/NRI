@@ -41,6 +41,13 @@ SwapChainVK::~SwapChainVK() {
 
     const auto& vk = m_Device.GetDispatchTable();
 
+    if (m_Device.HasAntiLag() && (m_Flags & SwapChainBits::ALLOW_LOW_LATENCY)) {
+        VkAntiLagDataAMD antiLagData = {VK_STRUCTURE_TYPE_ANTI_LAG_DATA_AMD}; // the state belongs to the device
+        antiLagData.mode = VK_ANTI_LAG_MODE_DRIVER_CONTROL_AMD;
+
+        vk.AntiLagUpdateAMD(m_Device, &antiLagData);
+    }
+
     if (m_Handle && m_OwnsNativeObjects)
         vk.DestroySwapchainKHR(m_Device, m_Handle, m_Device.GetVkAllocationCallbacks());
 
@@ -119,7 +126,8 @@ Result SwapChainVK::Create(const SwapChainDesc& swapChainDesc) {
 
     bool allowPresentId = m_Device.m_IsSupported.presentId2;
     bool allowWaitable = m_Device.GetDesc().features.waitableSwapChain && (swapChainDesc.flags & SwapChainBits::WAITABLE);
-    bool allowLowLatency = m_Device.GetDesc().features.lowLatency && (swapChainDesc.flags & SwapChainBits::ALLOW_LOW_LATENCY);
+    bool allowAntiLag = m_Device.HasAntiLag() && (swapChainDesc.flags & SwapChainBits::ALLOW_LOW_LATENCY);
+    bool allowLowLatency = m_Device.GetDesc().features.lowLatency && !allowAntiLag && (swapChainDesc.flags & SwapChainBits::ALLOW_LOW_LATENCY);
 
     if (allowPresentId) {
         VkPhysicalDeviceSurfaceInfo2KHR surfaceInfo = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SURFACE_INFO_2_KHR};
@@ -531,7 +539,7 @@ Result SwapChainVK::Create(const SwapChainDesc& swapChainDesc) {
     m_Flags = swapChainDesc.flags;
     m_IsPresentIdEnabled = allowPresentId;
 
-    if (!allowLowLatency)
+    if (!allowLowLatency && !allowAntiLag)
         m_Flags &= ~SwapChainBits::ALLOW_LOW_LATENCY;
     if (!allowWaitable)
         m_Flags &= ~SwapChainBits::WAITABLE;
@@ -559,14 +567,15 @@ Result SwapChainVK::Create(const SwapChainVKDesc& swapChainVKDesc) {
         m_Flags &= ~SwapChainBits::ALLOW_LOW_LATENCY;
 
     // These flags require the creator to opt the native swap chain into present IDs
-    m_IsPresentIdEnabled = (m_Flags & (SwapChainBits::WAITABLE | SwapChainBits::ALLOW_LOW_LATENCY)) != 0;
+    bool allowLowLatency = (m_Flags & SwapChainBits::ALLOW_LOW_LATENCY) && !m_Device.HasAntiLag();
+    m_IsPresentIdEnabled = (m_Flags & SwapChainBits::WAITABLE) || allowLowLatency;
 
     Result result = CreateTextures((VkFormat)swapChainVKDesc.vkFormat, swapChainVKDesc.vkImageUsageFlags, swapChainVKDesc.width, swapChainVKDesc.height, swapChainVKDesc.layerNum);
 
     if (result != Result::SUCCESS)
         return result;
 
-    if (m_Flags & SwapChainBits::ALLOW_LOW_LATENCY) {
+    if (allowLowLatency) {
         FenceDesc fenceDesc = {};
         result = m_Device.CreateImplementation<FenceVK>(m_LatencyFence, fenceDesc);
 
@@ -661,8 +670,12 @@ NRI_INLINE Result SwapChainVK::Present(FenceVK& releaseSemaphore, uint64_t prese
     if (isTimed)
         PNEXTCHAIN_APPEND_STRUCT(presentTimingsInfo);
 
-    if ((m_Flags & SwapChainBits::ALLOW_LOW_LATENCY) && presentIdValue != 0)
-        SetLatencyMarker(presentIdValue, (LatencyMarker)VK_LATENCY_MARKER_PRESENT_START_NV);
+    if ((m_Flags & SwapChainBits::ALLOW_LOW_LATENCY) && presentIdValue != 0) {
+        if (m_Device.HasAntiLag())
+            UpdateAntiLag(VK_ANTI_LAG_STAGE_PRESENT_AMD, presentIdValue);
+        else
+            SetLatencyMarker(presentIdValue, (LatencyMarker)VK_LATENCY_MARKER_PRESENT_START_NV);
+    }
 
     const auto& vk = m_Device.GetDispatchTable();
     VkResult vkResult = vk.QueuePresentKHR(*m_Queue, &presentInfo);
@@ -851,6 +864,12 @@ NRI_INLINE Result SwapChainVK::SetLatencySleepMode(const LatencySleepMode& laten
     if (!(m_Flags & SwapChainBits::ALLOW_LOW_LATENCY))
         return Result::UNSUPPORTED;
 
+    if (m_Device.HasAntiLag()) {
+        m_LatencySleepMode = latencySleepMode; // applied in "LatencySleep" and "Present"
+
+        return Result::SUCCESS;
+    }
+
     VkLatencySleepModeInfoNV sleepModeInfo = {VK_STRUCTURE_TYPE_LATENCY_SLEEP_MODE_INFO_NV};
     sleepModeInfo.lowLatencyMode = latencySleepMode.lowLatencyMode;
     sleepModeInfo.lowLatencyBoost = latencySleepMode.lowLatencyBoost;
@@ -867,6 +886,9 @@ NRI_INLINE Result SwapChainVK::SetLatencyMarker(uint64_t presentId, LatencyMarke
     if (!(m_Flags & SwapChainBits::ALLOW_LOW_LATENCY))
         return Result::UNSUPPORTED;
 
+    if (m_Device.HasAntiLag())
+        return Result::SUCCESS;
+
     VkSetLatencyMarkerInfoNV markerInfo = {VK_STRUCTURE_TYPE_SET_LATENCY_MARKER_INFO_NV};
     markerInfo.presentID = presentId;
     markerInfo.marker = (VkLatencyMarkerNV)latencyMarker;
@@ -880,6 +902,12 @@ NRI_INLINE Result SwapChainVK::SetLatencyMarker(uint64_t presentId, LatencyMarke
 NRI_INLINE Result SwapChainVK::LatencySleep(uint64_t presentId) {
     if (!(m_Flags & SwapChainBits::ALLOW_LOW_LATENCY))
         return Result::UNSUPPORTED;
+
+    if (m_Device.HasAntiLag()) {
+        UpdateAntiLag(VK_ANTI_LAG_STAGE_INPUT_AMD, presentId); // blocks, must be called without the queue lock
+
+        return Result::SUCCESS;
+    }
 
     VkLatencySleepInfoNV sleepInfo = {VK_STRUCTURE_TYPE_LATENCY_SLEEP_INFO_NV};
     sleepInfo.signalSemaphore = *m_LatencyFence;
@@ -903,6 +931,12 @@ NRI_INLINE Result SwapChainVK::LatencySleep(uint64_t presentId) {
 NRI_INLINE Result SwapChainVK::GetLatencyReport(LatencyReport& latencyReport) {
     if (!(m_Flags & SwapChainBits::ALLOW_LOW_LATENCY))
         return Result::UNSUPPORTED;
+
+    if (!m_Device.GetDesc().features.latencyReport) {
+        latencyReport = {};
+
+        return Result::UNSUPPORTED;
+    }
 
     VkLatencyTimingsFrameReportNV timingsInfo[64] = {};
     for (uint32_t i = 0; i < GetCountOf(timingsInfo); i++)
@@ -946,6 +980,22 @@ NRI_INLINE Texture* const* SwapChainVK::GetTextures(uint32_t& textureNum) const 
     textureNum = (uint32_t)m_Textures.size();
 
     return (Texture* const*)m_Textures.data();
+}
+
+void SwapChainVK::UpdateAntiLag(VkAntiLagStageAMD stage, uint64_t presentId) {
+    LatencySleepMode latencySleepMode = m_LatencySleepMode;
+
+    VkAntiLagPresentationInfoAMD presentationInfo = {VK_STRUCTURE_TYPE_ANTI_LAG_PRESENTATION_INFO_AMD};
+    presentationInfo.stage = stage;
+    presentationInfo.frameIndex = presentId;
+
+    VkAntiLagDataAMD antiLagData = {VK_STRUCTURE_TYPE_ANTI_LAG_DATA_AMD};
+    antiLagData.mode = latencySleepMode.lowLatencyMode ? VK_ANTI_LAG_MODE_ON_AMD : VK_ANTI_LAG_MODE_OFF_AMD;
+    antiLagData.maxFPS = GetMaxFrameRate(latencySleepMode);
+    antiLagData.pPresentationInfo = &presentationInfo;
+
+    const auto& vk = m_Device.GetDispatchTable();
+    vk.AntiLagUpdateAMD(m_Device, &antiLagData);
 }
 
 Result SwapChainVK::CreateTextures(VkFormat format, VkImageUsageFlags usage, Dim_t width, Dim_t height, Dim_t layerNum) {

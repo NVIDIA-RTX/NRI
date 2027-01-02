@@ -169,6 +169,10 @@ DeviceD3D11::~DeviceD3D11() {
     if (m_IsCriticalSectionInitialized)
         DeleteCriticalSection(&m_CriticalSection);
 
+#if NRI_ENABLE_ANTILAG
+    AMD::AntiLag2DX11::DeInitialize(&m_AntiLag);
+#endif
+
 #if NRI_ENABLE_AMDAGS
     if (HasAmdExt() && !m_IsWrapped)
         m_AmdExt.DestroyDeviceD3D11(m_AmdExt.context, m_Device, nullptr, m_ImmediateContext, nullptr);
@@ -459,6 +463,7 @@ Result DeviceD3D11::Create(const DeviceCreationDesc& desc, const DeviceCreationD
         NRI_RETURN_ON_BAD_HRESULT(this, hr, "ID3D11Device::CreateBuffer");
     }
 
+    InitializeAntiLag();
     FillDesc();
 
     return FillFunctionTable(m_iCore);
@@ -1186,7 +1191,8 @@ void DeviceD3D11::FillDesc() {
     m_Desc.features.enhancedBarriers = true; // don't care, but advertise support
     m_Desc.features.tessellationShader = true;
     m_Desc.features.geometryShader = true;
-    m_Desc.features.lowLatency = HasNvExt();
+    m_Desc.features.lowLatency = HasNvExt() || HasAntiLag();
+    m_Desc.features.latencyReport = HasNvExt();
 #if NRI_ENABLE_LOADER_EXTENSION
     m_Desc.features.loader = true;
 #endif
@@ -1291,6 +1297,25 @@ void DeviceD3D11::InitializeAmdExt(AGSContext* agsContext, bool isImported) {
 
     m_AmdExt.library = agsLibrary;
     m_AmdExt.context = agsContext;
+#endif
+}
+
+void DeviceD3D11::InitializeAntiLag() {
+#if NRI_ENABLE_ANTILAG
+    // "Initialize" turns Anti-Lag 2 off, overriding the state set by the application for a wrapped device
+    if (m_IsWrapped)
+        return;
+
+    // The driver DLL can be loaded by a device on another adapter
+    if (m_Desc.adapterDesc.vendor != Vendor::AMD)
+        return;
+
+    if (GetModuleHandleA("renderdoc.dll") != nullptr) {
+        NRI_REPORT_WARNING(this, "Anti-Lag 2 is disabled, because RenderDoc library has been loaded");
+        return;
+    }
+
+    AMD::AntiLag2DX11::Initialize(&m_AntiLag); // fails if unsupported by the GPU or driver
 #endif
 }
 

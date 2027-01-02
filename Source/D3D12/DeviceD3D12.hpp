@@ -575,6 +575,10 @@ DeviceD3D12::~DeviceD3D12() {
             Destroy<QueueD3D12>(queue);
     }
 
+#if NRI_ENABLE_ANTILAG
+    AMD::AntiLag2DX12::DeInitialize(&m_AntiLag);
+#endif
+
 #if NRI_ENABLE_AMDAGS
     if (m_IsAgsDevice)
         m_AmdExt.DestroyDeviceD3D12(m_AmdExt.context, m_Device, nullptr);
@@ -1065,6 +1069,7 @@ Result DeviceD3D12::Create(const DeviceCreationDesc& desc, const DeviceCreationD
 
     m_IsMemoryZeroInitializationEnabled = desc.enableMemoryZeroInitialization;
 
+    InitializeAntiLag();
     FillDesc(desc.disableD3D12EnhancedBarriers);
 
     m_DispatchCommandSignature = CreateCommandSignature(D3D12_INDIRECT_ARGUMENT_TYPE_DISPATCH, sizeof(DispatchDesc), nullptr, ROOT_CONSTANT_UNUSED, ROOT_CONSTANT_UNUSED);
@@ -2237,7 +2242,8 @@ void DeviceD3D12::FillDesc(bool disableD3D12EnhancedBarrier) {
     m_Desc.features.tessellationShader = true;
     m_Desc.features.geometryShader = true;
     m_Desc.features.meshShader = options7.MeshShaderTier >= D3D12_MESH_SHADER_TIER_1;
-    m_Desc.features.lowLatency = HasNvExt();
+    m_Desc.features.lowLatency = HasNvExt() || HasAntiLag();
+    m_Desc.features.latencyReport = HasNvExt();
 #if NRI_ENABLE_LOADER_EXTENSION
     m_Desc.features.loader = m_DirectStorage.getFactory != nullptr;
 #endif
@@ -2392,6 +2398,25 @@ void DeviceD3D12::InitializeAmdExt(AGSContext* agsContext, bool isImported) {
     m_AmdExt.library = agsLibrary;
     m_AmdExt.context = agsContext;
     m_AmdExt.isWrapped = isImported;
+#endif
+}
+
+void DeviceD3D12::InitializeAntiLag() {
+#if NRI_ENABLE_ANTILAG
+    // "Initialize" turns Anti-Lag 2 off, overriding the state set by the application for a wrapped device
+    if (m_IsWrapped)
+        return;
+
+    // The driver DLL can be loaded by a device on another adapter
+    if (m_Desc.adapterDesc.vendor != Vendor::AMD)
+        return;
+
+    if (GetModuleHandleA("renderdoc.dll") != nullptr) {
+        NRI_REPORT_WARNING(this, "Anti-Lag 2 is disabled, because RenderDoc library has been loaded");
+        return;
+    }
+
+    AMD::AntiLag2DX12::Initialize(&m_AntiLag, m_Device); // fails if unsupported by the GPU or driver
 #endif
 }
 

@@ -22,9 +22,9 @@ NriEnum(LatencyMarker, uint8_t,     // Should be called:
 );
 
 NriStruct(LatencySleepMode) {
-    uint32_t minIntervalUs;             // minimum allowed frame interval (0 - no frame rate limit)
+    uint32_t minIntervalUs;             // minimum allowed frame interval (0 - no frame rate limit; AMD: requires "lowLatencyMode", rounded to an integer frame rate)
     bool lowLatencyMode;                // low latency mode enablement
-    bool lowLatencyBoost;               // hint to increase performance to provide additional latency savings at a cost of increased power consumption
+    bool lowLatencyBoost;               // hint to increase performance to provide additional latency savings at a cost of increased power consumption (AMD: ignored)
 };
 
 NriStruct(LatencyReport) {          // The time stamp written:
@@ -44,14 +44,14 @@ NriStruct(LatencyReport) {          // The time stamp written:
     uint64_t presentId;                 // frame identifier, 0 - no report
 };
 
-// VK: supports multiple low latency swap chains.
+// VK: supports multiple low latency swap chains (AMD: one low latency swap chain per device).
 // Set "QueueSubmitDesc::swapChain" to associate submissions with the right swap chain. Use the same nonzero "presentId" for the frame's latency calls, "QueueSubmit" and "QueuePresent".
 // Thread-safe
 NriStruct(LowLatencyInterface) {
     Nri(Result)     (NRI_CALL   *SetLatencySleepMode)   (NriRef(SwapChain) swapChain, const NriRef(LatencySleepMode) latencySleepMode);
-    Nri(Result)     (NRI_CALL   *SetLatencyMarker)      (NriRef(SwapChain) swapChain, uint64_t presentId, Nri(LatencyMarker) latencyMarker);
-    Nri(Result)     (NRI_CALL   *LatencySleep)          (NriRef(SwapChain) swapChain, uint64_t presentId); // call once before "INPUT_SAMPLE"
-    Nri(Result)     (NRI_CALL   *GetLatencyReport)      (const NriRef(SwapChain) swapChain, NriOut NriRef(LatencyReport) latencyReport);
+    Nri(Result)     (NRI_CALL   *SetLatencyMarker)      (NriRef(SwapChain) swapChain, uint64_t presentId, Nri(LatencyMarker) latencyMarker); // AMD: ignored
+    Nri(Result)     (NRI_CALL   *LatencySleep)          (NriRef(SwapChain) swapChain, uint64_t presentId); // call once before "INPUT_SAMPLE" (AMD: applies the sleep mode, keep calling after disabling)
+    Nri(Result)     (NRI_CALL   *GetLatencyReport)      (const NriRef(SwapChain) swapChain, NriOut NriRef(LatencyReport) latencyReport); // requires "features.latencyReport"
 };
 
 NriNamespaceEnd

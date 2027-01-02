@@ -2365,6 +2365,7 @@ NriStruct(DeviceDesc) {
         bool geometryShader;                                      // Geometry shader stage
         bool meshShader;                                          // NRIMeshShader
         bool lowLatency;                                          // NRILowLatency
+        bool latencyReport;                                       // see "GetLatencyReport" (requires "lowLatency", unsupported by AMD)
         bool loader;                                              // NRILoader (D3D12: requires DirectStorage DLLs, METAL: unsupported)
         bool descriptorHeap;                                      // NRIDescriptorHeap
         bool video;                                               // NRIVideo

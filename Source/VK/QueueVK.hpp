@@ -162,7 +162,7 @@ NRI_INLINE Result QueueVK::Submit(const QueueSubmitDesc& queueSubmitDesc) {
     submitInfo.pSignalSemaphoreInfos = signalSemaphores;
 
     VkLatencySubmissionPresentIdNV presentId = {VK_STRUCTURE_TYPE_LATENCY_SUBMISSION_PRESENT_ID_NV};
-    if (queueSubmitDesc.swapChain && m_Device.GetDesc().features.lowLatency) {
+    if (queueSubmitDesc.swapChain && m_Device.GetDesc().features.latencyReport) {
         presentId.presentID = queueSubmitDesc.presentId;
         submitInfo.pNext = &presentId;
     }

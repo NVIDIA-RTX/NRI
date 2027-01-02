@@ -1204,6 +1204,7 @@ Result DeviceVK::Create(const DeviceCreationDesc& desc, const DeviceCreationVKDe
     PNEXTCHAIN_APPEND_FEATURES(true, EXT, SwapchainMaintenance1, SWAPCHAIN_MAINTENANCE_1);
     PNEXTCHAIN_APPEND_FEATURES(true, EXT, ZeroInitializeDeviceMemory, ZERO_INITIALIZE_DEVICE_MEMORY);
     PNEXTCHAIN_APPEND_FEATURES(true, EXT, MutableDescriptorType, MUTABLE_DESCRIPTOR_TYPE);
+    PNEXTCHAIN_APPEND_FEATURES(true, AMD, AntiLag, ANTI_LAG);
 
 #ifdef __APPLE__
     PNEXTCHAIN_APPEND_FEATURES(true, KHR, PortabilitySubset, PORTABILITY_SUBSET);
@@ -1999,7 +2000,8 @@ Result DeviceVK::Create(const DeviceCreationDesc& desc, const DeviceCreationVKDe
             m_UnsupportedPipelineStages |= VK_PIPELINE_STAGE_2_RAY_TRACING_SHADER_BIT_KHR;
         }
 
-        m_Desc.features.lowLatency = m_IsSupported.presentId2 != 0 && IsExtensionSupported(VK_NV_LOW_LATENCY_2_EXTENSION_NAME, desiredDeviceExts);
+        m_Desc.features.latencyReport = m_IsSupported.presentId2 != 0 && IsExtensionSupported(VK_NV_LOW_LATENCY_2_EXTENSION_NAME, desiredDeviceExts);
+        m_Desc.features.lowLatency = m_Desc.features.latencyReport || AntiLagFeatures.antiLag != 0;
         m_Desc.features.componentSwizzle = true;
         m_Desc.features.independentFrontAndBackStencilReferenceAndMasks = true;
         m_Desc.features.filterOpMinMax = features12.samplerFilterMinmax;
@@ -3735,6 +3737,7 @@ void DeviceVK::ProcessDeviceExtensions(Vector<const char*>& desiredDeviceExts, b
     APPEND_EXT(true, VK_NVX_BINARY_IMPORT_EXTENSION_NAME);
     APPEND_EXT(true, VK_NVX_IMAGE_VIEW_HANDLE_EXTENSION_NAME);
     APPEND_EXT(IsExtensionSupported(VK_KHR_PRESENT_ID_2_EXTENSION_NAME, desiredDeviceExts), VK_NV_LOW_LATENCY_2_EXTENSION_NAME);
+    APPEND_EXT(!IsExtensionSupported(VK_NV_LOW_LATENCY_2_EXTENSION_NAME, desiredDeviceExts), VK_AMD_ANTI_LAG_EXTENSION_NAME);
 }
 
 void DeviceVK::ReportMemoryTypes() {
@@ -4267,6 +4270,9 @@ Result DeviceVK::ResolveDispatchTable(const Vector<const char*>& desiredDeviceEx
         GET_DEVICE_FUNC(GetEncodedVideoSessionParametersKHR);
         GET_DEVICE_FUNC(CmdEncodeVideoKHR);
     }
+
+    if (IsExtensionSupported(VK_AMD_ANTI_LAG_EXTENSION_NAME, desiredDeviceExts))
+        GET_DEVICE_FUNC(AntiLagUpdateAMD);
 
     if (IsExtensionSupported(VK_NV_LOW_LATENCY_2_EXTENSION_NAME, desiredDeviceExts)) {
         GET_DEVICE_FUNC(GetLatencyTimingsNV);
